@@ -305,41 +305,57 @@ Zero extra code. Same `app` serves JSON-RPC 2.0 over stdio or Streamable HTTP:
 
 ## 4. Stateful Engine Embedding (`@dyffr/codec` + `@dyffr/viewsig`, Zero Polyfill)
 
-Stateful ACID engines (`capcli`, SQLite/MVCC runtimes, event stores) already own revision history, idempotency, and async scheduling. They embed `@dyffr/codec` and `@dyffr/viewsig` directly with **zero `.bin` store, zero `IntentWAL`, and zero `--until` poller**:
+Stateful ACID engines (SQLite/KV/event stores, Surface read adapters) already own write durability, idempotency, and scheduling. They embed `@dyffr/codec` and `@dyffr/viewsig` directly using a `BaselineCache` keyed strictly by `(scope, state_digest)`—with **zero `.bin` store, zero `IntentWAL`, and zero `--until` poller**:
 
 ```ts
-import { createCodec, computeScope } from "@dyffr/codec";
-import { parseToken, assertVisible } from "@dyffr/viewsig";
+import { createCodec, computeScope, MemoryBaselineRing } from "@dyffr/codec";
+import { parseToken, assertVisible, ViewSigError } from "@dyffr/viewsig";
 
-// 1. Pure zero-I/O codec with injected host secret HMAC (no $XDG_* files)
+// 1. Pure zero-I/O codec with injected host secret HMAC and bounded in-memory baseline ring
 const orderCodec = createCodec(OrderPolicy, {
   hmacSecret: (v) => hostVault.hmacSha256(v),
 });
+const baselines = new MemoryBaselineRing({ maxEntriesPerScope: 8 });
 
-// 2. Query path: compute diff directly from native SQLite/MVCC snapshots (prev @ sinceEpoch -> curr @ headEpoch)
+// 2. Query path: O(1) unchanged check -> StateDigest baseline lookup -> upstream-truncation-aware frame
 export function renderQueryFrame(cmd: string, filters: unknown, authz: AuthzIdentity, sinceToken: string | null, opts: ViewOpts) {
   const scope = computeScope(1, cmd, filters, authz);
   const parsed = sinceToken ? parseToken(sinceToken) : null;
   const sameScope = parsed && (!parsed.scope || parsed.scope === scope);
-  const head = nativeDb.readSnapshot(scope); // { epoch, entities }
+  const head = nativeDb.readSnapshot(scope); // { txRev, entities, upstreamTruncated }
+  const currState = orderCodec.hashState(1, head.entities);
 
-  const prev = sameScope ? nativeDb.readSnapshotAtEpoch(scope, Number(parsed!.cas)) : null;
-  return orderCodec.frame(
-    {
+  if (sameScope) {
+    const unchanged = orderCodec.tryFrameUnchanged({
       scope,
-      prev: prev ? { cas: parsed!.cas, entities: prev.entities, viewSig: parsed!.viewSig } : null,
-      curr: { cas: String(head.epoch), entities: head.entities },
-      view: opts, // Codec emits "=" iff State, CAS, fields, after, and cutKey all match
-    }
-  ).text;
+      since: parsed!,
+      currState,
+      currCas: String(head.txRev),
+      view: opts,
+    });
+    if (unchanged) return unchanged.text; // "=" or "=:txRev" without reading baselines
+  }
+
+  const prevEntities = sameScope ? baselines.get(1, scope, parsed!.state) : null;
+  baselines.put(1, scope, currState, head.entities);
+
+  return orderCodec.frame({
+    scope,
+    prev: prevEntities ? { state: parsed!.state, cas: parsed!.cas, entities: prevEntities, viewSig: parsed!.viewSig } : null,
+    curr: { state: currState, cas: String(head.txRev), entities: head.entities, upstreamTruncated: head.upstreamTruncated },
+    view: opts, // Statelessly inverts f<Fields> bitset via OrderPolicy (zero scope.json needed)
+  }).text;
 }
 
-// 3. Mutation gate: enforce ViewSig visibility without external cache
-export function checkWritePrecondition(tokenStr: string, targetKey: string) {
+// 3. Mutation gate: self-contained scope, CAS, & ViewSig visibility check returning typed domain errors
+export function checkWritePrecondition(expectedScope: string, tokenStr: string, targetKey: string, requiredFields: string[]) {
   const tok = parseToken(tokenStr);
-  if (tok.viewSig?.afterKey || tok.viewSig?.cutKey) {
-    const visible = nativeDb.isKeyInWindow(tok.scope, tok.cas, targetKey, tok.viewSig.afterKey, tok.viewSig.cutKey);
-    assertVisible(visible, targetKey, tok.viewSig); // throws HIDDEN_TARGET (exit 4)
-  }
+  if (tok.scope && tok.scope !== expectedScope) throw new ViewSigError("SCOPE_MISMATCH");
+  if (String(nativeDb.currentTxRev(expectedScope)) !== tok.cas) throw new ViewSigError("CAS_CONFLICT");
+  assertVisible(OrderPolicy, tok.viewSig, {
+    targetKey,
+    requiredFields,
+    inWindow: (afterKey, cutKey) => nativeDb.isKeyInWindow(tok.scope, targetKey, afterKey, cutKey),
+  }); // Throws typed ViewSigError { code: "HIDDEN_TARGET" | "FIELD_MASKED" }
 }
 ```
