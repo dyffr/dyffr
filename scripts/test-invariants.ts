@@ -35,23 +35,3 @@ export function assertRoundTrip<T extends object, TWire>(encode: (v: T) => TWire
   const frozen = deepFreeze(value);
   expect(decode(encode(frozen))).toStrictEqual(frozen);
 }
-
-export async function assertLinear<TSmall, TLarge, TResult>(
-  fn: (input: TSmall | TLarge) => TResult | Promise<TResult>,
-  smallInput: TSmall,
-  largeInput: TLarge,
-  maxRatio = 25,
-): Promise<void> {
-  await fn(smallInput);
-  let smallBest = Number.POSITIVE_INFINITY;
-  let largeBest = Number.POSITIVE_INFINITY;
-  for (let i = 0; i < 3; i++) {
-    const t0 = Bun.nanoseconds();
-    await fn(smallInput);
-    smallBest = Math.min(smallBest, Math.max(1, Bun.nanoseconds() - t0));
-    const t1 = Bun.nanoseconds();
-    await fn(largeInput);
-    largeBest = Math.min(largeBest, Bun.nanoseconds() - t1);
-  }
-  expect(largeBest / smallBest).toBeLessThan(maxRatio);
-}

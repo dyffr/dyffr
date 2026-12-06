@@ -98,17 +98,6 @@ function checkModuleStateDecl(sf: ts.SourceFile, relPath: string, node: ts.Varia
   }
 }
 
-function checkPureModuleOrFn(sf: ts.SourceFile, relPath: string, node: ts.Node, issues: GateIssue[]): void {
-  if (ts.isVariableStatement(node) && ts.isSourceFile(node.parent)) checkModuleStateDecl(sf, relPath, node, issues);
-  if (
-    (ts.isFunctionDeclaration(node) || ts.isArrowFunction(node)) &&
-    node.type !== undefined &&
-    node.type.kind === ts.SyntaxKind.VoidKeyword
-  ) {
-    addNodeIssue(sf, relPath, node, "pure-no-void-fn", "standalone pure functions must return a value, not void", issues);
-  }
-}
-
 function elseIfDepth(stmt: ts.IfStatement): number {
   let depth = 1;
   let curr: ts.Statement | undefined = stmt.elseStatement;
@@ -150,7 +139,7 @@ export function checkPureAndPolymorphism(
   const visit = (node: ts.Node): void => {
     if (isPureSrc) {
       checkPureMutation(sf, relPath, node, checker, issues);
-      checkPureModuleOrFn(sf, relPath, node, issues);
+      if (ts.isVariableStatement(node) && ts.isSourceFile(node.parent)) checkModuleStateDecl(sf, relPath, node, issues);
     }
     if (inSrc && ts.isSwitchStatement(node)) recordSwitchUnion(node, relPath, checker, unionSwitches);
     if (

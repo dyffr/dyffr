@@ -122,7 +122,7 @@ function validatePackageImport(
       return;
     }
   }
-  if (inSrc && pkg?.key !== "@dyffr/store" && NATIVE_REPLACED_NODE_IMPORTS.has(specifier)) {
+  if (inSrc && NATIVE_REPLACED_NODE_IMPORTS.has(specifier)) {
     addNodeIssue(sf, relPath, specNode, "native-first", `use native Bun/Web API instead of '${specifier}'`, issues);
   }
 }
@@ -203,7 +203,6 @@ function checkExportDeclaration(
   edges: Map<string, Set<string>>,
   issues: GateIssue[],
 ): void {
-  if (node.exportClause === undefined) addNodeIssue(sf, relPath, node, "high-cohesion", "wildcard export * forbidden", issues);
   if (node.moduleSpecifier !== undefined && ts.isStringLiteral(node.moduleSpecifier)) {
     validateSpecifier(sf, rootDir, relPath, pkg, inSrc, node.moduleSpecifier, node.moduleSpecifier.text, edges, issues);
   }

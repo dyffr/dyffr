@@ -4,20 +4,25 @@ import ts from "typescript";
 import { resolvePackageContext } from "./boundaries";
 import { ALLOWED_WORKSPACE_DEPS, BANNED_NPM_DEPS, type GateIssue } from "./types";
 
-function parseJsonObj(filePath: string): ts.ObjectLiteralExpression | null {
+export function parseJsonObject(filePath: string): ts.ObjectLiteralExpression | null {
   const sf = ts.parseJsonText(filePath, readFileSync(filePath, "utf8"));
   const stmt = sf.statements[0];
   return stmt !== undefined && ts.isExpressionStatement(stmt) && ts.isObjectLiteralExpression(stmt.expression) ? stmt.expression : null;
 }
 
+export function getJsonProp(obj: ts.ObjectLiteralExpression, key: string): ts.Expression | null {
+  for (const prop of obj.properties) {
+    if (ts.isPropertyAssignment(prop) && ts.isStringLiteral(prop.name) && prop.name.text === key) return prop.initializer;
+  }
+  return null;
+}
+
 function readAllDepsFromPkgJson(obj: ts.ObjectLiteralExpression): string[] {
   const deps: string[] = [];
-  const sections = new Set(["dependencies", "peerDependencies", "optionalDependencies"]);
-  for (const prop of obj.properties) {
-    if (!ts.isPropertyAssignment(prop) || !ts.isStringLiteral(prop.name) || !sections.has(prop.name.text)) continue;
-    if (!ts.isObjectLiteralExpression(prop.initializer)) continue;
-    for (const dep of prop.initializer.properties)
-      if (ts.isPropertyAssignment(dep) && ts.isStringLiteral(dep.name)) deps.push(dep.name.text);
+  for (const section of ["dependencies", "peerDependencies", "optionalDependencies"]) {
+    const val = getJsonProp(obj, section);
+    if (val === null || !ts.isObjectLiteralExpression(val)) continue;
+    for (const dep of val.properties) if (ts.isPropertyAssignment(dep) && ts.isStringLiteral(dep.name)) deps.push(dep.name.text);
   }
   return deps;
 }
@@ -33,15 +38,9 @@ export function collectScaffoldsAndCheckPkgJson(
     const rel = relative(rootDir, filePath).replaceAll("\\", "/");
     if (!rel.endsWith("/package.json")) continue;
     const pkg = resolvePackageContext(rootDir, filePath);
-    const obj = parseJsonObj(filePath);
+    const obj = parseJsonObject(filePath);
     if (pkg === null || obj === null) continue;
-    const hasScaffold = obj.properties.some(
-      (p) =>
-        ts.isPropertyAssignment(p) &&
-        ts.isStringLiteral(p.name) &&
-        p.name.text === "dyffrScaffold" &&
-        p.initializer.kind === ts.SyntaxKind.TrueKeyword,
-    );
+    const hasScaffold = getJsonProp(obj, "dyffrScaffold")?.kind === ts.SyntaxKind.TrueKeyword;
     if (hasScaffold) {
       if (strict)
         issues.push({

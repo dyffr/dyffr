@@ -33,7 +33,7 @@ function checkTypeList(
   checker: ts.TypeChecker,
   anchor: ts.Node,
   seen: Set<ts.Type>,
-  cache: Map<ts.Type, "any" | "unknown">,
+  cache: Map<ts.Type, "any" | "unknown" | "clean">,
 ): "any" | "unknown" | null {
   for (const t of types) {
     const hit = containsAnyOrUnknown(t, checker, anchor, seen, cache);
@@ -47,7 +47,7 @@ function checkObjectMembers(
   checker: ts.TypeChecker,
   anchor: ts.Node,
   seen: Set<ts.Type>,
-  cache: Map<ts.Type, "any" | "unknown">,
+  cache: Map<ts.Type, "any" | "unknown" | "clean">,
 ): "any" | "unknown" | null {
   for (const prop of checker.getPropertiesOfType(type)) {
     const hit = containsAnyOrUnknown(checker.getTypeOfSymbolAtLocation(prop, anchor), checker, anchor, seen, cache);
@@ -71,8 +71,8 @@ function walkCompositeType(
   type: ts.Type,
   checker: ts.TypeChecker,
   anchor: ts.Node,
+  cache: Map<ts.Type, "any" | "unknown" | "clean">,
   seen: Set<ts.Type>,
-  cache: Map<ts.Type, "any" | "unknown">,
 ): "any" | "unknown" | null {
   let hit: "any" | "unknown" | null = null;
   if (type.isUnionOrIntersection()) hit = checkTypeList(type.types, checker, anchor, seen, cache);
@@ -87,16 +87,26 @@ export function containsAnyOrUnknown(
   checker: ts.TypeChecker,
   anchor: ts.Node,
   seen: Set<ts.Type>,
-  cache: Map<ts.Type, "any" | "unknown">,
+  cache: Map<ts.Type, "any" | "unknown" | "clean">,
 ): "any" | "unknown" | null {
   const cached = cache.get(type);
-  if (cached !== undefined) return cached;
-  if ((type.flags & TRIVIAL_FLAGS) !== 0 || seen.has(type)) return null;
+  if (cached !== undefined) return cached === "clean" ? null : cached;
+  if ((type.flags & TRIVIAL_FLAGS) !== 0) {
+    cache.set(type, "clean");
+    return null;
+  }
+  if (seen.has(type)) return null;
   seen.add(type);
-  if ((type.flags & ts.TypeFlags.Any) !== 0) return "any";
-  if ((type.flags & ts.TypeFlags.Unknown) !== 0) return "unknown";
-  const hit = walkCompositeType(type, checker, anchor, seen, cache);
-  if (hit !== null) cache.set(type, hit);
+  if ((type.flags & ts.TypeFlags.Any) !== 0) {
+    cache.set(type, "any");
+    return "any";
+  }
+  if ((type.flags & ts.TypeFlags.Unknown) !== 0) {
+    cache.set(type, "unknown");
+    return "unknown";
+  }
+  const hit = walkCompositeType(type, checker, anchor, cache, seen);
+  cache.set(type, hit ?? "clean");
   return hit;
 }
 
@@ -106,7 +116,7 @@ export function checkTypeNode(
   checker: ts.TypeChecker,
   node: ts.Node,
   context: string,
-  cache: Map<ts.Type, "any" | "unknown">,
+  cache: Map<ts.Type, "any" | "unknown" | "clean">,
   issues: GateIssue[],
 ): void {
   const found = containsAnyOrUnknown(checker.getTypeAtLocation(node), checker, node, new Set(), cache);

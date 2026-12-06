@@ -12,14 +12,23 @@ dyffr/
 ├── package.json                      # Bun workspaces + root scripts
 ├── .gitignore                        # Ignores node_modules, dist, coverage
 ├── .gitattributes                    # Enforces LF line endings
-├── bunfig.toml                       # Test runner, preload, lockfile config
-├── tsconfig.base.json                # Strict TS (`bundler` resolution, noUncheckedIndexedAccess)
+├── bunfig.toml                       # Test runner, coverage threshold, preload
+├── knip.json                         # Dead export/file/dependency gate
+├── .jscpd.json                       # Cross-file duplication gate
+├── tsconfig.base.json                # Strict TS (`bundler` resolution, isolatedDeclarations)
 ├── biome.json                        # Sub-100ms lint & format
 ├── .githooks/pre-commit              # Local lint + typecheck gate
-├── .github/workflows/ci.yml          # Canary CI gate, 90% test coverage, cross-OS compile
+├── .github/
+│   ├── CODEOWNERS                    # Governance owners for config/gate/docs
+│   ├── actions/setup-bun/action.yml  # Composite Bun canary + cache action
+│   └── workflows/ci.yml              # Canary CI gate, 90% coverage, cross-OS compile
 ├── scripts/
 │   ├── build-packages.ts             # Isolated .d.ts + ESM dist emitter per workspace
-│   └── gate.ts                       # Zero-comment, zero-any/unknown, canary & DAG AST gate
+│   ├── shared.ts                     # Shared TS config loader
+│   ├── gate.ts                       # Gate CLI entrypoint
+│   ├── gate/*.ts                     # Comment, type, boundary, quality, scaffold, test AST checks
+│   ├── test-invariants.ts            # Property & deepFreeze test helpers
+│   └── test-preload.ts               # UTC + cwd/env/tmp leak detector
 ├── docs/
 │   ├── dyffr.architecture.md         # Canonical v1 protocol & kernel spec
 │   ├── dyffr.project-structure.md    # Monorepo layout & DAG spec
@@ -81,11 +90,10 @@ dyffr/
 │   │   └── tests/
 │   │       └── occ-wal.test.ts       # Multi-process race tests, exit 4 & exit 6 LeaseTTL recovery
 │   │
-│   ├── gate/                         # @dyffr/gate — Optional CEL --until poller & --allow-racy-cas
+│   ├── gate/                         # @dyffr/gate — Optional CEL --until poller
 │   │   ├── package.json
 │   │   ├── src/
-│   │   │   ├── index.ts              # Bounded CEL evaluator, jitter backoff, waiter slots
-│   │   │   └── racy-cas.ts           # Pre-flight π_cas verification fallback
+│   │   │   └── index.ts              # Bounded CEL evaluator, jitter backoff, waiter slots
 │   │   └── tests/
 │   │       └── gate.test.ts          # CEL fuel exhaustion, timeout, flock MaxConcurrentWaiters
 │   │
@@ -103,10 +111,8 @@ dyffr/
 │   │   ├── src/
 │   │   │   ├── index.ts              # serveCli(app) entrypoint
 │   │   │   ├── flags.ts              # Capability-gated 4-axis flag parser + Standard Schema arg binder
-│   │   │   ├── render-compact.ts     # Wire text frame emitter (@, =, +, -, ~, >, <, ..., !big)
 │   │   │   ├── render-human.ts       # isatty(stdout) ANSI table renderer from TransportResult.renderEntities
-│   │   │   ├── render-json.ts        # --format json discriminated envelope
-│   │   │   └── channel.ts            # stdout/stderr/exit (0,1,4,5,6) + OTel TRACEPARENT
+│   │   │   └── channel.ts            # Single stdout/stderr/exit (0,1,4,5,6) writer + OTel TRACEPARENT
 │   │   └── tests/
 │   │       └── cli.e2e.test.ts       # Subprocess Bun.spawn TTY vs piped stdio contract tests
 │   │
@@ -150,92 +156,38 @@ Strict acyclic graph. Transports (`@dyffr/cli`, `@dyffr/mcp`) consume pure Frame
 ```text
                     ┌──────────────────────┐
                     │     @dyffr/codec     │  (0 I/O pure core)
-                    └──────────▲───────────┘
-                               │
-                    ┌──────────┴───────────┐
-                    │    @dyffr/viewsig    │  (0 I/O pure core)
-                    └──▲───────▲────────▲──┘
-                       │       │        │
-         ┌─────────────┘       │        └──────────────┐
-         │                     │                       │
-  ┌──────┴──────┐       ┌──────┴──────┐        ┌───────┴───────┐
-  │ @dyffr/cli  │       │@dyffr/merkle│        │  @dyffr/store │◀──┐
-  │ @dyffr/mcp  │       └──────▲──────┘        └───▲───────▲───┘   │
-  └──────▲──────┘              │                   │       │       │
-         │                     │             ┌─────┴───┐ ┌─┴───────┴──┐
-         │                     │             │@dyffr/wal│ │@dyffr/gate │
-         │                     │             └────▲────┘ └─────▲──────┘
-         │                     │                  │            │
-         │               ┌─────┴──────────────────┴────────────┴───┐
-         │               │                @dyffr/sdk               │
-         │               └────────────────────▲────────────────────┘
-         │                                    │
-  ┌──────┴─────────────────┐         ┌────────┴────────┐
-  │examples/stateful-sqlite│         │  examples/shop  │
-  └────────────────────────┘         └─────────────────┘
-
-  (@dyffr/store-s3, @dyffr/store-redis ──▶ @dyffr/store)
+                    └──▲───────▲───────▲───┘
+                       │       │       │
+            ┌──────────┘       │       └──────────┐
+            │                  │                  │
+     ┌──────┴──────────┐ ┌─────┴───────┐ ┌────────┴──────┐
+     │  @dyffr/viewsig │ │@dyffr/merkle│ │  @dyffr/store │
+     └─▲────▲──────▲───┘ └─────▲───────┘ └───▲───▲───────┘
+       │    │      │           │             │   │
+  ┌────┴──┐ │  ┌───┴───────────┴──┐    ┌─────┴─┐ │
+  │@dyffr/│ │  │   @dyffr/wal     │◀───┼───────┤ │
+  │cli,mcp│ │  │   @dyffr/gate    │    │       │ │
+  └──▲────┘ │  └────────▲─────────┘    │       │ │
+     │      │           │              │       │ │
+     │      └────┬──────┴──────────────┴───┐   │ │
+     │           │       @dyffr/sdk        │   │ │
+     │           └────────────▲────────────┘   │ │
+     │                        │                │ │
+  ┌──┴───────────────────┐ ┌──┴───────────┐    │ │
+  │examples/stateful-    │ │examples/shop │    │ │
+  │sqlite                │ └──────────────┘    │ │
+  └──────────────────────┘                     │ │
+  (@dyffr/merkle, @dyffr/store, @dyffr/wal, @dyffr/gate ──▶ @dyffr/viewsig, @dyffr/codec;
+   @dyffr/store-s3, @dyffr/store-redis ──▶ @dyffr/store, @dyffr/codec, @dyffr/viewsig)
 ```
 
 ---
 
 ## 3. Root Configuration
 
-### `package.json`
-```json
-{
-  "name": "dyffr-monorepo",
-  "private": true,
-  "engines": {
-    "bun": ">=1.4.0-canary"
-  },
-  "workspaces": ["packages/*", "examples/*"],
-  "scripts": {
-    "test": "bun test --concurrent",
-    "typecheck": "tsc --noEmit -p tsconfig.base.json",
-    "lint:biome": "biome check .",
-    "lint:gate": "bun run scripts/gate.ts",
-    "lint": "bun run lint:biome && bun run lint:gate",
-    "comments:clean": "bun run scripts/gate.ts --fix-comments && biome check --write .",
-    "build": "bun run scripts/build-packages.ts",
-    "compile:shop": "bun build examples/shop/src/index.ts --compile --outfile dist/shop",
-    "ci": "bun run lint && bun run typecheck && bun run test && bun run build && bun run compile:shop",
-    "prepare": "git config core.hooksPath .githooks || true"
-  },
-  "devDependencies": {
-    "@biomejs/biome": "^1.9.0",
-    "@types/bun": "latest",
-    "typescript": "^5.7.0"
-  }
-}
-```
-
-### `tsconfig.base.json`
-```json
-{
-  "compilerOptions": {
-    "target": "ESNext",
-    "module": "ESNext",
-    "moduleResolution": "bundler",
-    "strict": true,
-    "noUncheckedIndexedAccess": true,
-    "exactOptionalPropertyTypes": true,
-    "isolatedDeclarations": true,
-    "skipLibCheck": true,
-    "types": ["bun"]
-  }
-}
-```
+Root toolchain settings live solely in `package.json`, `tsconfig.base.json`, `bunfig.toml`, `biome.json`, `knip.json`, and `.jscpd.json`.
 
 > **Isolated Declarations Constraint:** With `"isolatedDeclarations": true`, all exported functions, constants, and fluent builder signatures (`dyffr.app()`, `dyffr.bind()`, `createCodec()`, `serveCli()`, `serveMcp()`) must declare explicit TypeScript return types across package boundaries.
-
-### `bunfig.toml`
-```toml
-[test]
-coverage = true
-coverageThreshold = 0.90
-timeout = 10000
-```
 
 ### Package Export Convention (`packages/*/package.json`)
 Zero-build development inside Bun via conditional exports (`"bun"` resolves straight to TypeScript source; `"default"` resolves compiled JS + `.d.ts` for external Node consumers):

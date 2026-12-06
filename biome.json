@@ -56,9 +56,12 @@
   },
   "overrides": [
     {
-      "include": ["scripts/**/*.ts"],
+      "include": ["scripts/**/*.ts", "packages/cli/src/channel.ts", "packages/mcp/src/stdio.ts", "packages/mcp/src/http.ts"],
       "linter": {
         "rules": {
+          "complexity": {
+            "useLiteralKeys": "off"
+          },
           "suspicious": {
             "noConsoleLog": "off"
           }

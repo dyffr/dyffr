@@ -6,7 +6,7 @@ interface TypeCheckCtx {
   sf: ts.SourceFile;
   relPath: string;
   checker: ts.TypeChecker;
-  cache: Map<ts.Type, "any" | "unknown">;
+  cache: Map<ts.Type, "any" | "unknown" | "clean">;
   issues: GateIssue[];
 }
 
@@ -95,7 +95,7 @@ export function checkTypesAndPromises(
   sf: ts.SourceFile,
   relPath: string,
   checker: ts.TypeChecker,
-  cache: Map<ts.Type, "any" | "unknown">,
+  cache: Map<ts.Type, "any" | "unknown" | "clean">,
   issues: GateIssue[],
 ): void {
   const ctx: TypeCheckCtx = { sf, relPath, checker, cache, issues };

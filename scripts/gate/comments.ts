@@ -1,22 +1,12 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { extname, relative } from "node:path";
 import ts from "typescript";
+import { filterNonShebang, findHashComments, stripHashComments } from "./hash-comments";
 import { type GateIssue, lineColAt } from "./types";
 
 interface CommentSpan {
   pos: number;
   end: number;
-}
-interface HashCommentHit {
-  line: number;
-  col: number;
-  commentStart: number;
-}
-
-interface LineSpan {
-  triple: "" | "'''" | '"""';
-  quote: "" | "'" | '"';
-  escaped: boolean;
 }
 
 const TS_EXTS: ReadonlySet<string> = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"]);
@@ -47,12 +37,9 @@ function findTsCommentsInSourceFile(sf: ts.SourceFile): CommentSpan[] {
   return [...byPos.values()].toSorted((a, b) => a.pos - b.pos);
 }
 
-function isIdentChar(ch: string | undefined): boolean {
-  return ch !== undefined && /^[A-Za-z0-9_$]$/.test(ch);
-}
-
 function needsSpaceBetween(prevChar: string | undefined, nextChar: string | undefined): boolean {
-  if (isIdentChar(prevChar) && isIdentChar(nextChar)) return true;
+  const isIdent = (ch: string | undefined): boolean => ch !== undefined && /^[A-Za-z0-9_$]$/.test(ch);
+  if (isIdent(prevChar) && isIdent(nextChar)) return true;
   if ((prevChar === "+" && nextChar === "+") || (prevChar === "-" && nextChar === "-")) return true;
   return (prevChar === "/" && (nextChar === "/" || nextChar === "*")) || (prevChar === "*" && nextChar === "/");
 }
@@ -93,98 +80,6 @@ function stripTsComments(content: string, spans: readonly CommentSpan[]): string
   return cleanupTouchedLines(chunks.join(""), touchedLines);
 }
 
-function isShellOrHookFile(relPath: string, ext: string): boolean {
-  return ext === ".sh" || relPath.startsWith(".githooks/");
-}
-
-function filterNonShebang(hits: readonly HashCommentHit[], content: string): HashCommentHit[] {
-  const hasShebang = (content.split("\n")[0] ?? "").startsWith("#!");
-  return hits.filter((hit) => !(hasShebang && hit.line === 1 && hit.commentStart === 0));
-}
-
-function matchTriple(line: string, i: number): "" | "'''" | '"""' {
-  if (line.startsWith('"""', i)) return '"""';
-  if (line.startsWith("'''", i)) return "'''";
-  return "";
-}
-
-function advanceQuotedChar(line: string, i: number, span: LineSpan): number {
-  const ch = line[i] ?? "";
-  if (span.triple !== "") {
-    if (line.startsWith(span.triple, i) && !(span.triple === '"""' && span.escaped)) {
-      span.triple = "";
-      span.escaped = false;
-      return 2;
-    }
-    span.escaped = ch === "\\" && !span.escaped;
-    return 0;
-  }
-  if (ch === span.quote && !(span.quote === '"' && span.escaped)) span.quote = "";
-  span.escaped = span.quote === '"' && ch === "\\" && !span.escaped;
-  return 0;
-}
-
-function findHashCommentInLine(line: string, state: { triple: "" | "'''" | '"""' }): number | null {
-  const span: LineSpan = { triple: state.triple, quote: "", escaped: false };
-  for (let i = 0; i < line.length; i++) {
-    if (span.triple !== "" || span.quote !== "") {
-      i += advanceQuotedChar(line, i, span);
-      continue;
-    }
-    const triple = matchTriple(line, i);
-    if (triple !== "") {
-      span.triple = triple;
-      i += 2;
-      continue;
-    }
-    const ch = line[i] ?? "";
-    if (ch === '"' || ch === "'") span.quote = ch;
-    else if (ch === "#" && (i === 0 || line[i - 1] === " " || line[i - 1] === "\t")) {
-      state.triple = span.triple;
-      return i;
-    }
-  }
-  state.triple = span.triple;
-  return null;
-}
-
-function findHashComments(content: string): HashCommentHit[] {
-  const lines = content.split("\n");
-  const hits: HashCommentHit[] = [];
-  const state: { triple: "" | "'''" | '"""' } = { triple: "" };
-  for (let idx = 0; idx < lines.length; idx++) {
-    const line = lines[idx];
-    if (line === undefined) continue;
-    const colIdx = findHashCommentInLine(line.endsWith("\r") ? line.slice(0, -1) : line, state);
-    if (colIdx !== null) hits.push({ line: idx + 1, col: colIdx + 1, commentStart: colIdx });
-  }
-  return hits;
-}
-
-function stripHashComments(content: string, preserveShebang: boolean): string {
-  const lines = content.split("\n");
-  const state: { triple: "" | "'''" | '"""' } = { triple: "" };
-  const out: string[] = [];
-  for (let idx = 0; idx < lines.length; idx++) {
-    const line = lines[idx];
-    if (line === undefined) continue;
-    if (preserveShebang && idx === 0 && line.startsWith("#!")) {
-      out.push(line);
-      continue;
-    }
-    const hasCr = line.endsWith("\r");
-    const body = hasCr ? line.slice(0, -1) : line;
-    const colIdx = findHashCommentInLine(body, state);
-    if (colIdx === null) {
-      out.push(line);
-      continue;
-    }
-    const before = body.slice(0, colIdx).replace(/[ \t]+$/, "");
-    if (before !== "") out.push(hasCr ? `${before}\r` : before);
-  }
-  return out.join("\n");
-}
-
 function checkHashHits(rel: string, content: string, shell: boolean, issues: GateIssue[]): void {
   const raw = findHashComments(content);
   const hits = shell ? filterNonShebang(raw, content) : raw;
@@ -195,7 +90,8 @@ export function checkNonTsComments(rootDir: string, files: readonly string[], is
   for (const filePath of files) {
     const rel = relative(rootDir, filePath).replaceAll("\\", "/");
     const ext = extname(filePath);
-    if (TS_EXTS.has(ext)) continue;
+    const shell = ext === ".sh" || rel.startsWith(".githooks/");
+    if (TS_EXTS.has(ext) || (ext !== ".json" && !HASH_EXTS.has(ext) && !shell)) continue;
     const content = readFileSync(filePath, "utf8");
     if (ext === ".json") {
       try {
@@ -205,8 +101,7 @@ export function checkNonTsComments(rootDir: string, files: readonly string[], is
       }
       continue;
     }
-    const shell = isShellOrHookFile(rel, ext);
-    if (HASH_EXTS.has(ext) || shell) checkHashHits(rel, content, shell, issues);
+    checkHashHits(rel, content, shell, issues);
   }
 }
 
@@ -214,6 +109,23 @@ export function checkSourceFileComments(sf: ts.SourceFile, rel: string, issues: 
   for (const span of findTsCommentsInSourceFile(sf)) {
     const pos = lineColAt(sf.text, span.pos);
     issues.push({ file: rel, line: pos.line, col: pos.col, rule: "no-comments", message: "comments forbidden" });
+  }
+  const visit = (node: ts.Node): void => {
+    if (ts.isExpressionStatement(node) && (ts.isStringLiteral(node.expression) || ts.isNoSubstitutionTemplateLiteral(node.expression))) {
+      const pos = lineColAt(sf.text, node.getStart(sf));
+      issues.push({ file: rel, line: pos.line, col: pos.col, rule: "no-comments", message: "standalone string statement forbidden" });
+    }
+    ts.forEachChild(node, visit);
+  };
+  visit(sf);
+}
+
+export function checkExtraTsComments(rootDir: string, files: readonly string[], checked: ReadonlySet<string>, issues: GateIssue[]): void {
+  for (const filePath of files) {
+    if (!TS_EXTS.has(extname(filePath))) continue;
+    const rel = relative(rootDir, filePath).replaceAll("\\", "/");
+    if (!checked.has(rel))
+      checkSourceFileComments(ts.createSourceFile(filePath, readFileSync(filePath, "utf8"), ts.ScriptTarget.ESNext, true), rel, issues);
   }
 }
 
@@ -234,7 +146,7 @@ export function fixRepoComments(rootDir: string, files: readonly string[], issue
       checkSourceFileComments(ts.createSourceFile(filePath, stripped, ts.ScriptTarget.ESNext, true), rel, issues);
       continue;
     }
-    const shell = isShellOrHookFile(rel, ext);
+    const shell = ext === ".sh" || rel.startsWith(".githooks/");
     if (!HASH_EXTS.has(ext) && !shell) continue;
     const hits = shell ? filterNonShebang(findHashComments(content), content) : findHashComments(content);
     if (hits.length === 0) continue;

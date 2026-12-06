@@ -149,7 +149,7 @@ $ shop orders --since k7m2p9x1/n8c4q2z0:v2~f9c2,cord-004,h1 --fields status,ship
 **4a. Visibility Guard:** Agent attempts to mutate `ord-003` (outside its `,cord-004` truncated view):
 ```bash
 $ shop updateOrder --id ord-003 --status canceled --if-state k7m2p9x1/n8c4q2z0:v3~f9c2,cord-004,h1 --op-id op-10
-# exit 4 (stdout empty or current divergence if requested)
+# exit 4 (stdout empty; pre-flight ViewSig visibility guard)
 # stderr: {"code":"HIDDEN_TARGET","retryable":true,"hint":"target ord-003 outside ViewSig cord-004"}
 ```
 

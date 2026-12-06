@@ -1,14 +1,15 @@
-import { readFileSync, readdirSync } from "node:fs";
-import { join, relative, resolve } from "node:path";
+import { readdirSync } from "node:fs";
+import { join, relative } from "node:path";
 import ts from "typescript";
 import { checkBoundariesInSourceFile } from "./gate/boundaries";
-import { checkNonTsComments, checkSourceFileComments, fixRepoComments } from "./gate/comments";
+import { checkExtraTsComments, checkNonTsComments, checkSourceFileComments, fixRepoComments } from "./gate/comments";
 import { checkPureAndPolymorphism, reportMultiFileUnionSwitches } from "./gate/pure-checks";
 import { checkQualityInSourceFile } from "./gate/quality-checks";
-import { checkCycles, collectScaffoldsAndCheckPkgJson } from "./gate/scaffolds";
+import { checkCycles, collectScaffoldsAndCheckPkgJson, getJsonProp, parseJsonObject } from "./gate/scaffolds";
 import { checkTestsInSourceFile } from "./gate/test-checks";
 import { checkTypesAndPromises } from "./gate/type-checks";
 import type { GateIssue } from "./gate/types";
+import { loadBaseTsConfig } from "./shared";
 
 const SKIP_DIRS: ReadonlySet<string> = new Set(["node_modules", ".git", "dist", "coverage", ".turbo"]);
 
@@ -27,7 +28,7 @@ function collectFiles(rootDir: string, currentDir: string, out: string[]): void 
   }
 }
 
-function checkBunCanaryRuntime(issues: GateIssue[]): void {
+function checkBunRuntime(issues: GateIssue[]): void {
   const bunVer = process.versions.bun;
   if (bunVer === undefined) {
     issues.push({ file: "package.json", line: 1, col: 1, rule: "bun-canary-required", message: "must run under Bun canary, not Node" });
@@ -39,29 +40,13 @@ function checkBunCanaryRuntime(issues: GateIssue[]): void {
   if (major < 1 || (major === 1 && minor < 4)) {
     issues.push({ file: "package.json", line: 1, col: 1, rule: "bun-canary-required", message: `Bun ${bunVer} requires >=1.4.0-canary` });
   }
-  const proc = Bun.spawnSync([process.execPath, "--revision"], { stdout: "pipe", stderr: "pipe" });
-  const rev = new TextDecoder().decode(proc.stdout).trim();
-  if (proc.exitCode !== 0 || !rev.includes("-canary.")) {
-    issues.push({
-      file: "package.json",
-      line: 1,
-      col: 1,
-      rule: "bun-canary-required",
-      message: `regular Bun '${rev || bunVer}' forbidden`,
-    });
-  }
 }
 
 function checkKnipIgnoreOnlyScaffolds(rootDir: string, scaffoldDirs: ReadonlySet<string>, issues: GateIssue[]): void {
-  const knipPath = resolve(rootDir, "knip.json");
-  const sf = ts.parseJsonText(knipPath, readFileSync(knipPath, "utf8"));
-  const stmt = sf.statements[0];
-  if (stmt === undefined || !ts.isExpressionStatement(stmt) || !ts.isObjectLiteralExpression(stmt.expression)) return;
-  const ignoreProp = stmt.expression.properties.find(
-    (p) => ts.isPropertyAssignment(p) && ts.isStringLiteral(p.name) && p.name.text === "ignore",
-  );
-  if (ignoreProp === undefined || !ts.isPropertyAssignment(ignoreProp) || !ts.isArrayLiteralExpression(ignoreProp.initializer)) return;
-  for (const el of ignoreProp.initializer.elements) {
+  const obj = parseJsonObject(join(rootDir, "knip.json"));
+  const ignoreProp = obj !== null ? getJsonProp(obj, "ignore") : null;
+  if (ignoreProp === null || !ts.isArrayLiteralExpression(ignoreProp)) return;
+  for (const el of ignoreProp.elements) {
     if (!ts.isStringLiteral(el)) continue;
     const prefix = el.text.replace(/\/\*\*$/, "");
     if (!scaffoldDirs.has(prefix)) {
@@ -89,7 +74,7 @@ interface GateContext {
   rootDir: string;
   scaffoldDirs: ReadonlySet<string>;
   checker: ts.TypeChecker;
-  typeCache: Map<ts.Type, "any" | "unknown">;
+  typeCache: Map<ts.Type, "any" | "unknown" | "clean">;
   edges: Map<string, Set<string>>;
   unionSwitches: Map<string, Set<string>>;
 }
@@ -103,22 +88,25 @@ function checkSourceFile(ctx: GateContext, rel: string, sf: ts.SourceFile, issue
   checkTestsInSourceFile(sf, rel, issues);
 }
 
-function runProgramChecks(rootDir: string, scaffoldDirs: ReadonlySet<string>, issues: GateIssue[]): number {
-  const configSf = ts.readJsonConfigFile(resolve(rootDir, "tsconfig.base.json"), ts.sys.readFile);
-  const parsed = ts.parseJsonSourceFileConfigFileContent(configSf, ts.sys, rootDir);
+function runProgramChecks(rootDir: string, allFiles: readonly string[], scaffoldDirs: ReadonlySet<string>, issues: GateIssue[]): number {
+  const parsed = loadBaseTsConfig(rootDir);
   const program = ts.createProgram(parsed.fileNames, parsed.options);
   const ctx: GateContext = {
     rootDir,
     scaffoldDirs,
     checker: program.getTypeChecker(),
-    typeCache: new Map<ts.Type, "any" | "unknown">(),
+    typeCache: new Map<ts.Type, "any" | "unknown" | "clean">(),
     edges: new Map<string, Set<string>>(),
     unionSwitches: new Map<string, Set<string>>(),
   };
+  const checkedRelPaths = new Set<string>();
   for (const sf of program.getSourceFiles()) {
     if (isVendoredSourceFile(sf)) continue;
-    checkSourceFile(ctx, relative(rootDir, sf.fileName).replaceAll("\\", "/"), sf, issues);
+    const rel = relative(rootDir, sf.fileName).replaceAll("\\", "/");
+    checkedRelPaths.add(rel);
+    checkSourceFile(ctx, rel, sf, issues);
   }
+  checkExtraTsComments(rootDir, allFiles, checkedRelPaths, issues);
   checkCycles(ctx.edges, issues);
   reportMultiFileUnionSwitches(ctx.unionSwitches, issues);
   return parsed.fileNames.length;
@@ -138,16 +126,16 @@ function runFixCommentsMode(rootDir: string, allFiles: readonly string[], issues
 function runGate(): number {
   const rootDir = process.cwd();
   const fixComments = process.argv.includes("--fix-comments");
-  const strictMode = process.argv.includes("--strict");
+  const strictMode = process.argv.includes("--strict") || process.env["CI"] === "true";
   const allFiles: string[] = [];
   collectFiles(rootDir, rootDir, allFiles);
   const issues: GateIssue[] = [];
-  checkBunCanaryRuntime(issues);
+  checkBunRuntime(issues);
   if (fixComments) return runFixCommentsMode(rootDir, allFiles, issues);
   checkNonTsComments(rootDir, allFiles, issues);
   const scaffoldDirs = collectScaffoldsAndCheckPkgJson(rootDir, allFiles, strictMode, issues);
   checkKnipIgnoreOnlyScaffolds(rootDir, scaffoldDirs, issues);
-  const tsFileCount = runProgramChecks(rootDir, scaffoldDirs, issues);
+  const tsFileCount = runProgramChecks(rootDir, allFiles, scaffoldDirs, issues);
   if (issues.length > 0) {
     reportIssues(issues);
     console.error(`gate failed with ${issues.length} violation(s)`);

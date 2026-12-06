@@ -19,9 +19,6 @@ export const PURE_PACKAGE_DIRS: ReadonlySet<string> = new Set(["codec", "viewsig
 
 export const TRANSPORT_CONSOLE_ALLOW: ReadonlySet<string> = new Set([
   "packages/cli/src/channel.ts",
-  "packages/cli/src/render-compact.ts",
-  "packages/cli/src/render-human.ts",
-  "packages/cli/src/render-json.ts",
   "packages/mcp/src/stdio.ts",
   "packages/mcp/src/http.ts",
 ]);
@@ -154,13 +151,13 @@ export const ALLOWED_WORKSPACE_DEPS: Record<string, readonly string[]> = {
   "@dyffr/cli": ["@dyffr/viewsig"],
   "@dyffr/mcp": ["@dyffr/viewsig"],
   "@dyffr/sdk": ["@dyffr/codec", "@dyffr/viewsig", "@dyffr/merkle", "@dyffr/store", "@dyffr/wal", "@dyffr/gate"],
-  "examples/shop": ["@dyffr/sdk", "@dyffr/cli", "@dyffr/mcp", "@dyffr/codec", "@dyffr/viewsig"],
+  "examples/shop": ["@dyffr/sdk", "@dyffr/cli", "@dyffr/mcp"],
   "examples/stateful-sqlite": ["@dyffr/codec", "@dyffr/viewsig", "@dyffr/cli", "@dyffr/mcp"],
 };
 
 export function isProductSrc(relPath: string): boolean {
   const [group, , dir] = relPath.split("/");
-  return (group === "packages" || group === "examples") && dir === "src";
+  return !isTestPath(relPath) && (group === "packages" || group === "examples") && dir === "src";
 }
 
 export function isTestPath(relPath: string): boolean {

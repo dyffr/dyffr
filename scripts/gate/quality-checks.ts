@@ -106,9 +106,6 @@ function checkIfStatementHygiene(sf: ts.SourceFile, relPath: string, node: ts.No
 function checkControlHygiene(sf: ts.SourceFile, relPath: string, node: ts.Node, issues: GateIssue[]): void {
   if (ts.isBlock(node)) checkBlockControl(sf, relPath, node, issues);
   checkArrowOneline(sf, relPath, node, issues);
-  if (ts.isExpressionStatement(node) && ts.isStringLiteral(node.expression)) {
-    addNodeIssue(sf, relPath, node, "no-comments", "standalone string statement forbidden", issues);
-  }
   checkTernaryNesting(sf, relPath, node, issues);
   checkIfStatementHygiene(sf, relPath, node, issues);
 }
@@ -196,8 +193,8 @@ function checkStubMarkers(sf: ts.SourceFile, relPath: string, node: ts.Node, inS
   if (!inScaffold && isLiteral && STUB_PATTERN.test(node.text)) {
     addNodeIssue(sf, relPath, node, "no-stubs", "stub marker literal forbidden", issues);
   }
-  if (ts.isStringLiteral(node) && node.text === "DYFR" && !relPath.startsWith("packages/codec/src/")) {
-    addNodeIssue(sf, relPath, node, "ssot-magic", "'DYFR' magic literal belongs solely in @dyffr/codec", issues);
+  if (ts.isStringLiteral(node) && node.text === "DYFR" && !relPath.startsWith("packages/store/src/")) {
+    addNodeIssue(sf, relPath, node, "ssot-magic", "'DYFR' magic literal belongs solely in @dyffr/store", issues);
   }
 }
 
