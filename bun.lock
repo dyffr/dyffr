@@ -12,6 +12,115 @@
         "typescript": "^5.7.0",
       },
     },
+    "examples/shop": {
+      "name": "dyffr-example-shop",
+      "version": "1.0.0",
+      "dependencies": {
+        "@dyffr/cli": "workspace:*",
+        "@dyffr/mcp": "workspace:*",
+        "@dyffr/sdk": "workspace:*",
+        "zod": "^4.6.7",
+      },
+    },
+    "examples/stateful-sqlite": {
+      "name": "dyffr-example-stateful-sqlite",
+      "version": "1.0.0",
+      "dependencies": {
+        "@dyffr/cli": "workspace:*",
+        "@dyffr/codec": "workspace:*",
+        "@dyffr/mcp": "workspace:*",
+        "@dyffr/viewsig": "workspace:*",
+      },
+    },
+    "packages/cli": {
+      "name": "@dyffr/cli",
+      "version": "1.0.0",
+      "dependencies": {
+        "@dyffr/viewsig": "workspace:*",
+      },
+    },
+    "packages/codec": {
+      "name": "@dyffr/codec",
+      "version": "1.0.0",
+    },
+    "packages/gate": {
+      "name": "@dyffr/gate",
+      "version": "1.0.0",
+      "dependencies": {
+        "@dyffr/codec": "workspace:*",
+        "@dyffr/store": "workspace:*",
+        "@dyffr/viewsig": "workspace:*",
+      },
+    },
+    "packages/mcp": {
+      "name": "@dyffr/mcp",
+      "version": "1.0.0",
+      "dependencies": {
+        "@dyffr/viewsig": "workspace:*",
+      },
+    },
+    "packages/merkle": {
+      "name": "@dyffr/merkle",
+      "version": "1.0.0",
+      "dependencies": {
+        "@dyffr/codec": "workspace:*",
+        "@dyffr/viewsig": "workspace:*",
+      },
+    },
+    "packages/sdk": {
+      "name": "@dyffr/sdk",
+      "version": "1.0.0",
+      "dependencies": {
+        "@dyffr/codec": "workspace:*",
+        "@dyffr/gate": "workspace:*",
+        "@dyffr/merkle": "workspace:*",
+        "@dyffr/store": "workspace:*",
+        "@dyffr/viewsig": "workspace:*",
+        "@dyffr/wal": "workspace:*",
+      },
+    },
+    "packages/store": {
+      "name": "@dyffr/store",
+      "version": "1.0.0",
+      "dependencies": {
+        "@dyffr/codec": "workspace:*",
+        "@dyffr/viewsig": "workspace:*",
+      },
+    },
+    "packages/store-redis": {
+      "name": "@dyffr/store-redis",
+      "version": "1.0.0",
+      "dependencies": {
+        "@dyffr/codec": "workspace:*",
+        "@dyffr/store": "workspace:*",
+        "@dyffr/viewsig": "workspace:*",
+      },
+    },
+    "packages/store-s3": {
+      "name": "@dyffr/store-s3",
+      "version": "1.0.0",
+      "dependencies": {
+        "@dyffr/codec": "workspace:*",
+        "@dyffr/store": "workspace:*",
+        "@dyffr/viewsig": "workspace:*",
+      },
+    },
+    "packages/viewsig": {
+      "name": "@dyffr/viewsig",
+      "version": "1.0.0",
+      "dependencies": {
+        "@dyffr/codec": "workspace:*",
+      },
+    },
+    "packages/wal": {
+      "name": "@dyffr/wal",
+      "version": "1.0.0",
+      "dependencies": {
+        "@dyffr/codec": "workspace:*",
+        "@dyffr/store": "workspace:*",
+        "@dyffr/viewsig": "workspace:*",
+      },
+    },
   },
   "packages": {
     "@babel/helper-string-parser": ["@babel/helper-string-parser@7.29.17", "", {}, "sha512-iY5lvqFhfgMXp4o4zWads4NvQZXizBxzCoADPOgFMcMwk1XefAdBJbc9i1y94aflY57lokjOjRTa3AOOW9R7BQ=="],
@@ -41,6 +150,28 @@
     "@biomejs/cli-win32-x64": ["@biomejs/cli-win32-x64@1.9.4", "", { "os": "win32", "cpu": "x64" }, "sha512-8Y5wMhVIPaWe6jw2H+KlEm4wP/f7EW3810ZLmDlrEEy5KvBsb9ECEfu/kMWD484ijfQ8+nIi0giMgu9g1UAuuA=="],
 
     "@colors/colors": ["@colors/colors@1.5.0", "", {}, "sha512-ooWCrlZP11i8GImSjTHYHLkvFDP48nS4+204nGb1RiX/WXYHmJA2III9/e2DWVabCESdW7hBAEzHRqUn9OUVvQ=="],
+
+    "@dyffr/cli": ["@dyffr/cli@workspace:packages/cli"],
+
+    "@dyffr/codec": ["@dyffr/codec@workspace:packages/codec"],
+
+    "@dyffr/gate": ["@dyffr/gate@workspace:packages/gate"],
+
+    "@dyffr/mcp": ["@dyffr/mcp@workspace:packages/mcp"],
+
+    "@dyffr/merkle": ["@dyffr/merkle@workspace:packages/merkle"],
+
+    "@dyffr/sdk": ["@dyffr/sdk@workspace:packages/sdk"],
+
+    "@dyffr/store": ["@dyffr/store@workspace:packages/store"],
+
+    "@dyffr/store-redis": ["@dyffr/store-redis@workspace:packages/store-redis"],
+
+    "@dyffr/store-s3": ["@dyffr/store-s3@workspace:packages/store-s3"],
+
+    "@dyffr/viewsig": ["@dyffr/viewsig@workspace:packages/viewsig"],
+
+    "@dyffr/wal": ["@dyffr/wal@workspace:packages/wal"],
 
     "@emnapi/core": ["@emnapi/core@2.0.0-beta.3", "", { "dependencies": { "@emnapi/wasi-threads": "2.2.0", "tslib": "^2.4.0" } }, "sha512-KA+gOBtbifRATmUa/Gpf5C2B2EJ0r4brHUT3XSgACeHREcuiObXH56xd+B3fFsEFbUT04VBEe6MuZiCtMp0tQg=="],
 
@@ -151,6 +282,10 @@
     "doctypes": ["doctypes@1.1.0", "", {}, "sha512-LLBi6pEqS6Do3EKQ3J0NqHWV5hhb78Pi8vvESYwyOy2c31ZEZVdtitdzsQsKb7878PEERhzUk0ftqGhG6Mz+pQ=="],
 
     "dunder-proto": ["dunder-proto@1.0.1", "", { "dependencies": { "call-bind-apply-helpers": "^1.0.1", "es-errors": "^1.3.0", "gopd": "^1.2.0" } }, "sha512-KIN/nDJBQRcXw0MLVhZE9iQHmG68qAVIBg9CqmUYjmQIhgij9U5MFvrqkUL5FbtyyzZuOeOt0zdeRe4UY7ct+A=="],
+
+    "dyffr-example-shop": ["dyffr-example-shop@workspace:examples/shop"],
+
+    "dyffr-example-stateful-sqlite": ["dyffr-example-stateful-sqlite@workspace:examples/stateful-sqlite"],
 
     "emoji-regex": ["emoji-regex@8.0.0", "", {}, "sha512-MSjYzcWNOA0ewAHpz0MxpYFvwg6yjy1NG3xteoqz644VCo/RPgnr1/GGt+ic3iJTzQ8Eu3TdM14SawnVUmGE6A=="],
 

@@ -93,6 +93,7 @@ async function buildPackage(rootDir: string, pkgDir: string, baseOptions: ts.Com
 
   const dtsOptions: ts.CompilerOptions = {
     ...baseOptions,
+    customConditions: [],
     noEmit: false,
     declaration: true,
     declarationMap: true,

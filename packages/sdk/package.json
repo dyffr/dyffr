@@ -1,0 +1,23 @@
+{
+  "name": "@dyffr/sdk",
+  "version": "1.0.0",
+  "type": "module",
+  "sideEffects": false,
+  "dyffrScaffold": true,
+  "files": ["dist"],
+  "dependencies": {
+    "@dyffr/codec": "workspace:*",
+    "@dyffr/gate": "workspace:*",
+    "@dyffr/merkle": "workspace:*",
+    "@dyffr/store": "workspace:*",
+    "@dyffr/viewsig": "workspace:*",
+    "@dyffr/wal": "workspace:*"
+  },
+  "exports": {
+    ".": {
+      "bun": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  }
+}
