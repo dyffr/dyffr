@@ -1,6 +1,6 @@
 # `dyffr` Project Structure (Bun-First)
 
-**Toolchain:** Bun `>=1.2` (workspaces, native test runner, `Bun.serve`, `Bun.s3`, `Bun.redis`, `bun:ffi`, `bun build --compile` single-binary CLI emitter).  
+**Toolchain:** Bun `>=1.4.0-canary` Rust runtime (workspaces, native test runner, `Bun.serve`, `Bun.s3`, `Bun.redis`, `bun:ffi`, `bun build --compile` single-binary CLI emitter).  
 **Publish Targets:** `@dyffr/*` on npm + single-file native executables for CLI consumers.
 
 ---
@@ -10,11 +10,16 @@
 ```text
 dyffr/
 ├── package.json                      # Bun workspaces + root scripts
+├── .gitignore                        # Ignores node_modules, dist, coverage
+├── .gitattributes                    # Enforces LF line endings
 ├── bunfig.toml                       # Test runner, preload, lockfile config
 ├── tsconfig.base.json                # Strict TS (`bundler` resolution, noUncheckedIndexedAccess)
 ├── biome.json                        # Sub-100ms lint & format
+├── .githooks/pre-commit              # Local lint + typecheck gate
+├── .github/workflows/ci.yml          # Canary CI gate, 90% test coverage, cross-OS compile
 ├── scripts/
-│   └── build-packages.ts             # Isolated .d.ts + ESM dist emitter per workspace
+│   ├── build-packages.ts             # Isolated .d.ts + ESM dist emitter per workspace
+│   └── gate.ts                       # Zero-comment, zero-any/unknown, canary & DAG AST gate
 ├── docs/
 │   ├── dyffr.architecture.md         # Canonical v1 protocol & kernel spec
 │   ├── dyffr.project-structure.md    # Monorepo layout & DAG spec
@@ -181,13 +186,21 @@ Strict acyclic graph. Transports (`@dyffr/cli`, `@dyffr/mcp`) consume pure Frame
 {
   "name": "dyffr-monorepo",
   "private": true,
+  "engines": {
+    "bun": ">=1.4.0-canary"
+  },
   "workspaces": ["packages/*", "examples/*"],
   "scripts": {
     "test": "bun test --concurrent",
     "typecheck": "tsc --noEmit -p tsconfig.base.json",
-    "lint": "biome check .",
+    "lint:biome": "biome check .",
+    "lint:gate": "bun run scripts/gate.ts",
+    "lint": "bun run lint:biome && bun run lint:gate",
+    "comments:clean": "bun run scripts/gate.ts --fix-comments && biome check --write .",
     "build": "bun run scripts/build-packages.ts",
-    "compile:shop": "bun build examples/shop/src/index.ts --compile --outfile dist/shop"
+    "compile:shop": "bun build examples/shop/src/index.ts --compile --outfile dist/shop",
+    "ci": "bun run lint && bun run typecheck && bun run test && bun run build && bun run compile:shop",
+    "prepare": "git config core.hooksPath .githooks || true"
   },
   "devDependencies": {
     "@biomejs/biome": "^1.9.0",

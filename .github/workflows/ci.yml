@@ -1,0 +1,77 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: canary
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-canary-${{ hashFiles('bun.lock', 'bun.lockb', 'package.json', 'packages/*/package.json', 'examples/*/package.json') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-canary-
+      - run: bun --revision | grep -q -- '-canary\.'
+      - run: bun install --frozen-lockfile
+      - run: bun audit --audit-level=high
+      - run: bun run lint:biome
+      - run: bun run lint:gate
+      - run: bun run typecheck
+
+  test:
+    needs: gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: canary
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-canary-${{ hashFiles('bun.lock', 'bun.lockb', 'package.json', 'packages/*/package.json', 'examples/*/package.json') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-canary-
+      - run: bun --revision | grep -q -- '-canary\.'
+      - run: bun install --frozen-lockfile
+      - run: bun run test
+
+  build:
+    needs: gate
+    strategy:
+      fail-fast: true
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: canary
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-bun-canary-${{ hashFiles('bun.lock', 'bun.lockb', 'package.json', 'packages/*/package.json', 'examples/*/package.json') }}
+          restore-keys: |
+            ${{ runner.os }}-bun-canary-
+      - run: bun --revision | grep -q -- '-canary\.'
+      - run: bun install --frozen-lockfile
+      - run: bun run build
+      - run: bun run compile:shop
+      - run: test -x dist/shop

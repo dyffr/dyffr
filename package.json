@@ -1,0 +1,25 @@
+{
+  "name": "dyffr-monorepo",
+  "private": true,
+  "engines": {
+    "bun": ">=1.4.0-canary"
+  },
+  "workspaces": ["packages/*", "examples/*"],
+  "scripts": {
+    "test": "bun test --concurrent",
+    "typecheck": "tsc --noEmit -p tsconfig.base.json",
+    "lint:biome": "biome check .",
+    "lint:gate": "bun run scripts/gate.ts",
+    "lint": "bun run lint:biome && bun run lint:gate",
+    "comments:clean": "bun run scripts/gate.ts --fix-comments && biome check --write .",
+    "build": "bun run scripts/build-packages.ts",
+    "compile:shop": "bun build examples/shop/src/index.ts --compile --outfile dist/shop",
+    "ci": "bun run lint && bun run typecheck && bun run test && bun run build && bun run compile:shop",
+    "prepare": "git config core.hooksPath .githooks || true"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "^1.9.0",
+    "@types/bun": "latest",
+    "typescript": "^5.7.0"
+  }
+}
