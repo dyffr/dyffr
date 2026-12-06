@@ -1,0 +1,9 @@
+/tsconfig.base.json @maintainers
+/biome.json @maintainers
+/bunfig.toml @maintainers
+/knip.json @maintainers
+/.jscpd.json @maintainers
+/scripts/gate.ts @maintainers
+/scripts/gate/ @maintainers
+/.github/ @maintainers
+/docs/ @maintainers

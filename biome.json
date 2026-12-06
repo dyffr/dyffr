@@ -16,7 +16,7 @@
     "enabled": true,
     "indentStyle": "space",
     "indentWidth": 2,
-    "lineWidth": 100
+    "lineWidth": 140
   },
   "linter": {
     "enabled": true,
@@ -28,12 +28,18 @@
         "noUnusedFunctionParameters": "error",
         "noUnusedPrivateClassMembers": "error"
       },
+      "performance": {
+        "noAccumulatingSpread": "error",
+        "noDelete": "error",
+        "noReExportAll": "error"
+      },
       "style": {
         "useImportType": "error",
         "useExportType": "error",
         "useConst": "error",
         "noVar": "error",
         "noParameterAssign": "error",
+        "useCollapsedElseIf": "error",
         "useNodejsImportProtocol": "error"
       },
       "suspicious": {
@@ -41,9 +47,23 @@
         "noImplicitAnyLet": "error",
         "noDoubleEquals": "error",
         "noAssignInExpressions": "error",
+        "noConsoleLog": "error",
+        "noGlobalAssign": "error",
         "noShadowRestrictedNames": "error",
         "noConfusingVoidType": "error"
       }
     }
-  }
+  },
+  "overrides": [
+    {
+      "include": ["scripts/**/*.ts"],
+      "linter": {
+        "rules": {
+          "suspicious": {
+            "noConsoleLog": "off"
+          }
+        }
+      }
+    }
+  ]
 }

@@ -63,11 +63,7 @@ function discoverPackageDirs(packagesRoot: string): string[] {
   return ordered;
 }
 
-async function buildPackage(
-  rootDir: string,
-  pkgDir: string,
-  baseOptions: ts.CompilerOptions,
-): Promise<boolean> {
+async function buildPackage(rootDir: string, pkgDir: string, baseOptions: ts.CompilerOptions): Promise<boolean> {
   const srcDir = join(pkgDir, "src");
   const distDir = join(pkgDir, "dist");
   const entrypoint = join(srcDir, "index.ts");

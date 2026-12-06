@@ -1,0 +1,81 @@
+import { readFileSync } from "node:fs";
+import { relative } from "node:path";
+import ts from "typescript";
+import { resolvePackageContext } from "./boundaries";
+import { ALLOWED_WORKSPACE_DEPS, BANNED_NPM_DEPS, type GateIssue } from "./types";
+
+function parseJsonObj(filePath: string): ts.ObjectLiteralExpression | null {
+  const sf = ts.parseJsonText(filePath, readFileSync(filePath, "utf8"));
+  const stmt = sf.statements[0];
+  return stmt !== undefined && ts.isExpressionStatement(stmt) && ts.isObjectLiteralExpression(stmt.expression) ? stmt.expression : null;
+}
+
+function readAllDepsFromPkgJson(obj: ts.ObjectLiteralExpression): string[] {
+  const deps: string[] = [];
+  const sections = new Set(["dependencies", "peerDependencies", "optionalDependencies"]);
+  for (const prop of obj.properties) {
+    if (!ts.isPropertyAssignment(prop) || !ts.isStringLiteral(prop.name) || !sections.has(prop.name.text)) continue;
+    if (!ts.isObjectLiteralExpression(prop.initializer)) continue;
+    for (const dep of prop.initializer.properties)
+      if (ts.isPropertyAssignment(dep) && ts.isStringLiteral(dep.name)) deps.push(dep.name.text);
+  }
+  return deps;
+}
+
+export function collectScaffoldsAndCheckPkgJson(
+  rootDir: string,
+  files: readonly string[],
+  strict: boolean,
+  issues: GateIssue[],
+): Set<string> {
+  const scaffoldDirs = new Set<string>();
+  for (const filePath of files) {
+    const rel = relative(rootDir, filePath).replaceAll("\\", "/");
+    if (!rel.endsWith("/package.json")) continue;
+    const pkg = resolvePackageContext(rootDir, filePath);
+    const obj = parseJsonObj(filePath);
+    if (pkg === null || obj === null) continue;
+    const hasScaffold = obj.properties.some(
+      (p) =>
+        ts.isPropertyAssignment(p) &&
+        ts.isStringLiteral(p.name) &&
+        p.name.text === "dyffrScaffold" &&
+        p.initializer.kind === ts.SyntaxKind.TrueKeyword,
+    );
+    if (hasScaffold) {
+      if (strict)
+        issues.push({
+          file: rel,
+          line: 1,
+          col: 1,
+          rule: "scaffold-not-allowed",
+          message: `${pkg.key} retains dyffrScaffold under --strict`,
+        });
+      scaffoldDirs.add(pkg.dirPrefix);
+    }
+    const allowed = ALLOWED_WORKSPACE_DEPS[pkg.key];
+    for (const dep of readAllDepsFromPkgJson(obj)) {
+      if (BANNED_NPM_DEPS.has(dep))
+        issues.push({ file: rel, line: 1, col: 1, rule: "native-first", message: `banned non-native dep ${dep}` });
+      else if (dep.startsWith("@dyffr/") && allowed !== undefined && !allowed.includes(dep)) {
+        issues.push({ file: rel, line: 1, col: 1, rule: "dag-boundary", message: `${pkg.key} must not depend on ${dep}` });
+      }
+    }
+  }
+  return scaffoldDirs;
+}
+
+function visitCycle(node: string, edges: ReadonlyMap<string, ReadonlySet<string>>, color: Map<string, number>, issues: GateIssue[]): void {
+  color.set(node, 1);
+  for (const next of edges.get(node) ?? []) {
+    const c = color.get(next) ?? 0;
+    if (c === 1) issues.push({ file: node, line: 1, col: 1, rule: "no-circular-imports", message: `circular dependency -> ${next}` });
+    else if (c === 0) visitCycle(next, edges, color, issues);
+  }
+  color.set(node, 2);
+}
+
+export function checkCycles(edges: ReadonlyMap<string, ReadonlySet<string>>, issues: GateIssue[]): void {
+  const color = new Map<string, number>();
+  for (const file of edges.keys()) if ((color.get(file) ?? 0) === 0) visitCycle(file, edges, color, issues);
+}

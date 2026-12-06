@@ -2,3 +2,4 @@
 coverage = true
 coverageThreshold = 0.90
 timeout = 10000
+preload = ["./scripts/test-preload.ts"]
