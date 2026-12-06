@@ -32,7 +32,7 @@ dyffr/
 │   │   │   │   └── crypto.ts         # CryptoProvider interface (HMAC/version_id injection)
 │   │   │   ├── codec/
 │   │   │   │   ├── cbor.ts           # Deterministic CBOR (RFC 8949 §4.2)
-│   │   │   │   ├── hash.ts           # BLAKE3-128 + 8-char Base64url prefix + Scope/State + % escape
+│   │   │   │   ├── hash.ts           # BLAKE3-128 + 8-char Base64url prefix + Scope/State (sorted CBOR) + % escape
 │   │   │   │   └── diff.ts           # RFC 6901 JSON-Pointer diff + prefix collapse (>=16)
 │   │   │   └── frame/
 │   │   │       ├── framer.ts         # View slicer (priority/key, --budget, sigils >,<,...,!big,=N)
@@ -46,7 +46,8 @@ dyffr/
 │   │   ├── src/
 │   │   │   ├── index.ts              # parseToken(), formatViewSig(), assertVisible()
 │   │   │   ├── token.ts              # Full + bare Delta parser; POSIX-safe f/a/c/h comma tags
-│   │   │   └── occ.ts                # ScopeMetadata check + (AfterKey, CutKey] window visibility
+│   │   │   ├── occ.ts                # ScopeMetadata check + (AfterKey, CutKey] window visibility
+│   │   │   └── transport.ts          # Pure TransportApp & TransportOutcome contracts + capability flags
 │   │   └── tests/
 │   │       └── viewsig.test.ts       # Bare Delta resolution, --after bounds, shell-safe round-trip
 │   │
@@ -212,6 +213,8 @@ Strict acyclic graph. Transports (`@dyffr/cli`, `@dyffr/mcp`) consume pure Frame
   }
 }
 ```
+
+> **Isolated Declarations Constraint:** With `"isolatedDeclarations": true`, all exported functions, constants, and fluent builder signatures (`dyffr.app()`, `dyffr.bind()`, `createCodec()`, `serveCli()`, `serveMcp()`) must declare explicit TypeScript return types across package boundaries.
 
 ### `bunfig.toml`
 ```toml

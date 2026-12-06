@@ -113,14 +113,13 @@ $ shop orders --fields status,ship,items --budget 10 | cat
 ### Turn 2: Priority Reveal (`>`), Displacement (`<`), Field Widening, & Bulk Collapse
 
 Between turns:
-* `spam-01`..`spam-16` purge cleanly (`- spam-* (16)`).
+* `spam-01`..`spam-16` purge off-window (total drops `20` $\to$ `4`; suppressed from delta ops because caller's prior `cord-002` slice never received `spam-*`).
 * `ord-004` upgrades to `tier="vip"` (priority `0`), sorting `(0, ord-001)`, `(0, ord-004)`, `(1, ord-002)`, `(1, ord-003)`.
 * Agent polls `--since`, widens `--fields` to add `etaMin`, keeping `--budget 75`:
 
 ```bash
 $ shop orders --since k7m2p9x1/m3b8x2v9:v1~f4a8,cord-002 --fields status,ship,items,etaMin --budget 75
 @n8c4q2z0:v2~f9c2,cord-004,h1
-- spam-* (16)
 ~ ord-001 +/etaMin 25
 > ord-004 status="pending" ship={city="LA",zip="90001"} items={sku-2:{qty=1,price=80}} etaMin=18
 < 1
@@ -129,7 +128,7 @@ $ shop orders --since k7m2p9x1/m3b8x2v9:v1~f4a8,cord-002 --fields status,ship,it
 * `Scope` omitted in delta header (`:` only, no `/`).
 * `ord-001` gains `+/etaMin` cleanly without false diffing.
 * `ord-004` enters window as `>` (revealed), displacing `ord-002` out of window (`< 1`, not deleted).
-* `spam-* (16)` collapses because 16 items deleted and zero `spam-*` survive.
+* Off-window `spam-*` deletes stay silent to preserve `--have` slice parity, while `boundary` updates cleanly (`2/4`).
 
 ---
 
@@ -228,7 +227,15 @@ $ shop orders --repair ord-001
 **6c. Structured JSON Output (`--format json`):**
 ```bash
 $ shop orders --budget 100 --format json
-{"token":"k7m2p9x1/q9x1z4m8:v5~cord-004","kind":"snapshot","entities":[...],"boundary":{"shown":2,"total":4,"after":"ord-004"}}
+{"token":"k7m2p9x1/q9x1z4m8:v5~cord-004","kind":"snapshot","entities":[...],"boundary":{"shown":2,"total":4,"has_more":true,"after":"ord-004"}}
+```
+
+**6d. Bulk Tombstone Collapse (On Unwindowed Baseline):**
+Assuming an unwindowed baseline (`@k7m2p9x1/s1a2b3c4:v6`, 20 orders including `spam-01`..`spam-16`), purging all 16 `spam-*` rows while zero `spam-*` survive collapses tombstones cleanly:
+```bash
+$ shop orders --since k7m2p9x1/s1a2b3c4:v6
+@q9x1z4m8:v7~h1
+- spam-* (16)
 ```
 
 ---
@@ -313,7 +320,7 @@ import { parseToken, assertVisible, ViewSigError } from "@dyffr/viewsig";
 
 // 1. Pure zero-I/O codec with injected host secret HMAC and bounded in-memory baseline ring
 const orderCodec = createCodec(OrderPolicy, {
-  hmacSecret: (v) => hostVault.hmacSha256(v),
+  crypto: { hmac: (v) => hostVault.hmacSha256(v) },
 });
 const baselines = new MemoryBaselineRing({ maxEntriesPerScope: 8 });
 
@@ -355,7 +362,7 @@ export function checkWritePrecondition(expectedScope: string, tokenStr: string, 
   assertVisible(OrderPolicy, tok.viewSig, {
     targetKey,
     requiredFields,
-    inWindow: (afterKey, cutKey) => nativeDb.isKeyInWindow(tok.scope, targetKey, afterKey, cutKey),
+    inWindow: (afterKey, cutKey) => nativeDb.isKeyInWindow(expectedScope, targetKey, afterKey, cutKey),
   }); // Throws typed ViewSigError { code: "HIDDEN_TARGET" | "FIELD_MASKED" }
 }
 ```
