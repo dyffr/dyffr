@@ -1,0 +1,9 @@
+{
+  "threshold": 0,
+  "minTokens": 50,
+  "minLines": 5,
+  "reporters": ["console"],
+  "format": ["typescript", "javascript"],
+  "path": ["."],
+  "ignore": ["**/node_modules/**", "**/dist/**", "**/coverage/**", "**/.git/**", "**/docs/**", "**/*.test.ts", "**/*.spec.ts"]
+}

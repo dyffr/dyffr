@@ -1,7 +1,7 @@
 # `dyffr` Architecture Specification
 
 **Version:** `1.0` (`ProtocolVer = 1`)  
-**Scope:** Stateless state-sync SDK (`dyffr-core`, `dyffr-cli`, `dyffr-mcp`) for CLI binaries and MCP servers operated by decoupled, concurrent callers over standard I/O and JSON-RPC.
+**Scope:** Modular state-sync protocol & SDK (`dyffr-codec`, `dyffr-viewsig`, `dyffr-merkle`, optional `dyffr-store`/`dyffr-wal`/`dyffr-gate` polyfills, `dyffr-sdk` facade, `dyffr-cli`, `dyffr-mcp`) for both stateful ACID engines and stateless API wrappers.
 
 ---
 
@@ -24,26 +24,28 @@
 ## 2. Layered Architecture
 
 ```text
-┌────────────────────────────────────────────────────────────────┐
-│ Transports:  dyffr-cli (stdio/exit)  │  dyffr-mcp (JSON-RPC)   │
-├────────────────────────────────────────────────────────────────┤
-│ Middleware:  Command Pipeline (View, Baseline, Intent, Gate)   │
-├────────────────────────────────────────────────────────────────┤
-│ Kernel (dyffr-core):                                           │
-│   1. Entity Schema & R/W-Sets   3. Dual KV Store (states/WAL)  │
-│   2. CBOR Codec, Merkle & Diff  4. Sync, OCC & Gate Engine     │
-├────────────────────────────────────────────────────────────────┤
-│ Host Driver: resolve_authz │ fetch │ mutate │ reconcile        │
-└────────────────────────────────────────────────────────────────┘
+┌─────────────────────────────────────────────────────────────────────────┐
+│ Transports:   dyffr-cli (stdio/exit)      │  dyffr-mcp (JSON-RPC)       │
+├─────────────────────────────────────────────────────────────────────────┤
+│ Facade:       dyffr-sdk (composes pure core + optional polyfills)       │
+├──────────────────────────────────────────┬──────────────────────────────┤
+│ Pure Core (0 I/O, embeddable directly):  │ Optional Polyfills:          │
+│   • dyffr-codec   (schema, CBOR, diff)   │   • dyffr-store (states KV)  │
+│   • dyffr-viewsig (trailer + visibility) │   • dyffr-wal   (intents)    │
+│   • dyffr-merkle  (trie, --have, repair) │   • dyffr-gate  (--until)    │
+├──────────────────────────────────────────┴──────────────────────────────┤
+│ Host Driver / Engine Adapter: resolveAuthz │ fetch │ fetchBaseline?     │
+│                               mutate? │ reconcile? │ assertVisibility?  │
+└─────────────────────────────────────────────────────────────────────────┘
 ```
 
-* **`dyffr-core`:** Four irreducible engine primitives plus the `(View, Baseline, Intent, Gate)` execution pipeline.
-* **`dyffr-cli`:** CLI flag binder, `isatty` format selector, `stdout`/`stderr` router, and exit code mapper.
-* **`dyffr-mcp`:** JSON-RPC 2.0 server adapter (stdio and Streamable HTTP) exposing domain commands as MCP `tools`.
+* **Pure Core (`dyffr-codec`, `dyffr-viewsig`, optional `dyffr-merkle`):** Zero filesystem, network, timer, or store dependencies. Exposes a minimal 2-method `BaselineCache` interface (`get`/`put` keyed by `(ProtocolVer, Scope, StateDigest)`) with a built-in `MemoryBaselineRing` so stateful engines embed pure framing over current ACID state without mounting `dyffr-store` or `dyffr-wal`.
+* **Polyfills (`dyffr-store`, `dyffr-wal`, `dyffr-gate`):** Optional modules for stateless external backends lacking native revision history, idempotency tables, or async timers.
+* **Facade & Transports (`dyffr-sdk`, `dyffr-cli`, `dyffr-mcp`):** `dyffr-sdk` binds core + polyfills into the `(View, Baseline, Intent, Gate)` pipeline; transports consume pure `Frame` and outcome types only.
 
 ---
 
-## 3. Kernel Primitives (`dyffr-core`)
+## 3. Granular Primitives
 
 ### P1. Declarative Entity Schema & Command R/W-Sets
 Every collection declares a deterministic primary key $K$ (array indices such as `/items/0` are forbidden) and assigns each attribute to one of six field classes:
@@ -58,36 +60,37 @@ Every collection declares a deterministic primary key $K$ (array indices such as
 | `noise` | Ephemeral metadata (`request_id`, latency) | No | No | No | Yes |
 
 * **Derived Pipelines:**
-  * $\pi_{\text{sync}}$: Computes `State` and diffs; strips `volatile` and `noise` to prevent digest thrashing.
+  * $\pi_{\text{sync}}$: Computes `State` and diffs; strips `volatile` and `noise` to prevent digest thrashing. `volatile` fields appear in `compact` output only when explicitly named in `--fields` (never hashed into `State`, and when requested, require loaded-baseline view-slice equality rather than the O(1) `tryFrameUnchanged` shortcut).
   * $\pi_{\text{pred}}$: Evaluates `--until` predicates (retains `volatile` runtime state).
   * $\pi_{\text{cas}}$: Fallback pre-flight precondition when the backend lacks native atomic versioning.
   * $\pi_{\text{render}}$: Feeds human/JSON output so operators retain `volatile` and `noise` debugging fields.
-* **Secret Handling:** `secret` fields are never written in plaintext to disk or `stdout`. They are replaced by `HMAC-SHA256(UserKey, value)` using a persistent 256-bit local key (`$XDG_STATE_HOME/<bin>/secret.key`, `0600`) or KMS-derived key, or hashed by immutable backend `version_id`.
+* **Secret Handling (`CryptoProvider`):** `secret` fields are never written in plaintext to disk or `stdout`. `dyffr-codec` accepts an injected `CryptoProvider` (`{ hmac(value): string }` or `{ versionId(value): string }`) via `createCodec(policy, { crypto })`; `dyffr-sdk` / `dyffr-store` defaults to a persistent 256-bit local key (`$XDG_STATE_HOME/<bin>/secret.key`, `0600`) or KMS-derived key.
 * **Command R/W-Sets:** Every command statically binds `ReadScope`, `WriteScope`, target key selector, and `require_op_id: bool`.
 * **Sparse Policy Overlay (Existing Schemas):** Every attribute on an existing domain type, ORM model, or validation schema (TypeScript, Zod, `@standard-schema/spec`, OpenAPI) defaults to `semantic`. Consumers declare only sparse exceptions (`key`, `identity`, `volatile`, `secret`, `noise`, `keyedMaps`, and nested path wildcards like `items.*.reservedAt`). Existing schemas are reused directly for CLI arg parsing and MCP `inputSchema` generation.
 * **Zero Heuristic Stripping:** Never auto-classify `volatile` fields by name patterns (e.g., `*At`, `*Time`); time-bearing attributes remain `semantic` unless explicitly overridden.
 
 ---
 
-### P2. Canonical Codec, Radix-16 Merkle Trie & Diff Engine
+### P2. Pure Codec, ViewSig, Diff & Optional Merkle Trie (`dyffr-codec`, `dyffr-viewsig`, `dyffr-merkle`)
 
 #### Canonical Encoding
 * **Serialization:** **Deterministic CBOR (RFC 8949 §4.2)**. Maps sorted lexicographically by byte-encoded UTF-8 NFC keys; `-0.0` normalized to `0`; `NaN`/`Inf` rejected; strict distinction between signed/unsigned integers and IEEE-754 floats.
 * **Hash Function:** **BLAKE3-128** (128-bit / 16 bytes stored on disk). On the wire, `Scope` and `State` render as **8-char URL-safe Base64url prefixes** (48-bit per-scope identity, ~7 BPE tokens per full header).
 
-#### Merkle Topology & Wire Token
-Entities in $\pi_{\text{sync}}$ are indexed in a **Radix-16 Merkle Trie** ordered by primary key $K$, enabling cryptographic caller attestation (`--have`) and partial subtree recovery (`--repair <prefix>`).
+#### Pure Frame API, Topology & Wire Token
+Pure framing executes synchronously with zero I/O via `computeScope(protocolVer, cmd, filters, authz, schemaHash) -> Scope` and `createCodec(policy, { crypto })` returning `{ schemaHash, hashState(protocolVer, entities) -> StateDigest, tryFrameUnchanged({ scope, since, currState, currCas, view }) -> FrameResult | null, frame({ scope, prev, curr, view }) -> FrameResult { kind, token, text, json } }` (`tryFrameUnchanged` is the O(1) fast path emitting `=` or `=:<NewCAS>` without loading baseline entities, returning `null` whenever `view.fields` includes any `volatile` attribute, `fields`/`after` differ from `since.viewSig`, or `since.viewSig?.cutKey != null || view.budget != null`; `frame` accepts structural `ViewSigData`/`TokenData` DTOs with zero `dyffr-viewsig` import), paired with `BaselineCache { get(ver, scope, state) -> Entities | null; put(ver, scope, state, entities) }` (`MemoryBaselineRing` built in). Pure core emits typed outcome errors (`HIDDEN_TARGET`, `FIELD_MASKED`, `SCOPE_MISMATCH`, `CAS_CONFLICT`, `STALE_BASELINE`) independent of transport exit codes. When `dyffr-merkle` is attached, rendered $\pi_{\text{sync}}$ slices (and full entity sets for `--repair <prefix>`) are indexed in a **Radix-16 Merkle Trie** ordered by primary key $K$, enabling cryptographic caller attestation (`--have`) and partial subtree recovery (`--repair <prefix>`); stateful engines may omit `dyffr-merkle`.
 
 ```text
 Snapshot Token:  <Scope>/<State>:<CAS>[~<ViewSig>]
 Delta Token:     <State>:<CAS>[~<ViewSig>]
 ```
 
-* **`Scope`:** `BLAKE3(ProtocolVer, Command, CanonicalFilters, AuthzIdentity)`.
+* **`Scope`:** `BLAKE3(ProtocolVer, Command, CanonicalFilters, AuthzIdentity, SchemaHash)`. (`SchemaHash` folds canonical attribute paths and field classes so rolling schema changes degrade prior tokens cleanly to Snapshot/`SCOPE_MISMATCH` instead of shifting field-bitset ordinals.)
   * `AuthzIdentity = BLAKE3(PrincipalID, EffectivePermissions/Tenant)`. Excludes ephemeral rotating credential bytes (STS tokens, short-lived JWTs).
-* **`State`:** `BLAKE3(ProtocolVer, MerkleRoot)`.
-* **`CAS`:** Causal backend concurrency token (`ETag`, K8s `resourceVersion`, SQL row version, or sorted multi-entity vector `k1=v1,k2=v2`). Literal `:`, `/`, and `~` in opaque `CAS` strings are percent-encoded so header splitting is unambiguous.
-* **`ViewSig` (Optional Baseline Trailer):** `[f<Fields4>][><CutKey>][^<Hop>]`. Each sub-component has an explicit 1-char tag (`f`, `>`, `^`) and is omitted when unused (unmasked, untruncated, or hop zero). Never alters `Scope`, `State`, `CAS`, or cache keys.
+* **`State`:** `BLAKE3(ProtocolVer, CanonicalCBOR(sorted_pi_sync_entities))` (computed directly in `dyffr-codec` with zero dependency on `dyffr-merkle`).
+* **`CAS`:** Causal backend concurrency token (`ETag`, K8s `resourceVersion`, SQL row version, or compact `BLAKE3-64` Base64url digest folded over sorted `(k, cas)` pairs for multi-entity collections). Literal `%`, `:`, `/`, `~`, and `,` in opaque `CAS`, `AfterKey`, and `CutKey` strings are percent-encoded (`%25` first) so header splitting and POSIX shells remain unambiguous and invertible.
+* **`ViewSig` (Optional Baseline Trailer):** Comma-joined POSIX-shell-safe tags `[f<Fields>|d<Fields4>][,a<AfterKey>][,c<CutKey>][,h<Hop>]` (omitting leading `,` and unused tags: unmasked, page-start, untruncated, or hop zero). `f<Fields>` is a deterministic Base64url attribute-index bitset over the sorted canonical attribute paths of closed `≤ 64`-attribute schemas (statelessly invertible in `dyffr-codec`/`dyffr-viewsig` without `scope.json`); `d<Fields4>` is a distinct-prefix 4-char digest + `FieldsRegistry` fallback for open schemas or `> 64` attributes so `parseToken()` distinguishes both modes statelessly without a schema argument. `a<AfterKey>` bounds `--after` cursor pagination. Never alters `Scope`, `State`, `CAS`, or cache keys.
+* **Bare Delta Input:** `--since` accepts Delta tokens without `<Scope>/` and resolves `<State>` under the current command's `Scope`; `--if-state` resolves `<Scope>` from explicit prefix, `ReadScope` default hash, or stored `ScopeMetadata`.
 * **Security Model:** Tokens are structured state identifiers, not secret capabilities. Tenant isolation relies on filesystem permissions (`0700`/`0600`) or distributed store ACLs.
 
 #### Transition Diff Engine
@@ -99,15 +102,17 @@ Delta Token:     <State>:<CAS>[~<ViewSig>]
 
 ---
 
-### P3. Dual-Table Content-Addressed Store
-Abstract `Store` trait shipping with **Local Filesystem** (`$XDG_CACHE_HOME/<bin>/dyffr/`) and **Distributed** (Redis / S3) adapters so containerized agent fleets share state while keeping processes stateless.
+### P3. Optional Polyfill Store & WAL (`dyffr-store`, `dyffr-wal`)
+Mounted **only** when the host backend lacks native historical baselines or idempotency tables. `BaselineCache` (`states/`, keyed strictly by `(ProtocolVer, Scope, StateDigest)`) is decoupled from `IntentWAL` (`dyffr-wal`, `intents/`), allowing ACID engines without multi-version snapshot history to provide an in-memory ring or DB-backed `BaselineCache` adapter without mounting `dyffr-wal` or `$XDG_CACHE_HOME` `.bin` files. Ships **Local Filesystem** (`$XDG_CACHE_HOME/<bin>/dyffr/`) and **Distributed** (Redis / S3) adapters so stateless agent fleets share cache without in-process state.
 
 ```text
 dyffr/
+  ├── states/<ProtocolVer>/<Scope>/scope.json
   ├── states/<ProtocolVer>/<Scope>/<State>.bin
   └── intents/<ProtocolVer>/<Scope>/<OpID>.bin
 ```
 
+* **`scope.json` (`ScopeMetadata`):** `{ command, canonical_filters, authz_identity, known_fields?: Record<string, string[]> }` per `<Scope>` so cross-command `--if-state` mutations verify filter containment and open/`> 64`-attribute schemas resolve masked `d<Fields4>` slices (`≤ 64`-attribute closed schemas invert `f<Fields>` statelessly via the canonical bitset).
 * **`.bin` Record Header:** `[4B Magic "DYFR"][2B ProtocolVer (u16 BE = 1)][16B StateDigest][4B CASLen (u32 BE)][CAS][CBOR Payload]`
 * **Atomicity & Isolation:** Directories `0700`; files `0600`. Writes target `<hash>.tmp.<pid>.<rand>` via `O_CREAT | O_EXCL | O_WRONLY`, `fsync()`, and atomic `rename()`.
 * **Verify-on-Read:** Recompute `BLAKE3-128` of payload against `<StateDigest>` on every read; mismatch immediately purges the entry and degrades to Snapshot.
@@ -119,36 +124,43 @@ dyffr/
 
 ### P4. Sync, OCC, Idempotency & Gate Engine
 
-#### Host Driver Trait (`DyffrDriver`)
-Tool authors implement four methods:
-1. `resolve_authz() -> Result<AuthzIdentity>`
-2. `fetch(scope_filters, keys) -> Result<RawSnapshot>` (returns raw entities + native `CAS`)
-3. `mutate(cmd, args, op_id, expected_cas) -> Result<MutateOutcome>` (`Committed`, `CasConflict`, `Rejected`, `Ambiguous`)
-4. `reconcile(op_id) -> Result<Option<RawSnapshot>>` (queries backend by `op_id` label after ambiguous failure)
+#### Host Driver / Engine Adapter (`DyffrDriver`)
+Adapters bind only the capabilities their backend requires:
+**Core / Read Adapters:**
+1. `resolveAuthz() -> Result<AuthzIdentity>`
+2. `fetch({ filters, keys, ifNoneMatchCas? }) -> Result<RawSnapshot | NotModified>` (returns `{ entities, cas, upstreamTruncated? }` or `NotModified` when backend `CAS` matches `ifNoneMatchCas`. `dyffr-sdk` passes `ifNoneMatchCas` **only** when `tryFrameUnchanged` is eligible or `BaselineCache` holds the baseline entities; `driver.fetch` holds zero `State`/`ViewSig` awareness, and `dyffr-sdk` handles view/field re-slicing from `BaselineCache` on `NotModified`)
+3. `fetchBaseline?(ver, scope, stateDigest) -> Result<Entity[] | null>` (optional `BaselineCache` hook keyed strictly by `(ver, scope, stateDigest)`, never `cas`)
+4. `assertVisibility?(scope, viewSig, targetKeys) -> Result<bool>` (optional engine-native visibility check bypassing `dyffr-store` cache lookup)
+5. `resolveScopeMeta?(scope) -> Result<ScopeMetadata | null>` (optional engine-native scope lookup bypassing `dyffr-store/scope.json` during cross-command `--if-state`)
+
+**Mutation / Polyfill Adapters (when using `dyffr-wal` / external mutation):**
+6. `mutate({ cmd, args, opId, expectedCas }) -> Result<MutateOutcome>` (`Committed`, `CasConflict`, `Rejected`, `Ambiguous`)
+7. `reconcile(opId) -> Result<RawSnapshot | null>` (queries backend by `opId` label after ambiguous failure)
 
 #### Conditional Sync & Compaction Self-Heal
 On read with optional `--since <Token>`:
 * **Snapshot (`d=0`)** emitted when:
   * `--since` omitted, `Scope` mismatch, `ProtocolVer` mismatch, or store cache miss.
-  * `--have <root>:<count>` (Merkle root and count computed over the caller's reconstructed rendered slice) mismatches the server-reconstructed prior rendered slice (triggers Snapshot or `--repair <prefix>` subtree diff).
+  * `--have <root>:<count>` (Merkle root and count computed over the caller's reconstructed rendered slice) mismatches the server-reconstructed prior rendered slice, or a `d<Fields4>` tag cannot be inverted from `FieldsRegistry` / `known_fields` (triggers Snapshot or `--repair <prefix>` subtree diff).
   * Anchor heuristic exceeded for unattested callers: `hop >= MaxDepth` (default `5`) or cumulative touched-entity fraction `>= 0.30`.
   * Token threshold exceeded: `DeltaTokens >= 0.7 * SnapshotTokens` (estimated deterministically as `ceil(utf8_bytes / 4)`).
 * **Unchanged:** Only emitted if `State`, `CAS` (if unchanged), **and rendered View slice** (identical `--fields` and window cut) match; never increments `Hop`:
   * Identical `CAS` $\rightarrow$ `=`
   * Rotated `CAS` (backend bumped version in `volatile`/`noise` fields only) $\rightarrow$ `=:<NewCAS>`
 * **Field Widening & Subtree Repair:**
-  * When `--fields` widens relative to prior `f<Fields4>`, newly requested attributes on surviving entities emit as `~ <key> +/field <val>` (promoted to Snapshot if delta tokens $\ge 0.7 \times$ Snapshot). Narrowed fields are omitted without emitting `-`.
+  * When `--fields` widens relative to prior `f<Fields>`, newly requested attributes on surviving entities emit as `~ <key> +/field <val>` (promoted to Snapshot if delta tokens $\ge 0.7 \times$ Snapshot). Narrowed fields are omitted without emitting `-`.
   * `--repair <prefix>` emits a scoped transition restricted to `<prefix>*` under the full `<Scope>/<State>:<CAS>` header.
-* **Keyed Window & Pagination:** Full state is always cached and diffed; `--fields`, `--after <key>`, and `--budget <tokens>` slice at render using deterministic `(priority, key)` order:
+* **Keyed Window & Pagination:** Full state is always cached and diffed; `--fields`, `--after <key>`, and `--budget <tokens>` slice at render using deterministic `(priority, key)` order (`priority(entity)` may read only `key | identity | semantic` attributes—never `volatile` or `noise`):
   * Entities newly entering the window render as `> <key> <attrs>` (never `~`).
   * Entities displaced out of the window render as `< <N>` (never `-`).
-  * Truncated output ends with `... <shown>/<total> ><cut_key>`.
+  * Off-window mutations (entities remaining strictly outside both previous and current `(AfterKey, CutKey]` windows—including deletions of entities never transmitted to the caller) are suppressed from delta ops; if `State` rotated with zero in-window transitions, emit a header-only delta (`@<NewState>:<NewCAS>[~<ViewSig>]` + boundary line if truncated).
+  * Truncated output ends with `... <shown>/<total>[+] ><cut_key>` (appending `+` when `upstreamTruncated = true` indicates the upstream backend query already capped rows before framing).
   * **Minimum-Frame Rule:** If Header + 1 entity exceeds `--budget`, emit Header + that 1 entity prefixed `!big <key> <attrs>` rather than emitting an empty frame.
 
 #### Optimistic Concurrency Control (OCC) & Idempotency
-1. **Scope/Visibility Check:** `--if-state` aborts with `CONFLICT` if the token's `Scope` excludes the command's `WriteScope`, if `ViewSig` truncated target key(s) out of the caller's transcript, or if `ViewSig` has a cut key and cached `State` is unavailable to prove target visibility.
-2. **Native CAS Enforcement:** Mutations bind `expected_cas` directly to backend atomic CAS (`If-Match`, `resourceVersion`, SQL version). Backends lacking native CAS abort with `CONFLICT` unless `--allow-racy-cas` opts into pre-flight $\pi_{\text{cas}}$ verification.
-3. **Intent WAL:**
+1. **Scope/Visibility Check (`dyffr-viewsig`):** `--if-state` validates `Scope` against the command's `readScope` default hash, `resolveScopeMeta?`, or stored `ScopeMetadata` (aborting with `SCOPE_MISMATCH` if filters exclude `writeScope` or non-default `Scope` cannot be verified). When `ViewSig` carries `f<Fields>`/`d<Fields4>`, `a<AfterKey>`, or `c<CutKey>`, required field visibility and window containment of `targetKey` (`(priority(afterKey), afterKey) < (priority(targetKey), targetKey) <= (priority(cutKey), cutKey)`) are checked statelessly via `dyffr-viewsig` (`FIELD_MASKED` / `HIDDEN_TARGET`), `assertVisibility?`, or cached `State`; on cache miss, `driver.fetch({ filters, keys: [targetKey, afterKey?, cutKey?] })` verifies `actualCas == expectedCas` and confirms every declared `afterKey`/`cutKey`/`targetKey` is present and in bounds, failing closed (`CAS_CONFLICT` / `HIDDEN_TARGET`) if any bound key is missing or out of range.
+2. **Native CAS Enforcement:** Mutations bind `expectedCas` directly to backend atomic CAS (`If-Match`, `resourceVersion`, SQL version). Backends lacking native CAS abort with `CONFLICT` unless `--allow-racy-cas` opts into pre-flight $\pi_{\text{cas}}$ verification.
+3. **Intent WAL (`dyffr-wal` — Optional Polyfill):**
    * Non-idempotent verbs require `--op-id <uuid>`.
    * Pre-write: persist `PENDING` to `intents/`.
    * `Committed` + post-fetch OK $\rightarrow$ write `COMMITTED`, return `0` + post-state frame.
@@ -156,7 +168,7 @@ On read with optional `--since <Token>`:
    * Network timeout / post-fetch failure $\rightarrow$ keep `PENDING`, return `6` (`AMBIGUOUS_COMMIT`) with **no token**.
    * Duplicate `--op-id` retry: `COMMITTED` returns cached post-state frame; `ABORTED` returns cached failure; `PENDING` / `EXPIRED_AMBIGUOUS` invokes `driver.reconcile(op_id)` and fails closed (`6`) if unresolved.
 
-#### Predicate Gate (`--until`)
+#### Predicate Gate (`--until`, `dyffr-gate` — Optional Polyfill)
 * Evaluates a **total, fuel-bounded CEL subset** over $\pi_{\text{pred}}(S_t)$ (unbounded loops and backtracking regex forbidden).
 * Polls via bounded exponential backoff with jitter (`250ms`–`5s`) up to `--timeout`.
 * Concurrency capped at `MaxConcurrentWaiters` (default `8`) per UID/scope via non-blocking `flock`; excess waiters fail fast (`1`, `retryable: true`).
@@ -167,7 +179,7 @@ On read with optional `--since <Token>`:
 | :--- | :--- | :--- | :--- |
 | `0` | `OK` | State Frame (`@` / `=`) or Plan Frame (`?`) | Optional trace / heartbeats |
 | `1` | `ERROR` | Empty | Structured JSON error (`code`, `retryable`, `retry_after_ms`, `trace_id`, `hint`) |
-| `4` | `CONFLICT` | Divergence Frame (`@...` + diff from expected) | Structured `CONFLICT` JSON |
+| `4` | `CONFLICT` | Divergence Frame (`@...` + diff from expected) on `CAS_CONFLICT`; empty on pre-flight `ViewSig`/`SCOPE_MISMATCH` guard | Structured `CONFLICT` JSON |
 | `5` | `GATE_TIMEOUT` | Latest Observed Frame (`@...` or `=`) | Structured `GATE_TIMEOUT` JSON |
 | `6` | `AMBIGUOUS_COMMIT` | `?! <op_id>` (No token) | Structured reconcile JSON |
 
@@ -175,32 +187,34 @@ On read with optional `--since <Token>`:
 
 ## 4. Command Middleware & Wire Grammar
 
-Every invocation reduces to four orthogonal parameter axes:
-* **Baseline:** `--since <token>`, `--have <root>:<count>`, `--repair <prefix>` (omit `--since` for cold Snapshot)
-* **View:** `--fields <list>`, `--budget <tokens>`, `--after <key>`, `--format <compact|json|human>`
-* **Intent:** `--op-id <uuid>`, `--if-state <token>`, `--plan`, `--allow-racy-cas`
-* **Gate:** `--until <cel-expr>`, `--timeout <dur>`
+Invocations compose up to four orthogonal parameter axes based on mounted modules:
+* **Baseline (`dyffr-codec` + optional `dyffr-merkle`):** `--since <token>` (plus `--have <root>:<count>`, `--repair <prefix>` when `dyffr-merkle` is attached; omit `--since` for cold Snapshot)
+* **View (`dyffr-codec` + `dyffr-viewsig`):** `--fields <list>`, `--budget <tokens>`, `--after <key>`, `--format <compact|json|human>`
+* **Intent (`dyffr-viewsig` + optional `dyffr-wal`):** `--if-state <token>`, `--plan`, `--allow-racy-cas` (plus `--op-id <uuid>` when `dyffr-wal` is mounted)
+* **Gate (optional `dyffr-gate`):** `--until <cel-expr>`, `--timeout <dur>`, `--progress-fd <fd>` (omitted/rejected by event-driven or ACID engines)
 
 ### Wire Framing (`compact` default for headless callers)
 * **Snapshot Header:** `@<Scope>/<State>:<CAS>[~<ViewSig>]`
+* **Repair (`--repair <prefix>`):** Emits a scoped subtree snapshot under `<Scope>/<State>:<CAS>` without setting a full-slice anchor (callers must retain `--have` verification across subsequent `--since` reads).
 * **Delta Header (`Scope` unchanged):** `@<State>:<CAS>[~<ViewSig>]`
 * **Unchanged:** `=` or `=:<NewCAS>`
 * **Plan (`--plan`):** `? plan precond=<ok|stale|unverified> cas=<CAS|none>` followed by intended transition lines. Emits **no token**, performs **no cache write**, executes **no mutation**.
-* **JSON Mode (`--format json`):** Wraps the equivalent payload in `{ "token": "...", "kind": "snapshot|delta|unchanged|plan", "entities": [...], "boundary": { "shown": N, "total": M, "after": "..." } }`.
+* **JSON Mode (`--format json`):** Emits discriminated `{ "token": string | null, "kind": "snapshot|delta|unchanged|plan", "entities"?: [...], "ops"?: [...], "precond"?: "ok|stale|unverified", "boundary"?: { "shown": N, "total": M, "has_more"?: boolean, "after": "..." } }` (`token: null` for `plan`; `entities` for `snapshot`; `ops` for `delta`/`plan`; `boundary.after` equals `cut_key` for next-page `--after` and `has_more` is `true` when `shown < total || upstreamTruncated`).
 * **Entity & Boundary Lines:**
   * `+ <key> <canonical_attrs>`
   * `- <key>` | `- <prefix>* (<N>)`
   * `~ <key> /path/field: <old>→<new>` | `+/path <val>` | `-/path`
-  * `> <key> <attrs>` | `< <N>` | `... <shown>/<total> ><cut_key>` | `!big <key> <attrs>`
-  * `=<N>`
+  * `> <key> <attrs>` | `< <N>` | `... <shown>/<total>[+] ><cut_key>` | `!big <key> <attrs>`
 
 ---
 
 ## 5. Transport Adapters
 
+* **Zero-Polyfill Transport Boundary (`TransportApp`):** Both `dyffr-cli` (`serveCli`) and `dyffr-mcp` (`serveMcp`) bind strictly to the pure `TransportApp` contract in `dyffr-viewsig` (`capabilities: { baseline, merkle, wal, gate }`, returning `{ outcome, exitCode, frame?, renderEntities?, error? }`) with zero imports from `dyffr-codec`, `dyffr-sdk`, `dyffr-store`, `dyffr-wal`, or `dyffr-gate`. Axes unsupported by the mounted engine (`--until`/`--timeout`/`--progress-fd` when `gate: false`; `--op-id` when `wal: false`; `--have`/`--repair` when `merkle: false`) are rejected statically at flag/schema validation. Frame wire formatting (`text` and `json`) originates in `dyffr-codec`; `dyffr-cli` emits `frame.text` / `frame.json` via a single `channel.ts` stdout/stderr writer and renders ANSI TTY tables from `renderEntities`.
+
 ### 5.1 CLI Adapter (`dyffr-cli`)
 * **Strict Channel Isolation:**
-  * `stdout`: State and Plan frames only. Zero logs, warnings, spinners, or errors.
+  * `stdout`: State and Plan frames only (owned solely by `channel.ts`). Zero logs, warnings, spinners, or errors.
   * `stderr`: Structured JSON errors, OTel `TRACEPARENT` logs, and `--until` progress heartbeats (or `--progress-fd`).
   * `exit`: Direct mapping of Outcome Lattice (`0`, `1`, `4`, `5`, `6`).
 * **TTY Auto-Switch:** `isatty(stdout) == true` defaults to `--format human` rendered from $\pi_{\text{render}}$ (ANSI tables retaining `volatile` and `noise`). Headless pipes force `--format compact` rendered from $\pi_{\text{sync}}$ with zero ANSI.
@@ -212,7 +226,7 @@ Dual-mode compilation allows the exact same binary to serve MCP over **stdio** o
 | :--- | :--- |
 | **Command Axes** | Reserved `_sync` input object (`since`, `have`, `repair`, `fields`, `budget`, `after`, `if_state`, `op_id`, `plan`, `allow_racy_cas`, `until`, `timeout`) injected into every MCP `tool.inputSchema`. |
 | **State / Plan Frame** | Returned as `compact` wire text inside `CallToolResult.content = [{ type: "text", text: "<frame>" }]` to preserve full LLM context savings. |
-| **Outcome Lattice** | `0`: `isError: false`<br>`4`, `5`: `isError: true`, `content: [divergence/latest_frame]`, `_meta.outcome: "CONFLICT" \| "TIMEOUT"`<br>`1`, `6`: `isError: true`, `_meta.outcome: "ERROR" \| "AMBIGUOUS_COMMIT"`, JSON error payload, **no token**. |
+| **Outcome Lattice** | `0`: `isError: false`<br>`4`, `5`: `isError: true`, `content: [divergence/latest_frame]`, `_meta.outcome: "CONFLICT" \| "GATE_TIMEOUT"`<br>`1`, `6`: `isError: true`, `_meta.outcome: "ERROR" \| "AMBIGUOUS_COMMIT"`, JSON error payload, **no token**. |
 | **Gate Heartbeats** | Emitted via `notifications/progress` bound to request `_meta.progressToken`. |
 | **Diagnostics** | Emitted via `notifications/message` and process `stderr`. |
 | **Push Hints (Optional)** | Persistent HTTP/stdio servers may emit `notifications/resources/updated` to trigger client `_sync.since` reads instead of polling. |
@@ -224,7 +238,8 @@ Dual-mode compilation allows the exact same binary to serve MCP over **stdio** o
 
 ## 6. Hard Limits & Governance Litmus
 
-1. **Token Economy vs Compute:** Read paths still fetch live backend state to evaluate $\pi_{\text{sync}}$; `dyffr` eliminates caller transcript bloat and attention decay, not backend read IOPS (except where `--until` replaces multi-turn agent polling).
+1. **Token Economy vs Compute:** Unless `driver.fetch` short-circuits via `ifNoneMatchCas` on matching backend `CAS`, read paths fetch live backend state to evaluate $\pi_{\text{sync}}$; `dyffr` eliminates caller transcript bloat and attention decay, not backend read IOPS (except via `ifNoneMatchCas` and `--until`).
 2. **Fleet Cache Locality:** Multi-container agent fleets require the distributed store backend (Redis/S3) to avoid cold-snapshot fallback across ephemeral pods.
 3. **Legacy Backend TOCTOU:** Targets lacking native atomic CAS remain exposed to millisecond pre-flight race windows when `--allow-racy-cas` is enabled.
-4. **Litmus Rule:** Every new capability must decompose cleanly into `(View, Baseline, Intent, Gate)` over the six field classes and emit transitions in the single keyed frame grammar. Reject any feature requiring a new token slot, a third store table, or cross-axis flag coupling.
+4. **Pure Core Isolation:** `dyffr-codec`, `dyffr-viewsig`, and `dyffr-merkle` hold zero filesystem, network, timer, or database dependencies. Stateful ACID runtimes embed only pure core modules and never instantiate `dyffr-store`, `dyffr-wal`, or `dyffr-gate`.
+5. **Litmus Rule:** Every new capability must decompose cleanly into `(View, Baseline, Intent, Gate)` over the six field classes and emit transitions in the single keyed frame grammar. Reject any feature requiring a new token slot, a third store table, or cross-axis flag coupling.

@@ -1,6 +1,6 @@
 # `dyffr` Project Structure (Bun-First)
 
-**Toolchain:** Bun `>=1.2` (workspaces, native test runner, `Bun.serve`, `Bun.s3`, `Bun.redis`, `bun:ffi`, `bun build --compile` single-binary CLI emitter).  
+**Toolchain:** Bun `>=1.4.0-canary` Rust runtime (workspaces, native test runner, `Bun.serve`, `Bun.s3`, `Bun.redis`, `bun:ffi`, `bun build --compile` single-binary CLI emitter).  
 **Publish Targets:** `@dyffr/*` on npm + single-file native executables for CLI consumers.
 
 ---
@@ -10,167 +10,201 @@
 ```text
 dyffr/
 ├── package.json                      # Bun workspaces + root scripts
-├── bunfig.toml                       # Test runner, preload, lockfile config
-├── tsconfig.base.json                # Strict TS (`bundler` resolution, noUncheckedIndexedAccess)
+├── .gitignore                        # Ignores node_modules, dist, coverage
+├── .gitattributes                    # Enforces LF line endings
+├── bunfig.toml                       # Test runner, coverage threshold, preload
+├── knip.json                         # Dead export/file/dependency gate
+├── .jscpd.json                       # Cross-file duplication gate
+├── tsconfig.base.json                # Strict TS (`bundler` resolution, isolatedDeclarations)
 ├── biome.json                        # Sub-100ms lint & format
+├── .githooks/pre-commit              # Local lint + typecheck gate
+├── .github/
+│   ├── CODEOWNERS                    # Governance owners for config/gate/docs
+│   ├── actions/setup-bun/action.yml  # Composite Bun canary + cache action
+│   └── workflows/ci.yml              # Canary CI gate, 90% coverage, cross-OS compile
+├── scripts/
+│   ├── build-packages.ts             # Isolated .d.ts + ESM dist emitter per workspace
+│   ├── shared.ts                     # Shared TS config loader
+│   ├── gate.ts                       # Gate CLI entrypoint
+│   ├── gate/*.ts                     # Comment, type, boundary, quality, scaffold, test AST checks
+│   ├── test-invariants.ts            # Property & deepFreeze test helpers
+│   └── test-preload.ts               # UTC + cwd/env/tmp leak detector
 ├── docs/
 │   ├── dyffr.architecture.md         # Canonical v1 protocol & kernel spec
+│   ├── dyffr.project-structure.md    # Monorepo layout & DAG spec
 │   └── dyffr.demo.md                 # E2E shop CLI + MCP reference walkthrough
 │
 ├── packages/
-│   ├── core/                         # @dyffr/core — Zero-transport kernel + pipeline
+│   ├── codec/                        # @dyffr/codec — Pure 0-I/O projections, CBOR, diff, framer
 │   │   ├── package.json
 │   │   ├── src/
-│   │   │   ├── index.ts              # Public API: dyffr.app(), dyffr.bind(), Store
+│   │   │   ├── index.ts              # createCodec() (hashState/tryFrameUnchanged/frame), computeScope(), BaselineCache, MemoryBaselineRing, TokenData/ViewSigData DTOs
+│   │   │   ├── cache/
+│   │   │   │   └── ring.ts           # BaselineCache interface + MemoryBaselineRing
 │   │   │   ├── schema/
 │   │   │   │   ├── policy.ts         # Sparse FieldClass overlay, wildcards, keyedMaps
 │   │   │   │   ├── standard.ts       # @standard-schema/spec & Zod adapter + JSON Schema gen
 │   │   │   │   ├── projections.ts    # π_sync, π_pred, π_cas, π_render extractors
-│   │   │   │   └── secrets.ts        # HMAC-SHA256 (0600 key in $XDG_STATE_HOME)
+│   │   │   │   └── crypto.ts         # CryptoProvider interface (HMAC/versionId injection)
 │   │   │   ├── codec/
 │   │   │   │   ├── cbor.ts           # Deterministic CBOR (RFC 8949 §4.2)
-│   │   │   │   ├── hash.ts           # BLAKE3-128 + 8-char Base64url wire prefix + Scope/State
-│   │   │   │   ├── merkle.ts         # Radix-16 Merkle Trie, --have check, --repair slice
+│   │   │   │   ├── hash.ts           # BLAKE3-128 + 8-char Base64url prefix + Scope/State (sorted CBOR) + % escape
 │   │   │   │   └── diff.ts           # RFC 6901 JSON-Pointer diff + prefix collapse (>=16)
-│   │   │   ├── store/
-│   │   │   │   ├── store.ts          # Store interface + .bin binary framing ("DYFR" v1)
-│   │   │   │   ├── fs.ts             # Local FS (0700/0600, O_EXCL+rename, verify-on-read, flock)
-│   │   │   │   ├── lock.ts           # POSIX flock via bun:ffi (eviction & waiter slots)
-│   │   │   │   └── memory.ts         # Ephemeral store for deterministic unit tests
-│   │   │   └── engine/
-│   │   │       ├── app.ts            # Fluent builder (authz, entity, query, mutate)
-│   │   │       ├── driver.ts         # DyffrDriver contracts + MutateOutcome union
-│   │   │       ├── sync.ts           # Conditional Snapshot/Delta/=/=:CAS + 0.7 threshold + drift cap
-│   │   │       ├── occ.ts            # Scope/ViewSig visibility guard + CAS + --allow-racy-cas
-│   │   │       ├── intent.ts         # WAL (PENDING/COMMITTED/ABORTED/EXPIRED_AMBIGUOUS) + LeaseTTL
-│   │   │       ├── gate.ts           # Fuel-bounded CEL evaluator + jitter backoff + waiter cap
-│   │   │       └── frame.ts          # View slicer (priority/key, --budget, sigils >,<,...,!big,=N)
+│   │   │   └── frame/
+│   │   │       ├── framer.ts         # View slicer (priority/key, --budget, sigils >,<,...,!big)
+│   │   │       └── json.ts           # Discriminated FrameResult.json envelope
 │   │   └── tests/
-│   │       ├── codec.test.ts         # CBOR edge cases (-0.0, NaN, NFC), Merkle & prefix collisions
-│   │       ├── sync.test.ts          # Truncation reveal/hide, field widening, drift re-anchor
-│   │       ├── occ-wal.test.ts       # Multi-process race tests, exit 4 & exit 6 LeaseTTL recovery
+│   │       ├── codec.test.ts         # CBOR (-0.0, NaN, NFC), % escape, pure 0-I/O boundary check
+│   │       └── sync.test.ts          # Truncation reveal/hide, field widening, 0.7 cap, drift re-anchor
+│   │
+│   ├── viewsig/                      # @dyffr/viewsig — Pure 0-I/O ViewSig & OCC visibility guard
+│   │   ├── package.json
+│   │   ├── src/
+│   │   │   ├── index.ts              # parseToken(), formatViewSig(), assertVisible(), ViewSigError, FieldsRegistry
+│   │   │   ├── token.ts              # Full + bare Delta parser; POSIX-safe f/d/a/c/h comma tags
+│   │   │   ├── occ.ts                # ScopeMetadata check + (AfterKey, CutKey] window visibility
+│   │   │   └── transport.ts          # Pure TransportApp & TransportOutcome contracts + capability flags
+│   │   └── tests/
+│   │       └── viewsig.test.ts       # Bare Delta resolution, --after bounds, shell-safe round-trip
+│   │
+│   ├── merkle/                       # @dyffr/merkle — Optional pure Radix-16 trie + --have/--repair
+│   │   ├── package.json
+│   │   ├── src/
+│   │   │   └── index.ts              # Trie builder, --have slice root attestation, --repair prefix slicer
+│   │   └── tests/
+│   │       └── merkle.test.ts        # Compaction self-heal & unknown d<Fields4> Snapshot fallback
+│   │
+│   ├── store/                        # @dyffr/store — Optional BaselineStore polyfill + default CryptoProvider
+│   │   ├── package.json
+│   │   ├── src/
+│   │   │   ├── index.ts              # Store interface, .bin ("DYFR" v1), scope.json (known_fields)
+│   │   │   ├── fs.ts                 # Local FS (0700/0600, O_EXCL+rename, verify-on-read)
+│   │   │   ├── secrets.ts            # Local 0600 $XDG_STATE_HOME CryptoProvider fallback
+│   │   │   ├── lock.ts               # POSIX flock via bun:ffi (OS-branched libc suffix)
+│   │   │   └── memory.ts             # Ephemeral store for deterministic unit tests
+│   │   └── tests/
+│   │       └── store.test.ts         # O_EXCL atomicity, verify-on-read purge, flock eviction
+│   │
+│   ├── wal/                          # @dyffr/wal — Optional Intent WAL polyfill (--op-id)
+│   │   ├── package.json
+│   │   ├── src/
+│   │   │   └── index.ts              # PENDING/COMMITTED/ABORTED/EXPIRED_AMBIGUOUS + LeaseTTL
+│   │   └── tests/
+│   │       └── occ-wal.test.ts       # Multi-process race tests, exit 4 & exit 6 LeaseTTL recovery
+│   │
+│   ├── gate/                         # @dyffr/gate — Optional CEL --until poller
+│   │   ├── package.json
+│   │   ├── src/
+│   │   │   └── index.ts              # Bounded CEL evaluator, jitter backoff, waiter slots
+│   │   └── tests/
 │   │       └── gate.test.ts          # CEL fuel exhaustion, timeout, flock MaxConcurrentWaiters
 │   │
-│   ├── cli/                          # @dyffr/cli — CLI & TTY Transport Adapter
+│   ├── sdk/                          # @dyffr/sdk — Facade composing pure core + polyfills
+│   │   ├── package.json
+│   │   ├── src/
+│   │   │   ├── index.ts              # Public API: dyffr.app(), dyffr.bind(), Store.auto()
+│   │   │   ├── driver.ts             # DyffrDriver (resolveAuthz, fetch, fetchBaseline?, assertVisibility?, resolveScopeMeta?, mutate?, reconcile?)
+│   │   │   └── pipeline.ts           # Capability-gated (View, Baseline, Intent, Gate) runner
+│   │   └── tests/
+│   │       └── sdk.test.ts           # Full facade integration + ifNoneMatchCas fast path
+│   │
+│   ├── cli/                          # @dyffr/cli — CLI & TTY Transport Adapter (zero polyfill deps)
 │   │   ├── package.json
 │   │   ├── src/
 │   │   │   ├── index.ts              # serveCli(app) entrypoint
-│   │   │   ├── flags.ts              # 4-axis flag parser + Standard Schema command arg binder
-│   │   │   ├── render-compact.ts     # Wire text frame emitter (@, =, +, -, ~, >, <, ..., !big)
-│   │   │   ├── render-human.ts       # isatty(stdout) ANSI table renderer from π_render
-│   │   │   ├── render-json.ts        # --format json structured envelope
-│   │   │   └── channel.ts            # stdout/stderr/exit (0,1,4,5,6) + OTel TRACEPARENT
+│   │   │   ├── flags.ts              # Capability-gated 4-axis flag parser + Standard Schema arg binder
+│   │   │   ├── render-human.ts       # isatty(stdout) ANSI table renderer from TransportResult.renderEntities
+│   │   │   └── channel.ts            # Single stdout/stderr/exit (0,1,4,5,6) writer, --progress-fd, OTel TRACEPARENT
 │   │   └── tests/
 │   │       └── cli.e2e.test.ts       # Subprocess Bun.spawn TTY vs piped stdio contract tests
 │   │
-│   ├── mcp/                          # @dyffr/mcp — JSON-RPC 2.0 MCP Transport Adapter
+│   ├── mcp/                          # @dyffr/mcp — JSON-RPC 2.0 MCP Transport Adapter (zero polyfill deps)
 │   │   ├── package.json
 │   │   ├── src/
 │   │   │   ├── index.ts              # serveMcp(app) router (stdio vs Streamable HTTP)
 │   │   │   ├── schema.ts             # Injects _sync into Zod/StandardSchema tool inputSchema
 │   │   │   ├── stdio.ts              # Line-delimited JSON-RPC over Bun.stdin/stdout
 │   │   │   ├── http.ts               # Stateless Streamable HTTP via Bun.serve()
-│   │   │   ├── mapper.ts             # Outcome lattice -> isError/_meta.outcome + progress notify
+│   │   │   ├── mapper.ts             # Outcome lattice -> isError/_meta.outcome (GATE_TIMEOUT) + progress
 │   │   │   └── client-proxy.ts       # Optional MCP proxy maintaining local map for _sync.have
 │   │   └── tests/
 │   │       └── mcp.e2e.test.ts       # JSON-RPC tools/call, notifications/progress, stateless failover
 │   │
 │   ├── store-redis/                  # @dyffr/store-redis — Fleet cache via native Bun.redis
 │   │   ├── package.json
-│   │   └── src/index.ts
+│   │   └── src/index.ts              # Distributed BaselineStore & IntentStore adapter via Bun.redis
 │   │
 │   └── store-s3/                     # @dyffr/store-s3 — Shared object store via native Bun.s3
 │       ├── package.json
-│       └── src/index.ts
+│       └── src/index.ts              # Distributed BaselineStore adapter via Bun.s3
 │
 └── examples/
-    └── shop/                         # Reference consumer binary (CLI + MCP)
+    ├── shop/                         # Stateless external API binary (@dyffr/sdk + cli/mcp)
+    │   ├── package.json
+    │   └── src/
+    │       ├── index.ts              # Schema overlay, Zod args, serveCli / serveMcp
+    │       └── store-api.ts          # Simulated backend with ETag CAS, ifNoneMatchCas & op_id index
+    └── stateful-sqlite/              # Zero-polyfill stateful engine (@dyffr/codec + @dyffr/viewsig)
         ├── package.json
-        └── src/
-            ├── index.ts              # Schema overlay, Zod args, serveCli / serveMcp
-            └── store-api.ts          # Simulated backend with ETag CAS & op_id index
+        └── src/index.ts              # Native bun:sqlite epoch snapshots + ViewSig OCC
 ```
 
 ---
 
 ## 2. Dependency DAG
 
-Strict acyclic graph. Transport packages never depend on each other; adapters depend strictly on `@dyffr/core`.
+Strict acyclic graph. `@dyffr/codec` and `@dyffr/viewsig` are decoupled pure core roots. Transports (`@dyffr/cli`, `@dyffr/mcp`) bind strictly to `TransportApp` in `@dyffr/viewsig` with zero imports from `@dyffr/codec` or polyfills; stateful ACID engines embed only the pure core + transports.
 
 ```text
-          ┌──────────────┐     ┌──────────────┐
-          │  @dyffr/cli  │     │  @dyffr/mcp  │
-          └──────┬───────┘     └──────┬───────┘
-                 │                    │
-                 ▼                    ▼
-┌─────────────────┐      ┌─────────────────────┐      ┌──────────────────┐
-│@dyffr/store-s3  │─────▶│     @dyffr/core     │◀─────│@dyffr/store-redis │
-└─────────────────┘      └─────────────────────┘      └──────────────────┘
-                                   ▲
-                                   │
-                         ┌─────────┴─────────┐
-                         │   examples/shop   │
-                         └───────────────────┘
+┌───────────────────┐               ┌───────────────────┐
+│   @dyffr/viewsig  │               │    @dyffr/codec   │
+└─▲───────▲───────▲─┘               └──▲──────▲───────▲─┘
+  │       │       │                    │      │       │
+┌─┴─────┐ │       └─────────┬──────────┘      │       │
+│@dyffr/│ │                 │                 │       │
+│cli,mcp│ │           ┌─────┴───────┐   ┌─────┴───────┴─┐
+└─▲─────┘ │           │@dyffr/merkle│   │  @dyffr/store │
+  │       │           └─────▲───────┘   └──▲────▲─────▲─┘
+  │       │                 │              │    │     │
+  │       │     ┌───────────┴──────────────┴──┐ │   ┌─┴────────────┐
+  │       │     │    @dyffr/wal, @dyffr/gate  │ │   │@dyffr/store- │
+  │       │     └───────────▲─────────────────┘ │   │redis, s3     │
+  │       │                 │                   │   └──────────────┘
+  │       └───────────┬─────┴───────────────────┘
+  │                   │
+  │             ┌─────┴───────┐
+  │             │  @dyffr/sdk │
+  │             └─────▲───────┘
+  │                   │
+┌─┴───────────────┐ ┌─┴─────────────┐
+│examples/        │ │examples/shop  │
+│stateful-sqlite  │ └───────────────┘
+└─────────────────┘
+(@dyffr/cli, @dyffr/mcp ──▶ @dyffr/viewsig; @dyffr/merkle ──▶ @dyffr/codec;
+ @dyffr/store ──▶ @dyffr/viewsig, @dyffr/codec;
+ @dyffr/wal, @dyffr/gate ──▶ @dyffr/store, @dyffr/viewsig, @dyffr/codec;
+ @dyffr/store-s3, @dyffr/store-redis ──▶ @dyffr/store, @dyffr/codec, @dyffr/viewsig;
+ examples/stateful-sqlite ──▶ @dyffr/codec, @dyffr/viewsig, @dyffr/cli, @dyffr/mcp)
 ```
 
 ---
 
 ## 3. Root Configuration
 
-### `package.json`
-```json
-{
-  "name": "dyffr-monorepo",
-  "private": true,
-  "workspaces": ["packages/*", "examples/*"],
-  "scripts": {
-    "test": "bun test --concurrent",
-    "typecheck": "tsc --noEmit -p tsconfig.base.json",
-    "lint": "biome check .",
-    "build": "bun run scripts/build-packages.ts",
-    "compile:shop": "bun build examples/shop/src/index.ts --compile --outfile dist/shop"
-  },
-  "devDependencies": {
-    "@biomejs/biome": "^1.9.0",
-    "@types/bun": "latest",
-    "typescript": "^5.7.0"
-  }
-}
-```
+Root toolchain settings live solely in `package.json`, `tsconfig.base.json`, `bunfig.toml`, `biome.json`, `knip.json`, and `.jscpd.json`.
 
-### `tsconfig.base.json`
-```json
-{
-  "compilerOptions": {
-    "target": "ESNext",
-    "module": "ESNext",
-    "moduleResolution": "bundler",
-    "strict": true,
-    "noUncheckedIndexedAccess": true,
-    "exactOptionalPropertyTypes": true,
-    "isolatedDeclarations": true,
-    "skipLibCheck": true,
-    "types": ["bun"]
-  }
-}
-```
-
-### `bunfig.toml`
-```toml
-[test]
-coverage = true
-coverageThreshold = 0.90
-timeout = 10000
-```
+> **Isolated Declarations Constraint:** With `"isolatedDeclarations": true`, all exported functions, constants, and fluent builder signatures (`dyffr.app()`, `dyffr.bind()`, `createCodec()`, `serveCli()`, `serveMcp()`) must declare explicit TypeScript return types across package boundaries.
 
 ### Package Export Convention (`packages/*/package.json`)
 Zero-build development inside Bun via conditional exports (`"bun"` resolves straight to TypeScript source; `"default"` resolves compiled JS + `.d.ts` for external Node consumers):
 
 ```json
 {
-  "name": "@dyffr/core",
+  "name": "@dyffr/codec",
   "version": "1.0.0",
   "type": "module",
+  "sideEffects": false,
+  "files": ["dist"],
   "exports": {
     ".": {
       "bun": "./src/index.ts",
@@ -187,19 +221,19 @@ Zero-build development inside Bun via conditional exports (`"bun"` resolves stra
 
 | Concern | Implementation Choice | Reason |
 | :--- | :--- | :--- |
-| **Hashing (`BLAKE3-128`)** | `blake3` (N-API native) + pure-TS `@noble/hashes/blake3` fallback | Sub-microsecond entity & Merkle hashing; zero break inside `bun build --compile`. |
-| **HMAC Secrets** | Native `Bun.CryptoHasher("sha256", key)` | Zero external crypto dependencies; synchronous speed. |
-| **Atomic Cache Writes** | `node:fs` `openSync(O_CREAT \| O_EXCL \| O_WRONLY, 0o600)` + `fsyncSync` + `renameSync` | Guarantees cross-process POSIX atomicity (avoiding buffered higher-level wrappers). |
-| **File Locking (`flock`)** | `bun:ffi` binding to `libc` `flock(2)` | Enables non-blocking `MaxConcurrentWaiters` slots and lock-safe LRU eviction sweeps. |
-| **Distributed Stores** | Native `Bun.redis` and `Bun.s3` | Zero AWS-SDK / `ioredis` bloat; fast compiled binary size. |
-| **MCP HTTP Transport** | Native `Bun.serve()` | Built-in streaming SSE / Streamable HTTP responses without Express/Hono overhead. |
-| **Binary Distribution** | `bun build --compile` | Emits single self-contained native binaries (`shop`) for CLI & stdio MCP use. |
+| **Hashing (`BLAKE3-128`)** | Pure-TS `@noble/hashes/blake3` default + optional injected `Blake3Hasher` hook (`@dyffr/codec`) | Zero native N-API sidecars inside `bun build --compile`; strict 0-I/O portability in `@dyffr/codec`. |
+| **HMAC Secrets** | Injected `CryptoProvider` (`@dyffr/codec`); native `Bun.CryptoHasher("sha256", key)` in `@dyffr/store` | Zero FS dependency in pure core; zero external crypto deps in host polyfills. |
+| **Atomic Writes** | `@dyffr/store`, `@dyffr/wal`: `node:fs` `openSync(O_CREAT \| O_EXCL \| O_WRONLY, 0o600)` + `fsyncSync` + `renameSync` | Guarantees cross-process POSIX atomicity; stateful engines omit `@dyffr/store` and `@dyffr/wal`. |
+| **File Locking (`flock`)** | `@dyffr/store` / `@dyffr/gate` only: `bun:ffi` binding to `libc` `flock(2)` (`libc.so.6` / `libSystem.B.dylib`) | Enables non-blocking `MaxConcurrentWaiters` slots and lock-safe LRU sweeps without infecting pure core. |
+| **Distributed Stores** | `@dyffr/store-redis` (`Bun.redis`) and `@dyffr/store-s3` (`Bun.s3`) | Zero AWS-SDK / `ioredis` bloat; fast compiled binary size. |
+| **MCP HTTP Transport** | Native `Bun.serve()` inside `@dyffr/mcp` | Built-in streaming SSE / Streamable HTTP responses without Express/Hono overhead. |
+| **Binary Distribution** | `bun build --compile` | Emits single self-contained binaries (`shop` with polyfills; `stateful-sqlite` without `store`/`wal`/`gate`). |
 
 ---
 
 ## 5. Verification Strategy (`bun test`)
 
-1. **Property & Codec Tests (`codec.test.ts`):** Verify deterministic CBOR across random key orders, `-0.0` normalization, NFC/NFD Unicode folding, BLAKE3 prefix ambiguity fallback, and Radix-16 Merkle `--repair` equivalence.
-2. **Parallel Concurrency Stress (`occ-wal.test.ts`):** Spawn 16 concurrent `Bun.spawn` worker processes racing mutations against one local FS store to prove `O_EXCL` atomic write integrity, `Exit 4` CAS rejections, `Exit 6` crash injection + `LeaseTTL` expiration, and `--op-id` deduplication.
-3. **PTY vs Pipe Matrix (`cli.e2e.test.ts`):** Spawn compiled `./dist/shop` binary under both real PTY (`isatty == true` $\to$ ANSI table with `noise` & `volatile`) and raw pipe (`isatty == false` $\to$ compact wire frames) verifying strict `stdout`/`stderr` channel isolation.
-4. **Stateless MCP Failover (`mcp.e2e.test.ts`):** Spin up two independent `serveMcp` HTTP instances backed by one shared `Store`; execute Read on Instance A, Mutate on Instance B, verify OCC conflict + `notifications/progress` delivery on Instance A.
+1. **Pure Core & Property Tests (`codec.test.ts`, `viewsig.test.ts`, `merkle.test.ts`):** Verify deterministic CBOR across random key orders, `-0.0` normalization, NFC/NFD folding, `%` escaping, POSIX-safe `ViewSig` (`f/d/a/c/h`) round-trips, bare Delta resolution, `--after` visibility bounds, unknown `d<Fields4>` Snapshot fallback, and static import checks proving `@dyffr/codec`, `@dyffr/viewsig`, and `@dyffr/merkle` contain zero `node:*`, `Bun.*`, `fetch`, `bun:ffi`, or timer imports.
+2. **Parallel Concurrency Stress (`store.test.ts`, `occ-wal.test.ts`, `gate.test.ts`):** Spawn 16 concurrent `Bun.spawn` processes racing against one local FS store to prove `O_EXCL` integrity, `Exit 4` CAS rejections, `Exit 6` crash injection + `LeaseTTL` expiration, `--op-id` deduplication, CEL fuel caps, and `MaxConcurrentWaiters` limits.
+3. **PTY vs Pipe & Stateful Embedding (`cli.e2e.test.ts`, `examples/stateful-sqlite`):** Spawn compiled `./dist/shop` under real PTY (`isatty == true` $\to$ ANSI table) and raw pipe (`isatty == false` $\to$ compact wire frames), plus prove `examples/stateful-sqlite` operates with zero `.bin` files or poller loops.
+4. **Stateless MCP Failover (`mcp.e2e.test.ts`):** Spin up two independent `serveMcp` HTTP instances backed by one shared `Store`; execute Read on Instance A, Mutate on Instance B, verify `CONFLICT` / `GATE_TIMEOUT` (`_meta.outcome`) + `notifications/progress` delivery on Instance A.
