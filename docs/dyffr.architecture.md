@@ -78,18 +78,18 @@ Every collection declares a deterministic primary key $K$ (array indices such as
 * **Hash Function:** **BLAKE3-128** (128-bit / 16 bytes stored on disk). On the wire, `Scope` and `State` render as **8-char URL-safe Base64url prefixes** (48-bit per-scope identity, ~7 BPE tokens per full header).
 
 #### Pure Frame API, Topology & Wire Token
-Pure framing executes synchronously with zero I/O via `computeScope(protocol_ver, cmd, filters, authz) -> Scope`, `hashState(protocol_ver, entities) -> StateDigest`, `tryFrameUnchanged({ scope, since, curr_state, curr_cas, view }) -> FrameResult | null` (O(1) fast path emitting `=` or `=:<NewCAS>` without loading baseline entities; must return `null` whenever `view.fields` includes any `volatile` attribute), and `dyffrCodec.frame({ scope, prev, curr, view }) -> FrameResult { kind, token, text, json }`, paired with the pure `BaselineCache { get(ver, scope, state) -> Option<Entities>; put(ver, scope, state, entities) }` trait (`MemoryBaselineRing` built in). Pure core emits typed outcome errors (`HIDDEN_TARGET`, `FIELD_MASKED`, `SCOPE_MISMATCH`, `CAS_CONFLICT`, `STALE_BASELINE`) independent of transport exit codes. When `dyffr-merkle` is attached, rendered $\pi_{\text{sync}}$ slices (and full entity sets for `--repair <prefix>`) are indexed in a **Radix-16 Merkle Trie** ordered by primary key $K$, enabling cryptographic caller attestation (`--have`) and partial subtree recovery (`--repair <prefix>`); stateful engines may omit `dyffr-merkle`.
+Pure framing executes synchronously with zero I/O via `computeScope(protocol_ver, cmd, filters, authz, schema_hash) -> Scope`, `hashState(protocol_ver, entities) -> StateDigest`, `tryFrameUnchanged({ scope, since, curr_state, curr_cas, view }) -> FrameResult | null` (O(1) fast path emitting `=` or `=:<NewCAS>` without loading baseline entities; must return `null` whenever `view.fields` includes any `volatile` attribute, `fields`/`after` differ from `since.viewSig`, or `since.viewSig?.cutKey != null || view.budget != null`), and `dyffrCodec.frame({ scope, prev, curr, view }) -> FrameResult { kind, token, text, json }` (accepting structural `ViewSigData`/`TokenData` DTOs with zero `dyffr-viewsig` import), paired with the pure `BaselineCache { get(ver, scope, state) -> Option<Entities>; put(ver, scope, state, entities) }` trait (`MemoryBaselineRing` built in). Pure core emits typed outcome errors (`HIDDEN_TARGET`, `FIELD_MASKED`, `SCOPE_MISMATCH`, `CAS_CONFLICT`, `STALE_BASELINE`) independent of transport exit codes. When `dyffr-merkle` is attached, rendered $\pi_{\text{sync}}$ slices (and full entity sets for `--repair <prefix>`) are indexed in a **Radix-16 Merkle Trie** ordered by primary key $K$, enabling cryptographic caller attestation (`--have`) and partial subtree recovery (`--repair <prefix>`); stateful engines may omit `dyffr-merkle`.
 
 ```text
 Snapshot Token:  <Scope>/<State>:<CAS>[~<ViewSig>]
 Delta Token:     <State>:<CAS>[~<ViewSig>]
 ```
 
-* **`Scope`:** `BLAKE3(ProtocolVer, Command, CanonicalFilters, AuthzIdentity)`.
+* **`Scope`:** `BLAKE3(ProtocolVer, Command, CanonicalFilters, AuthzIdentity, SchemaHash)`. (`SchemaHash` folds canonical attribute paths and field classes so rolling schema changes degrade prior tokens cleanly to Snapshot/`SCOPE_MISMATCH` instead of shifting field-bitset ordinals.)
   * `AuthzIdentity = BLAKE3(PrincipalID, EffectivePermissions/Tenant)`. Excludes ephemeral rotating credential bytes (STS tokens, short-lived JWTs).
 * **`State`:** `BLAKE3(ProtocolVer, CanonicalCBOR(sorted_pi_sync_entities))` (computed directly in `dyffr-codec` with zero dependency on `dyffr-merkle`).
-* **`CAS`:** Causal backend concurrency token (`ETag`, K8s `resourceVersion`, SQL row version, or sorted multi-entity vector `k1=v1,k2=v2`). Literal `%`, `:`, `/`, `~`, and `,` in opaque `CAS`, `AfterKey`, and `CutKey` strings are percent-encoded (`%25` first) so header splitting and POSIX shells remain unambiguous and invertible.
-* **`ViewSig` (Optional Baseline Trailer):** Comma-joined POSIX-shell-safe tags `[f<Fields>][,a<AfterKey>][,c<CutKey>][,h<Hop>]` (omitting leading `,` and unused tags: unmasked, page-start, untruncated, or hop zero). `<Fields>` is a deterministic Base64url attribute-index bitset over the sorted canonical attribute paths of the entity schema (statelessly invertible in pure `dyffr-codec`/`dyffr-viewsig` without `scope.json`; falls back to a 4-char digest + `FieldsRegistry` only for open schemas or `> 64` attributes); `a<AfterKey>` bounds `--after` cursor pagination. Never alters `Scope`, `State`, `CAS`, or cache keys.
+* **`CAS`:** Causal backend concurrency token (`ETag`, K8s `resourceVersion`, SQL row version, or compact `BLAKE3-64` Base64url digest folded over sorted `(k, cas)` pairs for multi-entity collections). Literal `%`, `:`, `/`, `~`, and `,` in opaque `CAS`, `AfterKey`, and `CutKey` strings are percent-encoded (`%25` first) so header splitting and POSIX shells remain unambiguous and invertible.
+* **`ViewSig` (Optional Baseline Trailer):** Comma-joined POSIX-shell-safe tags `[f<Fields>|d<Fields4>][,a<AfterKey>][,c<CutKey>][,h<Hop>]` (omitting leading `,` and unused tags: unmasked, page-start, untruncated, or hop zero). `f<Fields>` is a deterministic Base64url attribute-index bitset over the sorted canonical attribute paths of closed `≤ 64`-attribute schemas (statelessly invertible in `dyffr-codec`/`dyffr-viewsig` without `scope.json`); `d<Fields4>` is a distinct-prefix 4-char digest + `FieldsRegistry` fallback for open schemas or `> 64` attributes so `parseToken()` distinguishes both modes statelessly without a schema argument. `a<AfterKey>` bounds `--after` cursor pagination. Never alters `Scope`, `State`, `CAS`, or cache keys.
 * **Bare Delta Input:** `--since` accepts Delta tokens without `<Scope>/` and resolves `<State>` under the current command's `Scope`; `--if-state` resolves `<Scope>` from explicit prefix, `ReadScope` default hash, or stored `ScopeMetadata`.
 * **Security Model:** Tokens are structured state identifiers, not secret capabilities. Tenant isolation relies on filesystem permissions (`0700`/`0600`) or distributed store ACLs.
 
@@ -128,7 +128,7 @@ dyffr/
 Adapters bind only the capabilities their backend requires:
 **Core / Read Adapters:**
 1. `resolve_authz() -> Result<AuthzIdentity>`
-2. `fetch(scope_filters, keys, if_none_match_cas?) -> Result<RawSnapshot | NotModified>` (returns raw entities, native `CAS`, and optional `upstream_truncated?: boolean`, or `NotModified` when backend `CAS` matches `--since` and cached `State` + rendered view match)
+2. `fetch(scope_filters, keys, if_none_match_cas?) -> Result<RawSnapshot | NotModified>` (returns raw entities, native `CAS`, and optional `upstream_truncated?: boolean`, or `NotModified` when backend `CAS` matches `if_none_match_cas`. `dyffr-sdk` passes `if_none_match_cas` **only** when `tryFrameUnchanged` is eligible or `BaselineCache` holds the baseline entities; `driver.fetch` holds zero `State`/`ViewSig` awareness, and `dyffr-sdk` handles view/field re-slicing from `BaselineCache` on `NotModified`)
 3. `fetch_baseline?(scope, state_digest) -> Result<Option<RawSnapshot>>` (optional `BaselineCache` hook keyed strictly by `(scope, state_digest)`, never `cas`)
 4. `assert_visibility?(scope, view_sig, target_keys) -> Result<bool>` (optional engine-native visibility check bypassing `dyffr-store` cache lookup)
 5. `resolve_scope_meta?(scope) -> Result<ScopeMetadata | null>` (optional engine-native scope lookup bypassing `dyffr-store/scope.json` during cross-command `--if-state`)
@@ -150,7 +150,7 @@ On read with optional `--since <Token>`:
 * **Field Widening & Subtree Repair:**
   * When `--fields` widens relative to prior `f<Fields>`, newly requested attributes on surviving entities emit as `~ <key> +/field <val>` (promoted to Snapshot if delta tokens $\ge 0.7 \times$ Snapshot). Narrowed fields are omitted without emitting `-`.
   * `--repair <prefix>` emits a scoped transition restricted to `<prefix>*` under the full `<Scope>/<State>:<CAS>` header.
-* **Keyed Window & Pagination:** Full state is always cached and diffed; `--fields`, `--after <key>`, and `--budget <tokens>` slice at render using deterministic `(priority, key)` order:
+* **Keyed Window & Pagination:** Full state is always cached and diffed; `--fields`, `--after <key>`, and `--budget <tokens>` slice at render using deterministic `(priority, key)` order (`priority(entity)` may read only `key | identity | semantic` attributes—never `volatile` or `noise`):
   * Entities newly entering the window render as `> <key> <attrs>` (never `~`).
   * Entities displaced out of the window render as `< <N>` (never `-`).
   * Off-window mutations (entities remaining strictly outside both previous and current `(AfterKey, CutKey]` windows—including deletions of entities never transmitted to the caller) are suppressed from delta ops; if `State` rotated with zero in-window transitions, emit a header-only delta (`@<NewState>:<NewCAS>[~<ViewSig>]` + boundary line if truncated).
@@ -158,7 +158,7 @@ On read with optional `--since <Token>`:
   * **Minimum-Frame Rule:** If Header + 1 entity exceeds `--budget`, emit Header + that 1 entity prefixed `!big <key> <attrs>` rather than emitting an empty frame.
 
 #### Optimistic Concurrency Control (OCC) & Idempotency
-1. **Scope/Visibility Check (`dyffr-viewsig`):** `--if-state` validates `Scope` against the command's `ReadScope` default hash, `resolve_scope_meta?`, or stored `ScopeMetadata` (aborting with `SCOPE_MISMATCH` if filters exclude `WriteScope` or non-default `Scope` cannot be verified). When `ViewSig` carries `f<Fields>`, `a<AfterKey>`, or `c<CutKey>`, required field visibility and window containment of `targetKey` (`(priority(AfterKey), AfterKey) < (priority(targetKey), targetKey) <= (priority(CutKey), CutKey)`) are checked statelessly via `dyffr-viewsig` (`FIELD_MASKED` / `HIDDEN_TARGET`), `assert_visibility?`, or cached `State`; on cache miss, `driver.fetch(scope_filters, [targetKey, AfterKey?, CutKey?])` verifies `actual_cas == expected_cas` and bounds order, failing closed (`CAS_CONFLICT` / `HIDDEN_TARGET`) otherwise.
+1. **Scope/Visibility Check (`dyffr-viewsig`):** `--if-state` validates `Scope` against the command's `ReadScope` default hash, `resolve_scope_meta?`, or stored `ScopeMetadata` (aborting with `SCOPE_MISMATCH` if filters exclude `WriteScope` or non-default `Scope` cannot be verified). When `ViewSig` carries `f<Fields>`/`d<Fields4>`, `a<AfterKey>`, or `c<CutKey>`, required field visibility and window containment of `targetKey` (`(priority(AfterKey), AfterKey) < (priority(targetKey), targetKey) <= (priority(CutKey), CutKey)`) are checked statelessly via `dyffr-viewsig` (`FIELD_MASKED` / `HIDDEN_TARGET`), `assert_visibility?`, or cached `State`; on cache miss, `driver.fetch(scope_filters, [targetKey, AfterKey?, CutKey?])` verifies `actual_cas == expected_cas` and confirms every declared `AfterKey`/`CutKey`/`targetKey` is present and in bounds, failing closed (`CAS_CONFLICT` / `HIDDEN_TARGET`) if any bound key is missing or out of range.
 2. **Native CAS Enforcement:** Mutations bind `expected_cas` directly to backend atomic CAS (`If-Match`, `resourceVersion`, SQL version). Backends lacking native CAS abort with `CONFLICT` unless `dyffr-gate` is mounted and `--allow-racy-cas` opts into pre-flight $\pi_{\text{cas}}$ verification.
 3. **Intent WAL (`dyffr-wal` — Optional Polyfill):**
    * Non-idempotent verbs require `--op-id <uuid>`.
@@ -198,19 +198,18 @@ Invocations compose up to four orthogonal parameter axes based on mounted module
 * **Delta Header (`Scope` unchanged):** `@<State>:<CAS>[~<ViewSig>]`
 * **Unchanged:** `=` or `=:<NewCAS>`
 * **Plan (`--plan`):** `? plan precond=<ok|stale|unverified> cas=<CAS|none>` followed by intended transition lines. Emits **no token**, performs **no cache write**, executes **no mutation**.
-* **JSON Mode (`--format json`):** Emits discriminated `{ "token": string | null, "kind": "snapshot|delta|unchanged|plan", "entities"?: [...], "ops"?: [...], "precond"?: "ok|stale|unverified", "boundary"?: { "shown": N, "total": M, "has_more"?: boolean, "after": "..." } }` (`token: null` for `plan`; `entities` for `snapshot`; `ops` for `delta`/`plan`).
+* **JSON Mode (`--format json`):** Emits discriminated `{ "token": string | null, "kind": "snapshot|delta|unchanged|plan", "entities"?: [...], "ops"?: [...], "precond"?: "ok|stale|unverified", "boundary"?: { "shown": N, "total": M, "has_more"?: boolean, "after": "..." } }` (`token: null` for `plan`; `entities` for `snapshot`; `ops` for `delta`/`plan`; `boundary.after` equals `cut_key` for next-page `--after` and `has_more` is `true` when `shown < total || upstream_truncated`).
 * **Entity & Boundary Lines:**
   * `+ <key> <canonical_attrs>`
   * `- <key>` | `- <prefix>* (<N>)`
   * `~ <key> /path/field: <old>→<new>` | `+/path <val>` | `-/path`
   * `> <key> <attrs>` | `< <N>` | `... <shown>/<total>[+] ><cut_key>` | `!big <key> <attrs>`
-  * `=<N>`
 
 ---
 
 ## 5. Transport Adapters
 
-* **Zero-Polyfill Transport Boundary (`TransportApp`):** Both `dyffr-cli` (`serveCli`) and `dyffr-mcp` (`serveMcp`) bind strictly to the pure `TransportApp` contract in `dyffr-viewsig` (`capabilities: { baseline, merkle, wal, gate }`) with zero imports from `dyffr-sdk`, `dyffr-store`, `dyffr-wal`, or `dyffr-gate`. Axes unsupported by the mounted engine (`--until`/`--timeout`/`--allow-racy-cas` when `gate: false`; `--op-id` when `wal: false`; `--have`/`--repair` when `merkle: false`) are rejected statically at flag/schema validation.
+* **Zero-Polyfill Transport Boundary (`TransportApp`):** Both `dyffr-cli` (`serveCli`) and `dyffr-mcp` (`serveMcp`) bind strictly to the pure `TransportApp` contract in `dyffr-viewsig` (`capabilities: { baseline, merkle, wal, gate }`, returning `{ outcome, exitCode, frame?, renderEntities?, error? }`) with zero imports from `dyffr-codec`, `dyffr-sdk`, `dyffr-store`, `dyffr-wal`, or `dyffr-gate`. Axes unsupported by the mounted engine (`--until`/`--timeout`/`--allow-racy-cas` when `gate: false`; `--op-id` when `wal: false`; `--have`/`--repair` when `merkle: false`) are rejected statically at flag/schema validation.
 
 ### 5.1 CLI Adapter (`dyffr-cli`)
 * **Strict Channel Isolation:**

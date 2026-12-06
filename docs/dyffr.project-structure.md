@@ -24,7 +24,7 @@ dyffr/
 │   ├── codec/                        # @dyffr/codec — Pure 0-I/O projections, CBOR, diff, framer
 │   │   ├── package.json
 │   │   ├── src/
-│   │   │   ├── index.ts              # createCodec(), computeScope(), frame()
+│   │   │   ├── index.ts              # createCodec(), computeScope(), frame(), structural TokenData/ViewSigData DTOs
 │   │   │   ├── schema/
 │   │   │   │   ├── policy.ts         # Sparse FieldClass overlay, wildcards, keyedMaps
 │   │   │   │   ├── standard.ts       # @standard-schema/spec & Zod adapter + JSON Schema gen
@@ -35,7 +35,7 @@ dyffr/
 │   │   │   │   ├── hash.ts           # BLAKE3-128 + 8-char Base64url prefix + Scope/State (sorted CBOR) + % escape
 │   │   │   │   └── diff.ts           # RFC 6901 JSON-Pointer diff + prefix collapse (>=16)
 │   │   │   └── frame/
-│   │   │       ├── framer.ts         # View slicer (priority/key, --budget, sigils >,<,...,!big,=N)
+│   │   │       ├── framer.ts         # View slicer (priority/key, --budget, sigils >,<,...,!big)
 │   │   │       └── json.ts           # Discriminated FrameResult.json envelope
 │   │   └── tests/
 │   │       ├── codec.test.ts         # CBOR (-0.0, NaN, NFC), % escape, pure 0-I/O boundary check
@@ -45,7 +45,7 @@ dyffr/
 │   │   ├── package.json
 │   │   ├── src/
 │   │   │   ├── index.ts              # parseToken(), formatViewSig(), assertVisible()
-│   │   │   ├── token.ts              # Full + bare Delta parser; POSIX-safe f/a/c/h comma tags
+│   │   │   ├── token.ts              # Full + bare Delta parser; POSIX-safe f/d/a/c/h comma tags
 │   │   │   ├── occ.ts                # ScopeMetadata check + (AfterKey, CutKey] window visibility
 │   │   │   └── transport.ts          # Pure TransportApp & TransportOutcome contracts + capability flags
 │   │   └── tests/
@@ -56,7 +56,7 @@ dyffr/
 │   │   ├── src/
 │   │   │   └── index.ts              # Trie builder, known_fields slice check, --repair slicer
 │   │   └── tests/
-│   │       └── merkle.test.ts        # Compaction self-heal & unknown Fields4 Snapshot fallback
+│   │       └── merkle.test.ts        # Compaction self-heal & unknown d<Fields4> Snapshot fallback
 │   │
 │   ├── store/                        # @dyffr/store — Optional BaselineStore polyfill + default CryptoProvider
 │   │   ├── package.json
@@ -99,7 +99,7 @@ dyffr/
 │   │   │   ├── index.ts              # serveCli(app) entrypoint
 │   │   │   ├── flags.ts              # Capability-gated 4-axis flag parser + Standard Schema arg binder
 │   │   │   ├── render-compact.ts     # Wire text frame emitter (@, =, +, -, ~, >, <, ..., !big)
-│   │   │   ├── render-human.ts       # isatty(stdout) ANSI table renderer from π_render
+│   │   │   ├── render-human.ts       # isatty(stdout) ANSI table renderer from TransportResult.renderEntities
 │   │   │   ├── render-json.ts        # --format json discriminated envelope
 │   │   │   └── channel.ts            # stdout/stderr/exit (0,1,4,5,6) + OTel TRACEPARENT
 │   │   └── tests/
@@ -262,7 +262,7 @@ Zero-build development inside Bun via conditional exports (`"bun"` resolves stra
 
 ## 5. Verification Strategy (`bun test`)
 
-1. **Pure Core & Property Tests (`codec.test.ts`, `viewsig.test.ts`, `merkle.test.ts`):** Verify deterministic CBOR across random key orders, `-0.0` normalization, NFC/NFD folding, `%` escaping, POSIX-safe `ViewSig` (`f/a/c/h`) round-trips, bare Delta resolution, `--after` visibility bounds, unknown `Fields4` Snapshot fallback, and static import checks proving `@dyffr/codec`, `@dyffr/viewsig`, and `@dyffr/merkle` contain zero `node:fs`/`bun:ffi`/timer imports.
+1. **Pure Core & Property Tests (`codec.test.ts`, `viewsig.test.ts`, `merkle.test.ts`):** Verify deterministic CBOR across random key orders, `-0.0` normalization, NFC/NFD folding, `%` escaping, POSIX-safe `ViewSig` (`f/d/a/c/h`) round-trips, bare Delta resolution, `--after` visibility bounds, unknown `d<Fields4>` Snapshot fallback, and static import checks proving `@dyffr/codec`, `@dyffr/viewsig`, and `@dyffr/merkle` contain zero `node:*`, `Bun.*`, `fetch`, `bun:ffi`, or timer imports.
 2. **Parallel Concurrency Stress (`store.test.ts`, `occ-wal.test.ts`, `gate.test.ts`):** Spawn 16 concurrent `Bun.spawn` processes racing against one local FS store to prove `O_EXCL` integrity, `Exit 4` CAS rejections, `Exit 6` crash injection + `LeaseTTL` expiration, `--op-id` deduplication, CEL fuel caps, and `MaxConcurrentWaiters` limits.
 3. **PTY vs Pipe & Stateful Embedding (`cli.e2e.test.ts`, `examples/stateful-sqlite`):** Spawn compiled `./dist/shop` under real PTY (`isatty == true` $\to$ ANSI table) and raw pipe (`isatty == false` $\to$ compact wire frames), plus prove `examples/stateful-sqlite` operates with zero `.bin` files or poller loops.
 4. **Stateless MCP Failover (`mcp.e2e.test.ts`):** Spin up two independent `serveMcp` HTTP instances backed by one shared `Store`; execute Read on Instance A, Mutate on Instance B, verify `CONFLICT` / `GATE_TIMEOUT` (`_meta.outcome`) + `notifications/progress` delivery on Instance A.

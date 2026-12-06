@@ -140,7 +140,7 @@ Background job bumps `updatedAt` (which is `volatile` and excluded from `--field
 $ shop orders --since k7m2p9x1/n8c4q2z0:v2~f9c2,cord-004,h1 --fields status,ship,items,etaMin --budget 75
 =:v3
 ```
-* **Cost: 2 tokens.** Updates caller's `CAS` precondition without incrementing `Hop`.
+* **Cost: 2 tokens.** Because `etaMin` is `volatile` and `--budget` is set, the frame runs loaded-baseline slice equality (bypassing O(1) `tryFrameUnchanged`), confirms `etaMin` is unchanged (`updatedAt` rotated `CAS`), and updates caller's `CAS` without incrementing `Hop`.
 
 ---
 
@@ -174,7 +174,6 @@ $ shop updateOrder --id ord-001 --add-sku sku-7 --qty 1 --city Boston --if-state
 @p4r7t9w2:v4
 ~ ord-001 /items/sku-9/qty: 1→2
 ~ ord-001 -/ship/note
-=3
 # exit 4 (CONFLICT)
 # stderr: {"code":"CAS_CONFLICT","expected":"v3","actual":"v4","retryable":true}
 ```
@@ -197,7 +196,6 @@ $ shop updateOrder --id ord-001 --add-sku sku-7 --qty 1 --city Boston --if-state
 @q9x1z4m8:v5
 ~ ord-001 +/items/sku-7 {qty=1,price=30}
 ~ ord-001 /ship/city: "NYC"→"Boston"
-=3
 # exit 0 (Intent promoted PENDING -> COMMITTED; zero duplicate SKU added)
 ```
 
@@ -214,7 +212,6 @@ $ shop orders --since k7m2p9x1/q9x1z4m8:v5 --have dead0000:0
 + ord-002 customer="bob" tier="std" status="pending" ship={city="SF",zip="94102"} items={sku-4:{qty=2,price=20}} cardToken=hmac:33bc
 + ord-003 customer="carl" tier="std" status="pending" ship={city="TX",zip="73301"} items={sku-8:{qty=1,price=45}} cardToken=hmac:51aa
 + ord-004 customer="dana" tier="vip" status="pending" ship={city="LA",zip="90001"} items={sku-2:{qty=1,price=80}} cardToken=hmac:77de
-=0
 ```
 
 **6b. Scoped Subtree Repair (`--repair`):**
@@ -279,7 +276,7 @@ Zero extra code. Same `app` serves JSON-RPC 2.0 over stdio or Streamable HTTP:
   "isError": false,
   "content": [{
     "type": "text",
-    "text": "@r2b5v7n1:v6\n~ ord-001 /status: \"pending\"→\"packed\"\n=3"
+    "text": "@r2b5v7n1:v6\n~ ord-001 /status: \"pending\"→\"packed\""
   }]
 }
 ```
@@ -291,7 +288,7 @@ Zero extra code. Same `app` serves JSON-RPC 2.0 over stdio or Streamable HTTP:
   "_meta": { "outcome": "CONFLICT", "retryable": true },
   "content": [{
     "type": "text",
-    "text": "@r2b5v7n1:v6\n~ ord-001 /status: \"pending\"→\"packed\"\n=3"
+    "text": "@r2b5v7n1:v6\n~ ord-001 /status: \"pending\"→\"packed\""
   }]
 }
 ```
@@ -326,7 +323,7 @@ const baselines = new MemoryBaselineRing({ maxEntriesPerScope: 8 });
 
 // 2. Query path: O(1) unchanged check -> StateDigest baseline lookup -> upstream-truncation-aware frame
 export function renderQueryFrame(cmd: string, filters: unknown, authz: AuthzIdentity, sinceToken: string | null, opts: ViewOpts) {
-  const scope = computeScope(1, cmd, filters, authz);
+  const scope = computeScope(1, cmd, filters, authz, orderCodec.schemaHash);
   const parsed = sinceToken ? parseToken(sinceToken) : null;
   const sameScope = parsed && (!parsed.scope || parsed.scope === scope);
   const head = nativeDb.readSnapshot(scope); // { txRev, entities, upstreamTruncated }
@@ -358,7 +355,7 @@ export function renderQueryFrame(cmd: string, filters: unknown, authz: AuthzIden
 export function checkWritePrecondition(expectedScope: string, tokenStr: string, targetKey: string, requiredFields: string[]) {
   const tok = parseToken(tokenStr);
   if (tok.scope && tok.scope !== expectedScope) throw new ViewSigError("SCOPE_MISMATCH");
-  if (String(nativeDb.currentTxRev(expectedScope)) !== tok.cas) throw new ViewSigError("CAS_CONFLICT");
+  if (String(nativeDb.currentTxRev(expectedScope)) !== tok.cas) throw new ViewSigError("CAS_CONFLICT"); // nativeDb.currentTxRev must be scoped strictly per expectedScope
   assertVisible(OrderPolicy, tok.viewSig, {
     targetKey,
     requiredFields,
