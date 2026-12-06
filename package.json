@@ -6,20 +6,26 @@
   },
   "workspaces": ["packages/*", "examples/*"],
   "scripts": {
-    "test": "bun test --concurrent",
+    "test": "bun test --concurrent --pass-with-no-tests",
     "typecheck": "tsc --noEmit -p tsconfig.base.json",
     "lint:biome": "biome check .",
     "lint:gate": "bun run scripts/gate.ts",
-    "lint": "bun run lint:biome && bun run lint:gate",
+    "lint:dead": "knip --no-progress",
+    "lint:dry": "jscpd --config .jscpd.json",
+    "lint": "bun run lint:biome && bun run lint:gate && bun run lint:dead && bun run lint:dry",
     "comments:clean": "bun run scripts/gate.ts --fix-comments && biome check --write .",
     "build": "bun run scripts/build-packages.ts",
     "compile:shop": "bun build examples/shop/src/index.ts --compile --outfile dist/shop",
-    "ci": "bun run lint && bun run typecheck && bun run test && bun run build && bun run compile:shop",
+    "compile:sqlite": "bun build examples/stateful-sqlite/src/index.ts --compile --outfile dist/stateful-sqlite",
+    "compile": "bun run compile:shop && bun run compile:sqlite",
+    "ci": "bun run lint && bun run typecheck && bun run test && bun run build && bun run compile",
     "prepare": "git config core.hooksPath .githooks || true"
   },
   "devDependencies": {
     "@biomejs/biome": "^1.9.0",
     "@types/bun": "latest",
+    "jscpd": "^4.0.5",
+    "knip": "^5.46.0",
     "typescript": "^5.7.0"
   }
 }

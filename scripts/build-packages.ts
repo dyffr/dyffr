@@ -1,6 +1,7 @@
 import { existsSync, readdirSync, rmSync } from "node:fs";
 import { extname, join, resolve } from "node:path";
 import ts from "typescript";
+import { loadBaseTsConfig } from "./shared";
 
 const BUILD_ORDER: readonly string[] = [
   "codec",
@@ -27,8 +28,7 @@ function collectTsSources(dir: string, out: string[]): void {
     if (!entry.isFile()) {
       continue;
     }
-    const ext = extname(entry.name);
-    if ((ext === ".ts" || ext === ".tsx") && !entry.name.endsWith(".d.ts")) {
+    if (extname(entry.name) === ".ts" && !entry.name.endsWith(".d.ts")) {
       out.push(fullPath);
     }
   }
@@ -63,11 +63,7 @@ function discoverPackageDirs(packagesRoot: string): string[] {
   return ordered;
 }
 
-async function buildPackage(
-  rootDir: string,
-  pkgDir: string,
-  baseOptions: ts.CompilerOptions,
-): Promise<boolean> {
+async function buildPackage(rootDir: string, pkgDir: string, baseOptions: ts.CompilerOptions): Promise<boolean> {
   const srcDir = join(pkgDir, "src");
   const distDir = join(pkgDir, "dist");
   const entrypoint = join(srcDir, "index.ts");
@@ -132,9 +128,7 @@ async function main(): Promise<number> {
     return 1;
   }
 
-  const tsconfigPath = resolve(rootDir, "tsconfig.base.json");
-  const configSf = ts.readJsonConfigFile(tsconfigPath, ts.sys.readFile);
-  const baseParsed = ts.parseJsonSourceFileConfigFileContent(configSf, ts.sys, rootDir);
+  const baseParsed = loadBaseTsConfig(rootDir);
 
   for (const pkgDir of pkgDirs) {
     const ok = await buildPackage(rootDir, pkgDir, baseParsed.options);

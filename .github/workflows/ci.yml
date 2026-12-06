@@ -18,38 +18,26 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
         with:
-          bun-version: canary
-      - uses: actions/cache@v4
-        with:
-          path: ~/.bun/install/cache
-          key: ${{ runner.os }}-bun-canary-${{ hashFiles('bun.lock', 'bun.lockb', 'package.json', 'packages/*/package.json', 'examples/*/package.json') }}
-          restore-keys: |
-            ${{ runner.os }}-bun-canary-
-      - run: bun --revision | grep -q -- '-canary\.'
-      - run: bun install --frozen-lockfile
+          fetch-depth: ${{ github.event_name == 'pull_request' && 0 || 1 }}
+      - uses: ./.github/actions/setup-bun
       - run: bun audit --audit-level=high
-      - run: bun run lint:biome
-      - run: bun run lint:gate
+      - run: bun run lint
       - run: bun run typecheck
+      - if: github.event_name == 'pull_request'
+        run: |
+          BASE="origin/${{ github.base_ref }}"
+          BASE_COV=$(git show "$BASE:bunfig.toml" | sed -n 's/^coverageThreshold = //p')
+          CURR_COV=$(sed -n 's/^coverageThreshold = //p' bunfig.toml)
+          bun -e "if (Number('$CURR_COV') < Number('$BASE_COV')) process.exit(1)"
+          if git diff "$BASE...HEAD" -- 'packages/*/src/**/*.ts' 'examples/*/src/**/*.ts' | grep -E '^\+.*export .*(V2|Legacy|Old|Compat)\b'; then exit 1; fi
 
   test:
     needs: gate
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: canary
-      - uses: actions/cache@v4
-        with:
-          path: ~/.bun/install/cache
-          key: ${{ runner.os }}-bun-canary-${{ hashFiles('bun.lock', 'bun.lockb', 'package.json', 'packages/*/package.json', 'examples/*/package.json') }}
-          restore-keys: |
-            ${{ runner.os }}-bun-canary-
-      - run: bun --revision | grep -q -- '-canary\.'
-      - run: bun install --frozen-lockfile
+      - uses: ./.github/actions/setup-bun
       - run: bun run test
 
   build:
@@ -61,17 +49,22 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
-      - uses: oven-sh/setup-bun@v2
-        with:
-          bun-version: canary
-      - uses: actions/cache@v4
-        with:
-          path: ~/.bun/install/cache
-          key: ${{ runner.os }}-bun-canary-${{ hashFiles('bun.lock', 'bun.lockb', 'package.json', 'packages/*/package.json', 'examples/*/package.json') }}
-          restore-keys: |
-            ${{ runner.os }}-bun-canary-
-      - run: bun --revision | grep -q -- '-canary\.'
-      - run: bun install --frozen-lockfile
+      - uses: ./.github/actions/setup-bun
       - run: bun run build
-      - run: bun run compile:shop
-      - run: test -x dist/shop
+      - run: bun run compile
+      - run: |
+          H1=$(bun -e 'import { Glob } from "bun"; const h = new Bun.CryptoHasher("sha256"); for (const p of [...new Glob("packages/*/dist/**/*").scanSync({ cwd: ".", onlyFiles: true })].toSorted().concat(["dist/shop", "dist/stateful-sqlite"])) { h.update(p); h.update(await Bun.file(p).bytes()); } console.log(h.digest("hex"));')
+          bun run build
+          bun run compile
+          H2=$(bun -e 'import { Glob } from "bun"; const h = new Bun.CryptoHasher("sha256"); for (const p of [...new Glob("packages/*/dist/**/*").scanSync({ cwd: ".", onlyFiles: true })].toSorted().concat(["dist/shop", "dist/stateful-sqlite"])) { h.update(p); h.update(await Bun.file(p).bytes()); } console.log(h.digest("hex"));')
+          test "$H1" = "$H2"
+          test -z "$(git status --porcelain)"
+          for bin in shop stateful-sqlite; do
+            test -x "dist/$bin"
+            SIZE=$(bun -e "console.log(Bun.file('dist/$bin').size)")
+            test "$SIZE" -lt 125829120
+            OUT=$(./dist/"$bin" --__dyffr_invalid_flag__ 2>/tmp/"$bin".err || echo "EXIT:$?")
+            echo "$OUT" | grep -q "^EXIT:[1-9]"
+            test -z "$(echo "$OUT" | sed '/^EXIT:/d')"
+            bun -e "const e = JSON.parse(await Bun.file('/tmp/$bin.err').text()); if (!e.code || !e.trace_id) process.exit(1);"
+          done
