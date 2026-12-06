@@ -40,7 +40,8 @@
         "noVar": "error",
         "noParameterAssign": "error",
         "useCollapsedElseIf": "error",
-        "useNodejsImportProtocol": "error"
+        "useNodejsImportProtocol": "error",
+        "noNonNullAssertion": "error"
       },
       "suspicious": {
         "noExplicitAny": "error",

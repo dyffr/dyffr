@@ -238,7 +238,7 @@ Dual-mode compilation allows the exact same binary to serve MCP over **stdio** o
 
 ## 6. Hard Limits & Governance Litmus
 
-1. **Token Economy vs Compute:** Unless `driver.fetch` short-circuits via `if_none_match_cas` on matching backend `CAS`, read paths fetch live backend state to evaluate $\pi_{\text{sync}}$; `dyffr` eliminates caller transcript bloat and attention decay, not backend read IOPS (except via `if_none_match_cas` and `--until`).
+1. **Token Economy vs Compute:** Unless `driver.fetch` short-circuits via `ifNoneMatchCas` on matching backend `CAS`, read paths fetch live backend state to evaluate $\pi_{\text{sync}}$; `dyffr` eliminates caller transcript bloat and attention decay, not backend read IOPS (except via `ifNoneMatchCas` and `--until`).
 2. **Fleet Cache Locality:** Multi-container agent fleets require the distributed store backend (Redis/S3) to avoid cold-snapshot fallback across ephemeral pods.
 3. **Legacy Backend TOCTOU:** Targets lacking native atomic CAS remain exposed to millisecond pre-flight race windows when `--allow-racy-cas` is enabled.
 4. **Pure Core Isolation:** `dyffr-codec`, `dyffr-viewsig`, and `dyffr-merkle` hold zero filesystem, network, timer, or database dependencies. Stateful ACID runtimes embed only pure core modules and never instantiate `dyffr-store`, `dyffr-wal`, or `dyffr-gate`.

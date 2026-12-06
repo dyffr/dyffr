@@ -4,7 +4,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 export function deepFreeze<T extends object>(value: T): T {
-  for (const key of Object.keys(value) as Array<keyof T>) {
+  for (const key in value) {
+    if (!Object.hasOwn(value, key)) continue;
     const child = value[key];
     if (typeof child === "object" && child !== null) deepFreeze(child);
   }

@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { dirname, relative, resolve } from "node:path";
 import ts from "typescript";
+import { isPropertyOrDeclName } from "./type-core";
 import {
   ALLOWED_WORKSPACE_DEPS,
   FORBIDDEN_NODE_BARE,
@@ -36,23 +37,6 @@ function isTypeOnlyPosition(node: ts.Node): boolean {
     curr = curr.parent;
   }
   return false;
-}
-
-function isPropertyOrDeclName(ident: ts.Identifier): boolean {
-  const parent = ident.parent;
-  if (parent === undefined) return false;
-  if (ts.isBindingElement(parent)) return parent.propertyName === ident;
-  if (ts.isPropertyAccessExpression(parent)) return parent.name === ident;
-  if (
-    ts.isPropertyAssignment(parent) ||
-    ts.isPropertySignature(parent) ||
-    ts.isPropertyDeclaration(parent) ||
-    ts.isMethodSignature(parent) ||
-    ts.isMethodDeclaration(parent)
-  ) {
-    return parent.name === ident;
-  }
-  return ts.getNameOfDeclaration(parent as ts.Declaration) === ident;
 }
 
 function resolveLocalTarget(rootDir: string, fromFile: string, specifier: string): string | null {

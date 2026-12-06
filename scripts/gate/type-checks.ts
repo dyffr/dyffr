@@ -40,18 +40,34 @@ function checkNamedDeclaration(ctx: TypeCheckCtx, node: ts.Node, name: ts.Bindin
   checkBindingPatternElements(ctx, name, context);
 }
 
+function checkTypeAssertions(ctx: TypeCheckCtx, node: ts.Node): boolean {
+  if (ts.isAsExpression(node) || ts.isTypeAssertionExpression(node) || ts.isNonNullExpression(node)) {
+    addNodeIssue(
+      ctx.sf,
+      ctx.relPath,
+      node,
+      "no-type-assertions",
+      "type casting and non-null assertions forbidden; narrow with type guards or satisfies",
+      ctx.issues,
+    );
+    return true;
+  }
+  if (ts.isSatisfiesExpression(node)) {
+    reportTypeAt(ctx, node, "satisfies target");
+    reportTypeAt(ctx, node.expression, "satisfies source");
+    return true;
+  }
+  return false;
+}
+
 function checkOtherDeclAndExprTypes(ctx: TypeCheckCtx, node: ts.Node): void {
+  if (checkTypeAssertions(ctx, node)) return;
   if (ts.isPropertyDeclaration(node) || ts.isPropertySignature(node) || ts.isIndexSignatureDeclaration(node)) {
     reportTypeAt(ctx, node, "property/index signature");
     return;
   }
   if (ts.isTypeAliasDeclaration(node)) {
     reportTypeAt(ctx, node, "type alias");
-    return;
-  }
-  if (ts.isAsExpression(node) || ts.isTypeAssertionExpression(node) || ts.isSatisfiesExpression(node)) {
-    reportTypeAt(ctx, node, "type assertion target");
-    reportTypeAt(ctx, node.expression, "type assertion source");
     return;
   }
   if (ts.isPropertyAccessExpression(node) || ts.isElementAccessExpression(node)) {
