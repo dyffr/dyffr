@@ -7,10 +7,10 @@
 
 ## 1. Consumer SDK Integration (`shop/src/index.ts`)
 
-The consumer keeps their existing Prisma/ORM model and Zod schemas, attaching a sparse 7-line `dyffr` policy overlay where every unlisted field defaults to `semantic`:
+Stateless external API wrappers consume the convenience `@dyffr/sdk` facade (`dyffr-codec` + `dyffr-viewsig` + `dyffr-merkle` + `dyffr-store` + `dyffr-wal` + `dyffr-gate`), keeping existing Prisma/ORM models and Zod schemas with a sparse 7-line policy overlay:
 
 ```ts
-import { dyffr, Store } from "@dyffr/core";
+import { dyffr, Store } from "@dyffr/sdk";
 import { serveCli } from "@dyffr/cli";
 import { serveMcp } from "@dyffr/mcp";
 import { z } from "zod";
@@ -45,14 +45,15 @@ const app = dyffr
   .query("orders", {
     filters: z.object({ status: z.string().optional(), tier: z.string().optional() }),
     priority: (o) => (o.tier === "vip" ? 0 : 1),
-    fetch: async ({ filters, keys }) => {
-      const res = await api.listOrders(filters, keys); // { items, etag }
-      return { entities: res.items, cas: res.etag };
+    fetch: async ({ filters, keys, ifNoneMatchCas }) => {
+      const res = await api.listOrders(filters, keys, { ifNoneMatchCas }); // { items, etag } | { notModified: true }
+      return res.notModified ? { notModified: true } : { entities: res.items, cas: res.etag };
     },
   })
 
   .mutate("updateOrder", {
     args: UpdateOrderArgs,
+    readScope: "orders",
     writeScope: (a) => ({ status: a.status }),
     targetKey: (a) => a.id,
     requireOpId: true,
@@ -93,7 +94,7 @@ $ shop orders
 **AI Agent Piped (`isatty == false`) with `--fields` & `--budget 75`:** Renders $\pi_{\text{sync}}$ with slash-separated Snapshot header (`<Scope>/<State>:<CAS>~<ViewSig>`):
 ```bash
 $ shop orders --fields status,ship,items --budget 75 | cat
-@k7m2p9x1/m3b8x2v9:v1~f4a>ord-002
+@k7m2p9x1/m3b8x2v9:v1~f4a8,cord-002
 + ord-001 status="pending" ship={city="NYC",zip="10001",note="leave"} items={sku-9:{qty=1,price=50}}
 + ord-002 status="pending" ship={city="SF",zip="94102"} items={sku-4:{qty=2,price=20}}
 ... 2/20 >ord-002
@@ -102,7 +103,7 @@ $ shop orders --fields status,ship,items --budget 75 | cat
 **Minimum-Frame Edge Case (`--budget 10`, smaller than 1 entity):**
 ```bash
 $ shop orders --fields status,ship,items --budget 10 | cat
-@k7m2p9x1/m3b8x2v9:v1~f4a>ord-001
+@k7m2p9x1/m3b8x2v9:v1~f4a8,cord-001
 !big ord-001 status="pending" ship={city="NYC",zip="10001",note="leave"} items={sku-9:{qty=1,price=50}}
 ... 1/20 >ord-001
 ```
@@ -117,8 +118,8 @@ Between turns:
 * Agent polls `--since`, widens `--fields` to add `etaMin`, keeping `--budget 75`:
 
 ```bash
-$ shop orders --since k7m2p9x1/m3b8x2v9:v1~f4a>ord-002 --fields status,ship,items,etaMin --budget 75
-@n8c4q2z0:v2~f9c>ord-004^1
+$ shop orders --since k7m2p9x1/m3b8x2v9:v1~f4a8,cord-002 --fields status,ship,items,etaMin --budget 75
+@n8c4q2z0:v2~f9c2,cord-004,h1
 - spam-* (16)
 ~ ord-001 +/etaMin 25
 > ord-004 status="pending" ship={city="LA",zip="90001"} items={sku-2:{qty=1,price=80}} etaMin=18
@@ -134,10 +135,10 @@ $ shop orders --since k7m2p9x1/m3b8x2v9:v1~f4a>ord-002 --fields status,ship,item
 
 ### Turn 3: Volatile `CAS` Rotation (`=:v3`)
 
-Background job bumps `updatedAt` (which is `volatile` and excluded from `--fields f9c`). `State` and the rendered slice are identical; only `CAS` rotates `v2` $\to$ `v3`.
+Background job bumps `updatedAt` (which is `volatile` and excluded from `--fields f9c2`). `State` and the rendered slice are identical; only `CAS` rotates `v2` $\to$ `v3`.
 
 ```bash
-$ shop orders --since k7m2p9x1/n8c4q2z0:v2~f9c>ord-004^1 --fields status,ship,items,etaMin --budget 75
+$ shop orders --since k7m2p9x1/n8c4q2z0:v2~f9c2,cord-004,h1 --fields status,ship,items,etaMin --budget 75
 =:v3
 ```
 * **Cost: 2 tokens.** Updates caller's `CAS` precondition without incrementing `Hop`.
@@ -146,20 +147,21 @@ $ shop orders --since k7m2p9x1/n8c4q2z0:v2~f9c>ord-004^1 --fields status,ship,it
 
 ### Turn 4: Hidden-Target Guard, `--plan` Preview, & OCC Conflict (`Exit 4`)
 
-**4a. Visibility Guard:** Agent attempts to mutate `ord-003` (outside its `>ord-004` truncated view):
+**4a. Visibility Guard:** Agent attempts to mutate `ord-003` (outside its `,cord-004` truncated view):
 ```bash
-$ shop updateOrder --id ord-003 --status canceled --if-state k7m2p9x1/n8c4q2z0:v3~f9c>ord-004^1 --op-id op-10
+$ shop updateOrder --id ord-003 --status canceled --if-state k7m2p9x1/n8c4q2z0:v3~f9c2,cord-004,h1 --op-id op-10
 # exit 4 (stdout empty or current divergence if requested)
-# stderr: {"code":"HIDDEN_TARGET","retryable":true,"hint":"target ord-003 outside ViewSig >ord-004"}
+# stderr: {"code":"HIDDEN_TARGET","retryable":true,"hint":"target ord-003 outside ViewSig cord-004"}
 ```
 
-**4b. Full Baseline Read & `--plan` Preview (No token, No cache write, No mutation):**
+**4b. Full Baseline Read (Widening to default $\pi_{\text{sync}}$) & `--plan` Preview (No token, No cache write, No mutation):**
 ```bash
-$ shop orders --since k7m2p9x1/n8c4q2z0:v3~f9c>ord-004^1
-@n8c4q2z0:v3^2
-> ord-002 status="pending" ship={city="SF",zip="94102"} items={sku-4:{qty=2,price=20}} etaMin=40 updatedAt="14:05" cardToken=hmac:33bc
-> ord-003 status="pending" ship={city="TX",zip="73301"} items={sku-8:{qty=1,price=45}} etaMin=55 updatedAt="14:04" cardToken=hmac:51aa
-=2
+$ shop orders --since n8c4q2z0:v3~f9c2,cord-004,h1
+@n8c4q2z0:v3~h2
+~ ord-001 +/customer "alice" +/tier "vip" +/cardToken hmac:91af
+~ ord-004 +/customer "dana" +/tier "vip" +/cardToken hmac:77de
+> ord-002 customer="bob" tier="std" status="pending" ship={city="SF",zip="94102"} items={sku-4:{qty=2,price=20}} cardToken=hmac:33bc
+> ord-003 customer="carl" tier="std" status="pending" ship={city="TX",zip="73301"} items={sku-8:{qty=1,price=45}} cardToken=hmac:51aa
 
 $ shop updateOrder --id ord-001 --add-sku sku-7 --qty 1 --city Boston --if-state k7m2p9x1/n8c4q2z0:v3
 ? plan precond=ok cas=v3
@@ -225,8 +227,8 @@ $ shop orders --repair ord-001
 
 **6c. Structured JSON Output (`--format json`):**
 ```bash
-$ shop orders --budget 75 --format json
-{"token":"k7m2p9x1/q9x1z4m8:v5~>ord-004","kind":"snapshot","entities":[...],"boundary":{"shown":2,"total":4,"after":"ord-004"}}
+$ shop orders --budget 100 --format json
+{"token":"k7m2p9x1/q9x1z4m8:v5~cord-004","kind":"snapshot","entities":[...],"boundary":{"shown":2,"total":4,"after":"ord-004"}}
 ```
 
 ---
@@ -275,14 +277,14 @@ Zero extra code. Same `app` serves JSON-RPC 2.0 over stdio or Streamable HTTP:
 }
 ```
 
-**OCC Conflict Result (Maps Exit `4`):**
+**OCC Conflict Result (Concurrent Caller Holding Stale `v5`, Maps Exit `4`):**
 ```json
 {
   "isError": true,
   "_meta": { "outcome": "CONFLICT", "retryable": true },
   "content": [{
     "type": "text",
-    "text": "@p4r7t9w2:v4\n~ ord-001 /items/sku-9/qty: 1→2\n=3"
+    "text": "@r2b5v7n1:v6\n~ ord-001 /status: \"pending\"→\"packed\"\n=3"
   }]
 }
 ```
@@ -298,3 +300,46 @@ Zero extra code. Same `app` serves JSON-RPC 2.0 over stdio or Streamable HTTP:
 | **No-op Poll** | ~2,400 tokens | **1 token** (`=`) | **-99.9%** |
 | **Volatile `CAS` Rotation** | ~2,400 tokens | **2 tokens** (`=:v3`) | **-99.9%** |
 | **OCC Conflict + Divergence** | ~2,600 tokens | **~22 tokens** | **-99.1%** |
+
+---
+
+## 4. Stateful Engine Embedding (`@dyffr/codec` + `@dyffr/viewsig`, Zero Polyfill)
+
+Stateful ACID engines (`capcli`, SQLite/MVCC runtimes, event stores) already own revision history, idempotency, and async scheduling. They embed `@dyffr/codec` and `@dyffr/viewsig` directly with **zero `.bin` store, zero `IntentWAL`, and zero `--until` poller**:
+
+```ts
+import { createCodec, computeScope } from "@dyffr/codec";
+import { parseToken, assertVisible } from "@dyffr/viewsig";
+
+// 1. Pure zero-I/O codec with injected host secret HMAC (no $XDG_* files)
+const orderCodec = createCodec(OrderPolicy, {
+  hmacSecret: (v) => hostVault.hmacSha256(v),
+});
+
+// 2. Query path: compute diff directly from native SQLite/MVCC snapshots (prev @ sinceEpoch -> curr @ headEpoch)
+export function renderQueryFrame(cmd: string, filters: unknown, authz: AuthzIdentity, sinceToken: string | null, opts: ViewOpts) {
+  const scope = computeScope(1, cmd, filters, authz);
+  const parsed = sinceToken ? parseToken(sinceToken) : null;
+  const sameScope = parsed && (!parsed.scope || parsed.scope === scope);
+  const head = nativeDb.readSnapshot(scope); // { epoch, entities }
+
+  const prev = sameScope ? nativeDb.readSnapshotAtEpoch(scope, Number(parsed!.cas)) : null;
+  return orderCodec.frame(
+    {
+      scope,
+      prev: prev ? { cas: parsed!.cas, entities: prev.entities, viewSig: parsed!.viewSig } : null,
+      curr: { cas: String(head.epoch), entities: head.entities },
+      view: opts, // Codec emits "=" iff State, CAS, fields, after, and cutKey all match
+    }
+  ).text;
+}
+
+// 3. Mutation gate: enforce ViewSig visibility without external cache
+export function checkWritePrecondition(tokenStr: string, targetKey: string) {
+  const tok = parseToken(tokenStr);
+  if (tok.viewSig?.afterKey || tok.viewSig?.cutKey) {
+    const visible = nativeDb.isKeyInWindow(tok.scope, tok.cas, targetKey, tok.viewSig.afterKey, tok.viewSig.cutKey);
+    assertVisible(visible, targetKey, tok.viewSig); // throws HIDDEN_TARGET (exit 4)
+  }
+}
+```
