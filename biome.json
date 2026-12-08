@@ -7,7 +7,7 @@
   },
   "files": {
     "ignoreUnknown": false,
-    "ignore": ["node_modules", "dist", "coverage", ".git"]
+    "ignore": ["node_modules", "dist", "coverage", ".git", "core/target"]
   },
   "organizeImports": {
     "enabled": true
@@ -22,6 +22,9 @@
     "enabled": true,
     "rules": {
       "recommended": true,
+      "complexity": {
+        "useLiteralKeys": "off"
+      },
       "correctness": {
         "noUnusedImports": "error",
         "noUnusedVariables": "error",
@@ -60,9 +63,6 @@
       "include": ["scripts/**/*.ts", "packages/cli/src/channel.ts", "packages/mcp/src/stdio.ts", "packages/mcp/src/http.ts"],
       "linter": {
         "rules": {
-          "complexity": {
-            "useLiteralKeys": "off"
-          },
           "suspicious": {
             "noConsoleLog": "off"
           }

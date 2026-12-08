@@ -193,8 +193,8 @@ function checkStubMarkers(sf: ts.SourceFile, relPath: string, node: ts.Node, inS
   if (!inScaffold && isLiteral && STUB_PATTERN.test(node.text)) {
     addNodeIssue(sf, relPath, node, "no-stubs", "stub marker literal forbidden", issues);
   }
-  if (ts.isStringLiteral(node) && node.text === "DYFR" && !relPath.startsWith("packages/store/src/")) {
-    addNodeIssue(sf, relPath, node, "ssot-magic", "'DYFR' magic literal belongs solely in @dyffr/store", issues);
+  if (ts.isStringLiteral(node) && (node.text === "DYFR" || node.text === "DYFI") && !relPath.startsWith("packages/store/src/")) {
+    addNodeIssue(sf, relPath, node, "ssot-magic", "'DYFR'/'DYFI' magic literal belongs solely in @dyffr/store", issues);
   }
 }
 

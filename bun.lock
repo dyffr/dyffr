@@ -64,7 +64,6 @@
       "version": "1.0.0",
       "dependencies": {
         "@dyffr/codec": "workspace:*",
-        "@dyffr/viewsig": "workspace:*",
       },
     },
     "packages/sdk": {

@@ -17,7 +17,8 @@ export type CodecErrorCode =
   | "FIELD_MASKED"
   | "SCOPE_MISMATCH"
   | "CAS_CONFLICT"
-  | "STALE_BASELINE";
+  | "STALE_BASELINE"
+  | "UNAUTHENTICATED";
 
 export class DyffrDomainError<TCode extends string> extends Error {
   public readonly code: TCode;

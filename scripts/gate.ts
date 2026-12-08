@@ -20,7 +20,7 @@ function collectFiles(rootDir: string, currentDir: string, out: string[]): void 
     const fullPath = join(currentDir, entry.name);
     if (entry.isDirectory()) {
       const rel = relative(rootDir, fullPath).replaceAll("\\", "/");
-      if (rel === "docs" || rel.startsWith("docs/")) continue;
+      if (rel === "docs" || rel.startsWith("docs/") || rel === "core/target" || rel.startsWith("core/target/")) continue;
       collectFiles(rootDir, fullPath, out);
       continue;
     }

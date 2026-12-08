@@ -142,10 +142,10 @@ export const SKIP_TEST_PROPS: ReadonlySet<string> = new Set(["skip", "todo", "on
 export const ALLOWED_WORKSPACE_DEPS: Record<string, readonly string[]> = {
   "@dyffr/codec": [],
   "@dyffr/viewsig": ["@dyffr/codec"],
-  "@dyffr/merkle": ["@dyffr/codec", "@dyffr/viewsig"],
+  "@dyffr/merkle": ["@dyffr/codec"],
   "@dyffr/store": ["@dyffr/codec", "@dyffr/viewsig"],
-  "@dyffr/store-redis": ["@dyffr/store", "@dyffr/codec", "@dyffr/viewsig"],
-  "@dyffr/store-s3": ["@dyffr/store", "@dyffr/codec", "@dyffr/viewsig"],
+  "@dyffr/store-redis": ["@dyffr/store", "@dyffr/codec"],
+  "@dyffr/store-s3": ["@dyffr/store", "@dyffr/codec"],
   "@dyffr/wal": ["@dyffr/store", "@dyffr/codec", "@dyffr/viewsig"],
   "@dyffr/gate": ["@dyffr/store", "@dyffr/codec", "@dyffr/viewsig"],
   "@dyffr/cli": ["@dyffr/viewsig"],

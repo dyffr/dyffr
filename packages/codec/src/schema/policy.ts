@@ -41,22 +41,22 @@ export interface EntityPolicyIr {
   readonly priorityRanks: readonly PriorityRankRule[];
 }
 
-function assignFieldClass(target: Record<string, FieldClass>, paths: readonly string[] | undefined, fieldClass: FieldClass): void {
-  if (!paths) return;
-  for (const path of paths) target[path] = fieldClass;
-}
-
 export function bindEntityPolicy<TEntity extends EntityRecord>(
   name: string,
   config: EntityPolicyConfig<TEntity>,
   knownPaths?: readonly string[],
 ): CompiledEntityPolicy<TEntity> {
   const fieldClasses: Record<string, FieldClass> = { [config.key]: "key" };
-  assignFieldClass(fieldClasses, config.identity, "identity");
-  assignFieldClass(fieldClasses, config.volatile, "volatile");
-  assignFieldClass(fieldClasses, config.writableVolatile, "volatile");
-  assignFieldClass(fieldClasses, config.secret, "secret");
-  assignFieldClass(fieldClasses, config.noise, "noise");
+  const classLists: readonly (readonly [readonly string[] | undefined, FieldClass])[] = [
+    [config.identity, "identity"],
+    [config.volatile, "volatile"],
+    [config.writableVolatile, "volatile"],
+    [config.secret, "secret"],
+    [config.noise, "noise"],
+  ];
+  for (const [paths, fieldClass] of classLists) {
+    for (const path of paths ?? []) fieldClasses[path] = fieldClass;
+  }
   return {
     name,
     keyField: config.key,

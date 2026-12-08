@@ -24,6 +24,7 @@ jobs:
       - run: bun audit --audit-level=high
       - run: bun run lint
       - run: bun run typecheck
+      - run: bun -e "for (const p of ['spec/v1/policy.schema.json', 'spec/v1/vectors/core-v1.json']) if (await Bun.file(p).exists()) JSON.parse(await Bun.file(p).text());"
       - if: github.event_name == 'pull_request'
         run: |
           BASE="origin/${{ github.base_ref }}"
@@ -39,6 +40,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-bun
       - run: bun run test
+      - if: hashFiles('core/Cargo.toml') != ''
+        run: cargo test --manifest-path core/Cargo.toml
 
   build:
     needs: gate

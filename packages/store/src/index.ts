@@ -5,7 +5,7 @@ export const DYFR_MAGIC: string = "DYFR";
 export const DYFI_MAGIC: string = "DYFI";
 export const BIN_FORMAT_VERSION: ProtocolVersion = 1;
 
-export type StoreErrorCode = "CORRUPT_RECORD" | "AMBIGUOUS_PREFIX" | "LOCK_CONTENTION" | "IO_ERROR";
+export type StoreErrorCode = "CORRUPT_RECORD" | "AMBIGUOUS_PREFIX" | "LOCK_CONTENTION" | "IO_ERROR" | "UNSUPPORTED";
 
 export class StoreError extends DyffrDomainError<StoreErrorCode> {
   public constructor(code: StoreErrorCode, message: string, retryable = false) {

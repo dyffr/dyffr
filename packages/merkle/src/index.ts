@@ -1,5 +1,4 @@
-import { type Blake3Hasher, type JsonObject, type ProtocolVersion, UnimplementedError } from "@dyffr/codec";
-import type { ViewSig } from "@dyffr/viewsig";
+import { type Blake3Hasher, type JsonObject, type ProtocolVersion, UnimplementedError, type ViewSig } from "@dyffr/codec";
 
 export interface Radix16Node {
   readonly prefix: string;

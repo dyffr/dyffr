@@ -5,19 +5,10 @@ import {
   type EntityPolicyConfig,
   type EntityRecord,
   type SchemaSource,
-  UnimplementedError,
   bindEntityPolicy,
   extractJsonSchema,
   validateWithSchema,
 } from "@dyffr/codec";
-import {
-  type FsStoreOptions,
-  type IntentStore,
-  type MemoryStoreOptions,
-  type StoreBundle,
-  createFsStore,
-  createMemoryStore,
-} from "@dyffr/store";
 import type {
   TransportApp,
   TransportCapabilities,
@@ -36,61 +27,7 @@ import {
   executeQueryPipeline,
 } from "./pipeline";
 
-export interface StoreAutoOptions {
-  readonly cacheDir?: string | undefined;
-  readonly stateDir?: string | undefined;
-  readonly maxBytes?: number | undefined;
-  readonly ttlMs?: number | undefined;
-}
-
-export interface StoreFactory {
-  auto(binName: string, options?: StoreAutoOptions): StoreBundle;
-  fs(options: FsStoreOptions): StoreBundle;
-  memory(options?: MemoryStoreOptions): StoreBundle;
-}
-
-export const Store: StoreFactory = {
-  auto: (binName: string, options?: StoreAutoOptions): StoreBundle => {
-    let cached: StoreBundle | null = null;
-    const getStore = (): StoreBundle => {
-      if (!cached) {
-        cached = createFsStore({
-          binName,
-          cacheDir: options?.cacheDir,
-          stateDir: options?.stateDir,
-          maxBytes: options?.maxBytes,
-          ttlMs: options?.ttlMs,
-        });
-      }
-      return cached;
-    };
-    const getIntents = (): IntentStore => {
-      const intents = getStore().intents;
-      if (!intents) throw new UnimplementedError(`Store.auto(${binName}).intents`);
-      return intents;
-    };
-    return {
-      baselines: {
-        getBaseline: (ver, scopeOrPrefix, stateOrPrefix) => getStore().baselines.getBaseline(ver, scopeOrPrefix, stateOrPrefix),
-        putBaseline: (entry) => getStore().baselines.putBaseline(entry),
-        getScopeMeta: (ver, scopeOrPrefix) => getStore().baselines.getScopeMeta(ver, scopeOrPrefix),
-        putScopeMeta: (ver, scope, meta) => getStore().baselines.putScopeMeta(ver, scope, meta),
-        sweep: (maxBytes, ttlMs) => getStore().baselines.sweep?.(maxBytes, ttlMs) ?? Promise.resolve(0),
-      },
-      intents: {
-        getIntent: (ver, scope, opId) => getIntents().getIntent(ver, scope, opId),
-        putIntentPending: (record) => getIntents().putIntentPending(record),
-        finalizeIntent: (ver, scope, opId, update) => getIntents().finalizeIntent(ver, scope, opId, update),
-      },
-      crypto: {
-        hmac: (value: string, fieldPath?: string): string => getStore().crypto.hmac(value, fieldPath),
-        versionId: (value: string): string => getStore().crypto.versionId?.(value) ?? getStore().crypto.hmac(value),
-      },
-    };
-  },
-  fs: (options: FsStoreOptions): StoreBundle => createFsStore(options),
-  memory: (options?: MemoryStoreOptions): StoreBundle => createMemoryStore(options),
-};
+export { type StoreAutoOptions, type StoreFactory, Store } from "./store";
 
 export type SdkApp = TransportApp;
 
@@ -168,22 +105,24 @@ function createBuilder<TEntity extends EntityRecord>(state: BuilderState<TEntity
       const policy = state.policy;
       if (!policy) throw new CodecError("INVALID_POLICY", `Query "${name}" requires an active entity policy`);
       const priorityFn = def.priority;
+      const isPolicyEntity = (entity: EntityRecord): entity is TEntity => typeof entity[policy.keyField] === "string";
       const computePriorities = priorityFn
         ? (entities: readonly EntityRecord[]): Readonly<Record<string, number>> => {
             const scores: Record<string, number> = {};
             for (const entity of entities) {
               const key = entity[policy.keyField];
-              if (typeof key === "string") scores[key] = priorityFn(entity as TEntity);
+              if (typeof key !== "string" || !isPolicyEntity(entity)) continue;
+              scores[key] = priorityFn(entity);
             }
             return scores;
           }
         : undefined;
       const nextQueries = new Map(state.queries);
       nextQueries.set(name, {
-        spec: () => buildCommandSpec(name, "query", def.filters as SchemaSource<EntityRecord>, def.description, false),
+        spec: () => buildCommandSpec(name, "query", def.filters, def.description, false),
         accessor: {
           policy,
-          priority: priorityFn ? (entity: EntityRecord): number => priorityFn(entity as TEntity) : undefined,
+          priority: priorityFn ? (entity: EntityRecord): number => (isPolicyEntity(entity) ? priorityFn(entity) : 0) : undefined,
           computePriorities,
           fetch: async (rawFilters, keys, ifNoneMatchCas) => {
             const parsed = await validateWithSchema(def.filters, rawFilters);
@@ -207,7 +146,7 @@ function createBuilder<TEntity extends EntityRecord>(state: BuilderState<TEntity
       if (!policy) throw new CodecError("INVALID_POLICY", `Mutate "${name}" requires an active entity policy`);
       const nextMutates = new Map(state.mutates);
       nextMutates.set(name, {
-        spec: () => buildCommandSpec(name, "mutate", def.args as SchemaSource<EntityRecord>, def.description, def.requireOpId ?? false),
+        spec: () => buildCommandSpec(name, "mutate", def.args, def.description, def.requireOpId ?? false),
         invoke: (config, authz, queries, input, onProgress) => {
           const readRegistry = new Map<string, RegisteredQueryAccessor>();
           for (const [queryName, runner] of queries) readRegistry.set(queryName, runner.accessor);
@@ -255,7 +194,7 @@ export const dyffr: DyffrNamespace = {
         gate: config.capabilities?.gate ?? true,
       },
       authzFn: () => {
-        throw new UnimplementedError("SdkApp.authz");
+        throw new CodecError("UNAUTHENTICATED", "authz handler not configured; call .authz() before invoke");
       },
       queries: new Map(),
       mutates: new Map(),
