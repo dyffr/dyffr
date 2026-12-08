@@ -3393,3 +3393,332 @@ diff --git a/packages/sdk/src/sdk.types.ts b/packages/sdk/src/sdk.types.ts
    - `*.core.ts` holds pure operational logic.
    - `*.wire.ts` binds pure operations to runtime instances.
    - Every contract and wire type is unambiguous, sealed, and ready for pure unit testing and implementation.
+  
+
+
+Minimal unified diffs across `scripts/gate/boundaries.ts`, `scripts/gate/layers.ts`, and `scripts/gate.ts` — reusing `resolveLocalTarget`, `classifySrcRole`, `isProductSrc`, and `addNodeIssue`, with every function kept under your gate's `<= 12` branch and `<= 250` line limits:
+
+```diff
+--- a/scripts/gate/boundaries.ts
++++ b/scripts/gate/boundaries.ts
+@@ -8,6 +8,7 @@
+   NATIVE_REPLACED_NODE_IMPORTS,
+   PURE_PACKAGE_DIRS,
+   type PackageContext,
+   addNodeIssue,
++  isProductSrc,
+ } from "./types";
+ 
+ interface BoundaryCtx {
+@@ -44,9 +45,9 @@
+   return false;
+ }
+ 
+-function resolveLocalTarget(rootDir: string, fromFile: string, specifier: string): string | null {
++export function resolveLocalTarget(rootDir: string, fromFile: string, specifier: string): string | null {
+   const base = resolve(dirname(fromFile), specifier);
+-  for (const candidate of [base, `${base}.ts`, `${base}.tsx`, `${base}/index.ts`, `${base}/index.tsx`]) {
++  for (const candidate of [base, `${base}.ts`, `${base}.tsx`, `${base}.d.ts`, `${base}.js`, `${base}/index.ts`, `${base}/index.tsx`]) {
+     if (existsSync(candidate)) return relative(rootDir, candidate).replaceAll("\\", "/");
+   }
+   return null;
+@@ -70,6 +71,9 @@
+   if (target !== null) {
+     addEdge(ctx.edges, ctx.relPath, target);
+     if (!typeOnly) addEdge(ctx.valueEdges, ctx.relPath, target);
++    if (ctx.inSrc && (!isProductSrc(target) || target.endsWith(".d.ts"))) {
++      addNodeIssue(ctx.sf, ctx.relPath, specNode, "dag-boundary", `forbidden import target '${target}'`, ctx.issues);
++    }
+   }
+   if (
+     ctx.pkg !== null &&
+@@ -85,8 +89,12 @@
+   if (specifier.split("/").length > 2)
+     addNodeIssue(ctx.sf, ctx.relPath, specNode, "dag-boundary", `subpath import '${specifier}' forbidden`, ctx.issues);
+   if (ctx.pkg === null) return;
++  if (specifier === ctx.pkg.key) {
++    addNodeIssue(ctx.sf, ctx.relPath, specNode, "dag-boundary", `self-import '${specifier}' forbidden`, ctx.issues);
++    return;
++  }
+   const allowed = ALLOWED_WORKSPACE_DEPS[ctx.pkg.key];
+-  if (allowed !== undefined && specifier !== ctx.pkg.key && !allowed.includes(specifier)) {
++  if (allowed !== undefined && !allowed.includes(specifier)) {
+     addNodeIssue(ctx.sf, ctx.relPath, specNode, "dag-boundary", `${ctx.pkg.key} must not depend on ${specifier}`, ctx.issues);
+   }
+ }
+```
+
+```diff
+--- a/scripts/gate/layers.ts
++++ b/scripts/gate/layers.ts
+@@ -1,5 +1,6 @@
+ import { extname, relative } from "node:path";
+ import ts from "typescript";
++import { resolveLocalTarget } from "./boundaries";
+ import { CODE_EXTS, type GateIssue, addNodeIssue, isProductSrc } from "./types";
+ 
+ type SrcRole = "index" | "types" | "wire" | "core";
+@@ -52,18 +53,125 @@
+   return seen;
+ }
+ 
+-export function checkIndexBarrel(sf: ts.SourceFile, relPath: string, issues: GateIssue[]): void {
+-  if (classifySrcRole(relPath) !== "index") return;
++function isImportDecl(decl: ts.Declaration): boolean {
++  return ts.isImportSpecifier(decl) || ts.isImportClause(decl) || ts.isNamespaceImport(decl) || ts.isImportEqualsDeclaration(decl);
++}
++
++function followLocalAlias(decl: ts.Declaration): ts.Node | null {
++  if (ts.isVariableDeclaration(decl) && decl.initializer !== undefined && ts.isIdentifier(decl.initializer)) return decl.initializer;
++  if (ts.isTypeAliasDeclaration(decl) && ts.isTypeReferenceNode(decl.type) && decl.type.typeArguments === undefined) {
++    return decl.type.typeName;
++  }
++  return null;
++}
++
++function resolvesToImport(node: ts.Node, checker: ts.TypeChecker, seen = new Set<ts.Symbol>()): boolean {
++  const sym = checker.getSymbolAtLocation(node);
++  if (sym === undefined || seen.has(sym)) return false;
++  seen.add(sym);
++  const decl = sym.getDeclarations()?.[0];
++  if (decl === undefined) return false;
++  if (isImportDecl(decl)) return true;
++  const next = followLocalAlias(decl);
++  return next !== null && resolvesToImport(next, checker, seen);
++}
++
++function checkAliasSpecifiers(
++  sf: ts.SourceFile,
++  relPath: string,
++  elements: ts.NodeArray<ts.ImportSpecifier | ts.ExportSpecifier>,
++  rule: "no-import-alias" | "no-export-alias",
++  issues: GateIssue[],
++): void {
++  for (const el of elements) {
++    if (el.propertyName !== undefined) {
++      addNodeIssue(sf, relPath, el, rule, `aliasing '${el.propertyName.text} as ${el.name.text}' forbidden`, issues);
++    }
++  }
++}
++
++function checkImportAliases(sf: ts.SourceFile, relPath: string, stmt: ts.ImportDeclaration, issues: GateIssue[]): void {
++  const bindings = stmt.importClause?.namedBindings;
++  if (bindings === undefined) return;
++  if (ts.isNamespaceImport(bindings)) {
++    addNodeIssue(sf, relPath, bindings, "no-import-alias", "namespace import alias forbidden", issues);
++    return;
++  }
++  checkAliasSpecifiers(sf, relPath, bindings.elements, "no-import-alias", issues);
++}
++
++function checkIndexExport(sf: ts.SourceFile, rootDir: string, relPath: string, stmt: ts.ExportDeclaration, issues: GateIssue[]): void {
++  if (stmt.exportClause === undefined || !ts.isNamedExports(stmt.exportClause)) {
++    addNodeIssue(sf, relPath, stmt, "no-reexport", "wildcard/namespace export forbidden in index.ts", issues);
++  } else {
++    checkAliasSpecifiers(sf, relPath, stmt.exportClause.elements, "no-export-alias", issues);
++  }
++  if (stmt.moduleSpecifier === undefined || !ts.isStringLiteral(stmt.moduleSpecifier)) {
++    addNodeIssue(sf, relPath, stmt, "no-reexport", "index.ts exports must target local *.types.ts or *.wire.ts", issues);
++    return;
++  }
++  const spec = stmt.moduleSpecifier.text;
++  const target = spec.startsWith(".") ? resolveLocalTarget(rootDir, sf.fileName, spec) : null;
++  const targetRole = target !== null ? classifySrcRole(target) : null;
++  if (targetRole !== "types" && targetRole !== "wire") {
++    addNodeIssue(sf, relPath, stmt.moduleSpecifier, "no-reexport", `index.ts cannot re-export '${spec}'`, issues);
++  }
++}
++
++function checkNonIndexExport(
++  sf: ts.SourceFile,
++  relPath: string,
++  stmt: ts.ExportDeclaration,
++  checker: ts.TypeChecker,
++  issues: GateIssue[],
++): void {
++  if (stmt.moduleSpecifier !== undefined) {
++    addNodeIssue(sf, relPath, stmt, "no-reexport", "re-export from another file forbidden; export via src/index.ts", issues);
++    return;
++  }
++  if (stmt.exportClause === undefined || !ts.isNamedExports(stmt.exportClause)) {
++    addNodeIssue(sf, relPath, stmt, "no-reexport", "wildcard/namespace export forbidden", issues);
++    return;
++  }
++  checkAliasSpecifiers(sf, relPath, stmt.exportClause.elements, "no-export-alias", issues);
++  for (const el of stmt.exportClause.elements) {
++    if (resolvesToImport(el.propertyName ?? el.name, checker)) {
++      addNodeIssue(sf, relPath, el, "no-reexport", `indirect re-export of '${el.name.text}' forbidden`, issues);
++    }
++  }
++}
++
++function checkTypePassThrough(sf: ts.SourceFile, relPath: string, stmt: ts.Statement, checker: ts.TypeChecker, issues: GateIssue[]): void {
++  if (
++    ts.isTypeAliasDeclaration(stmt) &&
++    ts.isTypeReferenceNode(stmt.type) &&
++    stmt.type.typeArguments === undefined &&
++    resolvesToImport(stmt.type.typeName, checker)
++  ) {
++    addNodeIssue(sf, relPath, stmt, "no-type-alias-reexport", `pass-through type alias '${stmt.name.text}' forbidden`, issues);
++    return;
++  }
++  if (ts.isInterfaceDeclaration(stmt) && stmt.members.length === 0 && stmt.heritageClauses?.length === 1) {
++    addNodeIssue(sf, relPath, stmt, "no-type-alias-reexport", `empty pass-through interface '${stmt.name.text}' forbidden`, issues);
++  }
++}
++
++function checkVarValueAlias(
++  sf: ts.SourceFile,
++  relPath: string,
++  stmt: ts.VariableStatement,
++  checker: ts.TypeChecker,
++  issues: GateIssue[],
++): void {
++  for (const decl of stmt.declarationList.declarations) {
++    if (decl.initializer !== undefined && ts.isIdentifier(decl.initializer) && resolvesToImport(decl.initializer, checker)) {
++      addNodeIssue(sf, relPath, decl, "no-value-alias", `aliasing import '${decl.initializer.text}' forbidden`, issues);
++    }
++  }
++}
++
++function checkIndexStatement(sf: ts.SourceFile, rootDir: string, relPath: string, stmt: ts.Statement, issues: GateIssue[]): void {
++  if (ts.isExportDeclaration(stmt)) {
++    checkIndexExport(sf, rootDir, relPath, stmt, issues);
++    return;
++  }
+   const isExample = relPath.startsWith("examples/");
+-  for (const stmt of sf.statements) {
+-    if (ts.isExportDeclaration(stmt)) continue;
+-    if (isExample && ts.isImportDeclaration(stmt)) continue;
+-    if (isExample && ts.isIfStatement(stmt) && stmt.expression.getText(sf) === "import.meta.main") continue;
+-    const msg = isExample
+-      ? "examples/*/src/index.ts may only import, export, and run import.meta.main"
+-      : "packages/*/src/index.ts must be pure export barrel";
+-    addNodeIssue(sf, relPath, stmt, "layer-barrel", msg, issues);
++  if (isExample && ts.isImportDeclaration(stmt)) {
++    checkImportAliases(sf, relPath, stmt, issues);
++    return;
++  }
++  if (isExample && ts.isIfStatement(stmt) && stmt.expression.getText(sf) === "import.meta.main") return;
++  const msg = isExample
++    ? "examples/*/src/index.ts may only import, export, and run import.meta.main"
++    : "packages/*/src/index.ts must be pure export barrel";
++  addNodeIssue(sf, relPath, stmt, "layer-barrel", msg, issues);
++}
++
++export function checkLayerContracts(
++  sf: ts.SourceFile,
++  rootDir: string,
++  relPath: string,
++  checker: ts.TypeChecker,
++  issues: GateIssue[],
++): void {
++  if (!isProductSrc(relPath)) return;
++  const isIndex = classifySrcRole(relPath) === "index";
++  for (const stmt of sf.statements) {
++    if (isIndex) {
++      checkIndexStatement(sf, rootDir, relPath, stmt, issues);
++      continue;
++    }
++    if (ts.isImportDeclaration(stmt)) checkImportAliases(sf, relPath, stmt, issues);
++    else if (ts.isImportEqualsDeclaration(stmt)) addNodeIssue(sf, relPath, stmt, "no-import-alias", "import-equals forbidden", issues);
++    else if (ts.isExportAssignment(stmt)) addNodeIssue(sf, relPath, stmt, "no-reexport", "export assignment forbidden", issues);
++    else if (ts.isExportDeclaration(stmt)) checkNonIndexExport(sf, relPath, stmt, checker, issues);
++    else if (ts.isVariableStatement(stmt)) checkVarValueAlias(sf, relPath, stmt, checker, issues);
++    else checkTypePassThrough(sf, relPath, stmt, checker, issues);
+   }
+ }
+```
+
+```diff
+--- a/scripts/gate.ts
++++ b/scripts/gate.ts
+@@ -4,7 +4,7 @@
+ import { checkBoundariesInSourceFile } from "./gate/boundaries";
+ import { checkExtraTsComments, checkNonTsComments, checkSourceFileComments, fixRepoComments } from "./gate/comments";
+-import { checkIndexBarrel, checkLayerArchitecture, collectProductSrcFiles } from "./gate/layers";
++import { checkLayerArchitecture, checkLayerContracts, collectProductSrcFiles } from "./gate/layers";
+ import { checkPureAndPolymorphism, reportMultiFileUnionSwitches } from "./gate/pure-checks";
+ import { checkQualityInSourceFile } from "./gate/quality-checks";
+ import { checkCycles, collectScaffoldsAndCheckPkgJson, getJsonProp, parseJsonObject } from "./gate/scaffolds";
+@@ -80,7 +80,7 @@
+ 
+ function checkSourceFile(ctx: GateContext, rel: string, sf: ts.SourceFile, issues: GateIssue[]): void {
+   checkSourceFileComments(sf, rel, issues);
+-  checkIndexBarrel(sf, rel, issues);
++  checkLayerContracts(sf, ctx.rootDir, rel, ctx.checker, issues);
+   checkTypesAndPromises(sf, rel, ctx.checker, ctx.typeCache, issues);
+   checkBoundariesInSourceFile(sf, ctx.rootDir, rel, ctx.checker, ctx.edges, ctx.valueEdges, issues);
+   checkQualityInSourceFile(sf, rel, ctx.scaffoldDirs, issues);
+```
+
+
+
+
+Almost — auditing the patch caught **3 real gaps** (2 bypasses, 1 false positive):
+
+1. **Inline `import("./x").Type` bypass (`ts.ImportTypeNode`)**: `type X = import("./other.types").Foo` or `import("@dyffr/codec").EntityRecord` is neither `ImportDeclaration` nor `ExportDeclaration` — it slips past both `boundaries.ts` and `layers.ts`.
+2. **False positive on local empty interfaces**: `export interface MyError extends LocalBaseError {}` (same file) would be flagged unless the base type is verified via `resolvesToImport`.
+3. **Parenthesized alias chains**: `const b = (importedA);` or `type B = (ImportedA);` bypasses direct `isIdentifier` / `isTypeReferenceNode` checks.
+
+Add these incremental fixes to the patch:
+
+```diff
+--- a/scripts/gate/boundaries.ts
++++ b/scripts/gate/boundaries.ts
+@@ -162,6 +162,7 @@
+     if (ts.isImportDeclaration(node)) checkImportDeclaration(ctx, node);
+     else if (ts.isExportDeclaration(node)) checkExportDeclaration(ctx, node);
+     else if (ts.isCallExpression(node)) checkDynamicLoad(ctx, node);
++    else if (ctx.inSrc && ts.isImportTypeNode(node)) addNodeIssue(ctx.sf, ctx.relPath, node, "no-reexport", "inline import() type forbidden", ctx.issues);
+     else if (!checkMathRandomInPure(ctx, node) && ts.isIdentifier(node)) checkGlobalIdentifier(ctx, node, checker);
+     ts.forEachChild(node, visit);
+   };
+```
+
+```diff
+--- a/scripts/gate/layers.ts
++++ b/scripts/gate/layers.ts
+@@ -58,10 +58,16 @@
+ }
+ 
+ function followLocalAlias(decl: ts.Declaration): ts.Node | null {
+-  if (ts.isVariableDeclaration(decl) && decl.initializer !== undefined && ts.isIdentifier(decl.initializer)) return decl.initializer;
+-  if (ts.isTypeAliasDeclaration(decl) && ts.isTypeReferenceNode(decl.type) && decl.type.typeArguments === undefined) {
+-    return decl.type.typeName;
++  if (ts.isVariableDeclaration(decl) && decl.initializer !== undefined) {
++    const init = ts.isParenthesizedExpression(decl.initializer) ? decl.initializer.expression : decl.initializer;
++    if (ts.isIdentifier(init)) return init;
+   }
++  if (ts.isTypeAliasDeclaration(decl)) {
++    const inner = ts.isParenthesizedTypeNode(decl.type) ? decl.type.type : decl.type;
++    if (ts.isTypeReferenceNode(inner) && inner.typeArguments === undefined) return inner.typeName;
++  }
+   return null;
+ }
+```
+
+And replace `checkTypePassThrough` in `scripts/gate/layers.ts` so local empty interfaces pass while imported ones fail (kept `<= 8` branches):
+
+```ts
+function isEmptyImportedInterface(stmt: ts.InterfaceDeclaration, checker: ts.TypeChecker): boolean {
+  if (stmt.members.length !== 0 || stmt.heritageClauses?.length !== 1) return false;
+  const base = stmt.heritageClauses[0]?.types[0];
+  return base !== undefined && stmt.heritageClauses[0]?.types.length === 1 && base.typeArguments === undefined && resolvesToImport(base.expression, checker);
+}
+
+function checkTypePassThrough(sf: ts.SourceFile, relPath: string, stmt: ts.Statement, checker: ts.TypeChecker, issues: GateIssue[]): void {
+  if (ts.isTypeAliasDeclaration(stmt)) {
+    const inner = ts.isParenthesizedTypeNode(stmt.type) ? stmt.type.type : stmt.type;
+    if (ts.isTypeReferenceNode(inner) && inner.typeArguments === undefined && resolvesToImport(inner.typeName, checker)) {
+      addNodeIssue(sf, relPath, stmt, "no-type-alias-reexport", `pass-through type alias '${stmt.name.text}' forbidden`, issues);
+    }
+    return;
+  }
+  if (ts.isInterfaceDeclaration(stmt) && isEmptyImportedInterface(stmt, checker)) {
+    addNodeIssue(sf, relPath, stmt, "no-type-alias-reexport", `empty pass-through interface '${stmt.name.text}' forbidden`, issues);
+  }
+}
+```
+
+With those 3 fixes + the prior diff, direct re-exports, wildcard/namespace exports, `as` aliasing, `import("...").T`, `import =`, `export =`, pass-through type/interface aliases, and chained value/type re-bindings are all closed.
