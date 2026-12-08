@@ -31,7 +31,7 @@ export type {
   TryUnchangedInput,
   ViewOptions,
 } from "./frame/framer.types";
-export { createCodec } from "./frame/framer.wire";
+export { createCodec } from "./frame/framer.wiring";
 export { buildFrameJson } from "./frame/json.core";
 export type { FrameBoundary, FrameJsonEnvelope, FrameKind, PrecondStatus } from "./frame/json.types";
 export { decodeFieldsTag, encodeFieldsTag, formatToken, formatViewSig, parseToken, parseViewSig } from "./frame/token.core";

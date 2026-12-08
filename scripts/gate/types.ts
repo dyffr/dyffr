@@ -17,6 +17,8 @@ export interface PackageContext {
 
 export const PURE_PACKAGE_DIRS: ReadonlySet<string> = new Set(["codec", "viewsig", "merkle"]);
 
+export const CODE_EXTS: ReadonlySet<string> = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"]);
+
 export const TRANSPORT_CONSOLE_ALLOW: ReadonlySet<string> = new Set([
   "packages/cli/src/channel.core.ts",
   "packages/mcp/src/stdio.core.ts",

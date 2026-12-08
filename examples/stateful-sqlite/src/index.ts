@@ -1,6 +1,6 @@
 import { serveCli } from "@dyffr/cli";
 import { serveMcp } from "@dyffr/mcp";
-import { createStatefulSqliteApp, sqliteApp } from "./sqlite.wire";
+import { createStatefulSqliteApp, sqliteApp } from "./sqlite.wiring";
 
 export type { SqliteTask } from "./sqlite.types";
 export { createStatefulSqliteApp, sqliteApp };

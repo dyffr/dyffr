@@ -1,6 +1,6 @@
 import { serveCli } from "@dyffr/cli";
 import { serveMcp } from "@dyffr/mcp";
-import { shopApp } from "./shop.wire";
+import { shopApp } from "./shop.wiring";
 
 export { shopApp };
 

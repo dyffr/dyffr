@@ -3,13 +3,13 @@ import { join, relative } from "node:path";
 import ts from "typescript";
 import { checkBoundariesInSourceFile } from "./gate/boundaries";
 import { checkExtraTsComments, checkNonTsComments, checkSourceFileComments, fixRepoComments } from "./gate/comments";
-import { checkLayerArchitecture } from "./gate/layers";
+import { checkIndexBarrel, checkLayerArchitecture, collectProductSrcFiles } from "./gate/layers";
 import { checkPureAndPolymorphism, reportMultiFileUnionSwitches } from "./gate/pure-checks";
 import { checkQualityInSourceFile } from "./gate/quality-checks";
 import { checkCycles, collectScaffoldsAndCheckPkgJson, getJsonProp, parseJsonObject } from "./gate/scaffolds";
 import { checkTestsInSourceFile } from "./gate/test-checks";
 import { checkTypesAndPromises } from "./gate/type-checks";
-import { type GateIssue, isProductSrc } from "./gate/types";
+import type { GateIssue } from "./gate/types";
 import { loadBaseTsConfig } from "./shared";
 
 const SKIP_DIRS: ReadonlySet<string> = new Set(["node_modules", ".git", "dist", "coverage", ".turbo"]);
@@ -78,13 +78,12 @@ interface GateContext {
   typeCache: Map<ts.Type, "any" | "unknown" | "clean">;
   edges: Map<string, Set<string>>;
   valueEdges: Map<string, Set<string>>;
-  productFiles: string[];
   unionSwitches: Map<string, Set<string>>;
 }
 
 function checkSourceFile(ctx: GateContext, rel: string, sf: ts.SourceFile, issues: GateIssue[]): void {
-  if (isProductSrc(rel)) ctx.productFiles.push(rel);
   checkSourceFileComments(sf, rel, issues);
+  checkIndexBarrel(sf, rel, issues);
   checkTypesAndPromises(sf, rel, ctx.checker, ctx.typeCache, issues);
   checkBoundariesInSourceFile(sf, ctx.rootDir, rel, ctx.checker, ctx.edges, ctx.valueEdges, issues);
   checkQualityInSourceFile(sf, rel, ctx.scaffoldDirs, issues);
@@ -102,7 +101,6 @@ function runProgramChecks(rootDir: string, allFiles: readonly string[], scaffold
     typeCache: new Map<ts.Type, "any" | "unknown" | "clean">(),
     edges: new Map<string, Set<string>>(),
     valueEdges: new Map<string, Set<string>>(),
-    productFiles: [],
     unionSwitches: new Map<string, Set<string>>(),
   };
   const checkedRelPaths = new Set<string>();
@@ -114,7 +112,7 @@ function runProgramChecks(rootDir: string, allFiles: readonly string[], scaffold
   }
   checkExtraTsComments(rootDir, allFiles, checkedRelPaths, issues);
   checkCycles(ctx.edges, issues);
-  checkLayerArchitecture(ctx.productFiles, ctx.edges, ctx.valueEdges, issues);
+  checkLayerArchitecture(collectProductSrcFiles(rootDir, allFiles), ctx.edges, ctx.valueEdges, issues);
   reportMultiFileUnionSwitches(ctx.unionSwitches, issues);
   return parsed.fileNames.length;
 }

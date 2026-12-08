@@ -2,14 +2,13 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { extname, relative } from "node:path";
 import ts from "typescript";
 import { filterNonShebang, findHashComments, stripHashComments } from "./hash-comments";
-import { type GateIssue, lineColAt } from "./types";
+import { CODE_EXTS, type GateIssue, lineColAt } from "./types";
 
 interface CommentSpan {
   pos: number;
   end: number;
 }
 
-const TS_EXTS: ReadonlySet<string> = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"]);
 const HASH_EXTS: ReadonlySet<string> = new Set([".yml", ".yaml", ".toml"]);
 
 function collectLeafTokens(node: ts.Node, sf: ts.SourceFile, out: ts.Node[]): void {
@@ -91,7 +90,7 @@ export function checkNonTsComments(rootDir: string, files: readonly string[], is
     const rel = relative(rootDir, filePath).replaceAll("\\", "/");
     const ext = extname(filePath);
     const shell = ext === ".sh" || rel.startsWith(".githooks/");
-    if (TS_EXTS.has(ext) || (ext !== ".json" && !HASH_EXTS.has(ext) && !shell)) continue;
+    if (CODE_EXTS.has(ext) || (ext !== ".json" && !HASH_EXTS.has(ext) && !shell)) continue;
     const content = readFileSync(filePath, "utf8");
     if (ext === ".json") {
       try {
@@ -122,7 +121,7 @@ export function checkSourceFileComments(sf: ts.SourceFile, rel: string, issues: 
 
 export function checkExtraTsComments(rootDir: string, files: readonly string[], checked: ReadonlySet<string>, issues: GateIssue[]): void {
   for (const filePath of files) {
-    if (!TS_EXTS.has(extname(filePath))) continue;
+    if (!CODE_EXTS.has(extname(filePath))) continue;
     const rel = relative(rootDir, filePath).replaceAll("\\", "/");
     if (!checked.has(rel))
       checkSourceFileComments(ts.createSourceFile(filePath, readFileSync(filePath, "utf8"), ts.ScriptTarget.ESNext, true), rel, issues);
@@ -135,7 +134,7 @@ export function fixRepoComments(rootDir: string, files: readonly string[], issue
     const rel = relative(rootDir, filePath).replaceAll("\\", "/");
     const ext = extname(filePath);
     const content = readFileSync(filePath, "utf8");
-    if (TS_EXTS.has(ext)) {
+    if (CODE_EXTS.has(ext)) {
       const spans = findTsCommentsInSourceFile(ts.createSourceFile(filePath, content, ts.ScriptTarget.ESNext, true));
       if (spans.length === 0) continue;
       const stripped = stripTsComments(content, spans);

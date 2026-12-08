@@ -1,5 +1,5 @@
 export { UnimplementedError } from "@dyffr/codec";
-export { dyffr } from "./app.wire";
+export { dyffr } from "./app.wiring";
 export { executeMutatePipeline, executeQueryPipeline } from "./pipeline.core";
 export type {
   AppBuilderConfig,
@@ -22,4 +22,4 @@ export type {
   StoreAutoOptions,
   StoreFactory,
 } from "./sdk.types";
-export { Store } from "./store.wire";
+export { Store } from "./store.wiring";
