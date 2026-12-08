@@ -1,11 +1,11 @@
 import { type Blake3Hasher, type JsonObject, type ProtocolVersion, UnimplementedError, type ViewSig } from "@dyffr/codec";
 import type { MerkleAttestation, MerkleRepairResult, MerkleTrie } from "./merkle.types";
 
-export function parseHaveAttestation(_raw: string): MerkleAttestation {
+export function parseHaveAttestationCore(_raw: string): MerkleAttestation {
   throw new UnimplementedError("parseHaveAttestation");
 }
 
-export function buildMerkleTrie(
+export function buildMerkleTrieCore(
   _protocolVer: ProtocolVersion,
   _entities: readonly JsonObject[],
   _keyField: string,
@@ -14,7 +14,7 @@ export function buildMerkleTrie(
   throw new UnimplementedError("buildMerkleTrie");
 }
 
-export function computeAttestation(
+export function computeAttestationCore(
   _protocolVer: ProtocolVersion,
   _sliceEntities: readonly JsonObject[],
   _keyField: string,
@@ -24,10 +24,10 @@ export function computeAttestation(
   throw new UnimplementedError("computeAttestation");
 }
 
-export function verifyHaveAttestation(_expected: MerkleAttestation, _actual: MerkleAttestation): boolean {
+export function verifyHaveAttestationCore(_expected: MerkleAttestation, _actual: MerkleAttestation): boolean {
   throw new UnimplementedError("verifyHaveAttestation");
 }
 
-export function extractRepairSubtree(_trie: MerkleTrie, _prefix: string): MerkleRepairResult {
+export function extractRepairSubtreeCore(_trie: MerkleTrie, _prefix: string): MerkleRepairResult {
   throw new UnimplementedError("extractRepairSubtree");
 }

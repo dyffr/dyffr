@@ -17,8 +17,8 @@ export {
   type ViewSigErrorCode,
   WIRE_PREFIX_CHARS,
 } from "@dyffr/codec";
-export { assertScopeCompatible, assertVisible } from "./occ.core";
 export type { ScopeMetadata, ScopeValidationInput, VisibilityCheckInput } from "./occ.types";
+export { assertScopeCompatible, assertVisible } from "./occ.wire";
 export {
   type AxisFlags,
   type ExitCode,

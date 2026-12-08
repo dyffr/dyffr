@@ -1,8 +1,8 @@
-export { MemoryBaselineRing } from "./cache/ring.core";
 export type { BaselineCache, MemoryBaselineRingOptions } from "./cache/ring.types";
-export { decodeCanonicalCbor, encodeCanonicalCbor } from "./codec/cbor.core";
-export { collapseTombstones, computeEntityDiffs } from "./codec/diff.core";
+export { MemoryBaselineRing } from "./cache/ring.wire";
+export { decodeCanonicalCbor, encodeCanonicalCbor } from "./codec/cbor.wire";
 export type { DiffOp } from "./codec/diff.types";
+export { collapseTombstones, computeEntityDiffs } from "./codec/diff.wire";
 export {
   blake3Hash,
   computeCasDigest,
@@ -14,10 +14,9 @@ export {
   percentDecodeTokenPart,
   percentEncodeTokenPart,
   toBase64UrlPrefix,
-} from "./codec/hash.core";
+} from "./codec/hash.wire";
 export { WIRE_PREFIX_CHARS } from "./codec/hash.types";
 export { CodecError, type CodecErrorCode, DyffrDomainError, UnimplementedError } from "./errors.types";
-export { formatAmbiguousFrame } from "./frame/framer.core";
 export type {
   AmbiguousFrameResult,
   CodecInstance,
@@ -31,10 +30,9 @@ export type {
   TryUnchangedInput,
   ViewOptions,
 } from "./frame/framer.types";
-export { createCodec } from "./frame/framer.wiring";
-export { buildFrameJson } from "./frame/json.core";
+export { createCodec, formatAmbiguousFrame } from "./frame/framer.wire";
 export type { FrameBoundary, FrameJsonEnvelope, FrameKind, PrecondStatus } from "./frame/json.types";
-export { decodeFieldsTag, encodeFieldsTag, formatToken, formatViewSig, parseToken, parseViewSig } from "./frame/token.core";
+export { buildFrameJson } from "./frame/json.wire";
 export {
   type FieldsRegistry,
   type ParsedToken,
@@ -42,6 +40,7 @@ export {
   ViewSigError,
   type ViewSigErrorCode,
 } from "./frame/token.types";
+export { decodeFieldsTag, encodeFieldsTag, formatToken, formatViewSig, parseToken, parseViewSig } from "./frame/token.wire";
 export type {
   AuthzIdentity,
   Blake3Hasher,
@@ -54,10 +53,10 @@ export type {
   PriorityRankRule,
   ProtocolVersion,
 } from "./schema/crypto.types";
-export { bindEntityPolicy, classifyPath, exportPolicyIr, importPolicyIr } from "./schema/policy.core";
 export type { CompiledEntityPolicy, EntityPolicyConfig, EntityPolicyIr, FieldClass } from "./schema/policy.types";
-export { projectCas, projectPred, projectRender, projectSync, redactSecrets } from "./schema/projections.core";
-export { extractJsonSchema, validateWithSchema } from "./schema/standard.core";
+export { bindEntityPolicy, classifyPath, exportPolicyIr, importPolicyIr } from "./schema/policy.wire";
+export { projectCas, projectPred, projectRender, projectSync, redactSecrets } from "./schema/projections.wire";
+export { extractJsonSchema, validateWithSchema } from "./schema/standard.wire";
 export type {
   JsonSchemaObject,
   JsonSchemaProperty,

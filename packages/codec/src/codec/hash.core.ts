@@ -2,35 +2,38 @@ import { UnimplementedError } from "../errors.types";
 import type { AuthzIdentity, Blake3Hasher, EntityRecord, JsonValue, ProtocolVersion } from "../schema/crypto.types";
 import type { CompiledEntityPolicy } from "../schema/policy.types";
 
-export function defaultBlake3Hasher(_data: Uint8Array): Uint8Array {
+export function defaultBlake3HasherCore(_data: Uint8Array): Uint8Array {
   throw new UnimplementedError("defaultBlake3Hasher");
 }
 
-export function blake3Hash(_data: Uint8Array, _hasher?: Blake3Hasher): Uint8Array {
+export function blake3HashCore(_data: Uint8Array, _hasher?: Blake3Hasher): Uint8Array {
   throw new UnimplementedError("blake3Hash");
 }
 
-export function toBase64UrlPrefix(_digest: Uint8Array, _chars?: number): string {
+export function toBase64UrlPrefixCore(_digest: Uint8Array, _chars?: number): string {
   throw new UnimplementedError("toBase64UrlPrefix");
 }
 
-export function matchesDigestPrefix(_fullOrPrefix: string, _candidate: string): boolean {
+export function matchesDigestPrefixCore(_fullOrPrefix: string, _candidate: string): boolean {
   throw new UnimplementedError("matchesDigestPrefix");
 }
 
-export function percentEncodeTokenPart(_value: string): string {
+export function percentEncodeTokenPartCore(_value: string): string {
   throw new UnimplementedError("percentEncodeTokenPart");
 }
 
-export function percentDecodeTokenPart(_value: string): string {
+export function percentDecodeTokenPartCore(_value: string): string {
   throw new UnimplementedError("percentDecodeTokenPart");
 }
 
-export function computeSchemaHash<TEntity extends EntityRecord>(_policy: CompiledEntityPolicy<TEntity>, _hasher?: Blake3Hasher): string {
+export function computeSchemaHashCore<TEntity extends EntityRecord>(
+  _policy: CompiledEntityPolicy<TEntity>,
+  _hasher?: Blake3Hasher,
+): string {
   throw new UnimplementedError("computeSchemaHash");
 }
 
-export function computeScope(
+export function computeScopeCore(
   _protocolVer: ProtocolVersion,
   _cmd: string,
   _filters: JsonValue,
@@ -41,7 +44,7 @@ export function computeScope(
   throw new UnimplementedError("computeScope");
 }
 
-export function computeStateDigest(
+export function computeStateDigestCore(
   _protocolVer: ProtocolVersion,
   _canonicalEntities: readonly JsonValue[],
   _hasher?: Blake3Hasher,
@@ -49,6 +52,6 @@ export function computeStateDigest(
   throw new UnimplementedError("computeStateDigest");
 }
 
-export function computeCasDigest(_pairs: readonly (readonly [string, string])[], _hasher?: Blake3Hasher): string {
+export function computeCasDigestCore(_pairs: readonly (readonly [string, string])[], _hasher?: Blake3Hasher): string {
   throw new UnimplementedError("computeCasDigest");
 }

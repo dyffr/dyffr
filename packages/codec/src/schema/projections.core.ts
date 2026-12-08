@@ -2,7 +2,7 @@ import { UnimplementedError } from "../errors.types";
 import type { CryptoProvider, EntityRecord, JsonObject } from "./crypto.types";
 import type { CompiledEntityPolicy } from "./policy.types";
 
-export function projectSync<TEntity extends EntityRecord>(
+export function projectSyncCore<TEntity extends EntityRecord>(
   _policy: CompiledEntityPolicy<TEntity>,
   _entity: TEntity,
   _crypto: CryptoProvider,
@@ -10,7 +10,7 @@ export function projectSync<TEntity extends EntityRecord>(
   throw new UnimplementedError("projectSync");
 }
 
-export function projectPred<TEntity extends EntityRecord>(
+export function projectPredCore<TEntity extends EntityRecord>(
   _policy: CompiledEntityPolicy<TEntity>,
   _entity: TEntity,
   _crypto: CryptoProvider,
@@ -18,7 +18,7 @@ export function projectPred<TEntity extends EntityRecord>(
   throw new UnimplementedError("projectPred");
 }
 
-export function projectCas<TEntity extends EntityRecord>(
+export function projectCasCore<TEntity extends EntityRecord>(
   _policy: CompiledEntityPolicy<TEntity>,
   _entity: TEntity,
   _crypto: CryptoProvider,
@@ -26,10 +26,10 @@ export function projectCas<TEntity extends EntityRecord>(
   throw new UnimplementedError("projectCas");
 }
 
-export function projectRender<TEntity extends EntityRecord>(_policy: CompiledEntityPolicy<TEntity>, _entity: TEntity): JsonObject {
+export function projectRenderCore<TEntity extends EntityRecord>(_policy: CompiledEntityPolicy<TEntity>, _entity: TEntity): JsonObject {
   throw new UnimplementedError("projectRender");
 }
 
-export function redactSecrets<TEntity extends EntityRecord>(_policy: CompiledEntityPolicy<TEntity>, _entity: TEntity): JsonObject {
+export function redactSecretsCore<TEntity extends EntityRecord>(_policy: CompiledEntityPolicy<TEntity>, _entity: TEntity): JsonObject {
   throw new UnimplementedError("redactSecrets");
 }

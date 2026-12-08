@@ -1,4 +1,3 @@
-export { evaluateCelSubset, parseCelSubset } from "./cel.core";
 export {
   type CelAstNode,
   type CelLiteral,
@@ -9,4 +8,4 @@ export {
   type GateSnapshot,
   type GateWaitInput,
 } from "./gate.types";
-export { waitForGate } from "./waiter.core";
+export { evaluateCelSubset, parseCelSubset, waitForGate } from "./gate.wire";

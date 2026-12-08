@@ -1,0 +1,19 @@
+import type { EntityRecord, JsonObject } from "@dyffr/codec";
+import { evaluateCelSubsetCore, parseCelSubsetCore } from "./cel.core";
+import type { CelAstNode, GateConfig, GatePollResult, GateWaitInput } from "./gate.types";
+import { waitForGateCore } from "./waiter.core";
+
+export function parseCelSubset(expr: string): CelAstNode {
+  return parseCelSubsetCore(expr);
+}
+
+export function evaluateCelSubset(ast: CelAstNode, context: JsonObject, maxFuel?: number): boolean {
+  return evaluateCelSubsetCore(ast, context, maxFuel);
+}
+
+export function waitForGate<TEntity extends EntityRecord>(
+  input: GateWaitInput<TEntity>,
+  config?: GateConfig,
+): Promise<GatePollResult<TEntity>> {
+  return waitForGateCore(input, config);
+}

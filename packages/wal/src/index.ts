@@ -1,4 +1,3 @@
-export { createIntentWal } from "./wal.core";
 export {
   type IntentWal,
   type MutateOutcome,
@@ -9,3 +8,4 @@ export {
   type WalRunParams,
   type WalRunResult,
 } from "./wal.types";
+export { createIntentWal } from "./wal.wire";

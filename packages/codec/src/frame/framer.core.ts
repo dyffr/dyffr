@@ -22,6 +22,6 @@ export function sliceEntities<TEntity extends EntityRecord>(_input: SliceInput<T
   throw new UnimplementedError("CodecInstance.slice");
 }
 
-export function formatAmbiguousFrame(_opId: string): AmbiguousFrameResult {
+export function formatAmbiguousFrameCore(_opId: string): AmbiguousFrameResult {
   throw new UnimplementedError("formatAmbiguousFrame");
 }

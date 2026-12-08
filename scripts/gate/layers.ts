@@ -2,12 +2,12 @@ import { extname, relative } from "node:path";
 import ts from "typescript";
 import { CODE_EXTS, type GateIssue, addNodeIssue, isProductSrc } from "./types";
 
-type SrcRole = "index" | "types" | "wiring" | "core";
+type SrcRole = "index" | "types" | "wire" | "core";
 
 function classifySrcRole(relPath: string): SrcRole | null {
   if (/^(?:packages|examples)\/[^/]+\/src\/index\.ts$/.test(relPath)) return "index";
   if (relPath.endsWith(".types.ts")) return "types";
-  if (relPath.endsWith(".wiring.ts")) return "wiring";
+  if (relPath.endsWith(".wire.ts")) return "wire";
   if (relPath.endsWith(".core.ts")) return "core";
   return null;
 }
@@ -17,12 +17,20 @@ function pushLayerIssue(file: string, rule: string, message: string, issues: Gat
 }
 
 function validatePair(fromFile: string, role: SrcRole, target: string, targetRole: SrcRole, issues: GateIssue[]): void {
-  if (role === "types" && targetRole !== "types") {
-    pushLayerIssue(fromFile, "layer-boundary", `*.types.ts cannot import '${target}'`, issues);
-  } else if (role === "core" && targetRole !== "types") {
-    pushLayerIssue(fromFile, "core-isolation", `*.core.ts cannot import '${target}' (only *.types.ts allowed)`, issues);
-  } else if (role === "wiring" && targetRole === "index") {
-    pushLayerIssue(fromFile, "layer-boundary", `*.wiring.ts cannot import '${target}'`, issues);
+  switch (role) {
+    case "types":
+      if (targetRole !== "types") pushLayerIssue(fromFile, "layer-boundary", `*.types.ts cannot import '${target}'`, issues);
+      return;
+    case "core":
+      if (targetRole !== "types")
+        pushLayerIssue(fromFile, "core-isolation", `*.core.ts cannot import '${target}' (only *.types.ts allowed)`, issues);
+      return;
+    case "wire":
+      if (targetRole === "index") pushLayerIssue(fromFile, "layer-boundary", `*.wire.ts cannot import '${target}'`, issues);
+      return;
+    case "index":
+      if (targetRole === "core")
+        pushLayerIssue(fromFile, "layer-boundary", `src/index.ts cannot import '${target}' directly; expose via *.wire.ts`, issues);
   }
 }
 
@@ -86,12 +94,12 @@ export function checkLayerArchitecture(
   for (const relPath of productFiles) {
     const role = classifySrcRole(relPath);
     if (role === null) {
-      pushLayerIssue(relPath, "layer-naming", "src file must be src/index.ts, *.types.ts, *.wiring.ts, or *.core.ts", issues);
+      pushLayerIssue(relPath, "layer-naming", "src file must be src/index.ts, *.types.ts, *.wire.ts, or *.core.ts", issues);
       continue;
     }
     checkRoleEdges(relPath, role, edges.get(relPath), issues);
-    if ((role === "core" || role === "wiring") && !reachable.has(relPath)) {
-      const rule = role === "core" ? "unused-core" : "unused-wiring";
+    if ((role === "core" || role === "wire") && !reachable.has(relPath)) {
+      const rule = role === "core" ? "unused-core" : "unused-wire";
       pushLayerIssue(relPath, rule, `unused *.${role}.ts; unreachable from src/index.ts`, issues);
     }
   }

@@ -1,18 +1,18 @@
 import { type TransportErrorPayload, type TransportProgressEvent, UnimplementedError } from "@dyffr/viewsig";
 import type { CliChannelOptions } from "./cli.types";
 
-export function resolveProgressFd(_rawFd?: number): number | null {
+export function resolveProgressFdCore(_rawFd?: number): number | null {
   throw new UnimplementedError("resolveProgressFd");
 }
 
-export function writePrimaryFrame(_text: string): void {
+export function writePrimaryFrameCore(_text: string): void {
   throw new UnimplementedError("writePrimaryFrame");
 }
 
-export function writeStderrError(_payload: TransportErrorPayload): void {
+export function writeStderrErrorCore(_payload: TransportErrorPayload): void {
   throw new UnimplementedError("writeStderrError");
 }
 
-export function writeProgressHeartbeat(_event: TransportProgressEvent, _options?: CliChannelOptions): void {
+export function writeProgressHeartbeatCore(_event: TransportProgressEvent, _options?: CliChannelOptions): void {
   throw new UnimplementedError("writeProgressHeartbeat");
 }

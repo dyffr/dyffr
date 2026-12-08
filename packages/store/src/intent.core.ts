@@ -1,10 +1,10 @@
 import { UnimplementedError } from "@dyffr/codec";
 import type { IntentRecord } from "./store.types";
 
-export function encodeIntentRecord(_record: IntentRecord): Uint8Array {
+export function encodeIntentRecordCore(_record: IntentRecord): Uint8Array {
   throw new UnimplementedError("encodeIntentRecord");
 }
 
-export function decodeIntentRecord(_bytes: Uint8Array): IntentRecord {
+export function decodeIntentRecordCore(_bytes: Uint8Array): IntentRecord {
   throw new UnimplementedError("decodeIntentRecord");
 }

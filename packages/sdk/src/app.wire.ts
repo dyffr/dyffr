@@ -158,6 +158,8 @@ function createBuilder<TEntity extends EntityRecord>(state: BuilderState<TEntity
   };
 }
 
+export { executeMutatePipeline, executeQueryPipeline };
+
 export const dyffr: DyffrNamespace = {
   bind: <TEntity extends EntityRecord>(
     name: string,
