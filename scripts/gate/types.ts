@@ -18,9 +18,9 @@ export interface PackageContext {
 export const PURE_PACKAGE_DIRS: ReadonlySet<string> = new Set(["codec", "viewsig", "merkle"]);
 
 export const TRANSPORT_CONSOLE_ALLOW: ReadonlySet<string> = new Set([
-  "packages/cli/src/channel.ts",
-  "packages/mcp/src/stdio.ts",
-  "packages/mcp/src/http.ts",
+  "packages/cli/src/channel.core.ts",
+  "packages/mcp/src/stdio.core.ts",
+  "packages/mcp/src/http.core.ts",
 ]);
 
 export const FORBIDDEN_PURE_GLOBALS: ReadonlySet<string> = new Set([

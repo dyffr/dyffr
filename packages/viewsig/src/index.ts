@@ -1,25 +1,24 @@
 export {
-  type JsonObject,
-  type JsonSchemaObject,
-  matchesDigestPrefix,
-  type ProtocolVersion,
-  UnimplementedError,
-  WIRE_PREFIX_CHARS,
-} from "@dyffr/codec";
-export { assertScopeCompatible, assertVisible, type ScopeMetadata, type ScopeValidationInput, type VisibilityCheckInput } from "./occ";
-export {
   decodeFieldsTag,
   encodeFieldsTag,
   type FieldsRegistry,
   formatToken,
   formatViewSig,
+  type JsonObject,
+  type JsonSchemaObject,
+  matchesDigestPrefix,
   type ParsedToken,
   parseToken,
   parseViewSig,
+  type ProtocolVersion,
+  UnimplementedError,
   type ViewSig,
   ViewSigError,
   type ViewSigErrorCode,
-} from "./token";
+  WIRE_PREFIX_CHARS,
+} from "@dyffr/codec";
+export { assertScopeCompatible, assertVisible } from "./occ.core";
+export type { ScopeMetadata, ScopeValidationInput, VisibilityCheckInput } from "./occ.types";
 export {
   type AxisFlags,
   type ExitCode,
@@ -33,4 +32,4 @@ export {
   type TransportInvocationResult,
   type TransportOutcome,
   type TransportProgressEvent,
-} from "./transport";
+} from "./transport.types";

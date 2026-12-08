@@ -1,6 +1,8 @@
-export { type BaselineCache, MemoryBaselineRing, type MemoryBaselineRingOptions } from "./cache/ring";
-export { decodeCanonicalCbor, encodeCanonicalCbor } from "./codec/cbor";
-export { collapseTombstones, computeEntityDiffs, type DiffOp } from "./codec/diff";
+export { MemoryBaselineRing } from "./cache/ring.core";
+export type { BaselineCache, MemoryBaselineRingOptions } from "./cache/ring.types";
+export { decodeCanonicalCbor, encodeCanonicalCbor } from "./codec/cbor.core";
+export { collapseTombstones, computeEntityDiffs } from "./codec/diff.core";
+export type { DiffOp } from "./codec/diff.types";
 export {
   blake3Hash,
   computeCasDigest,
@@ -12,38 +14,34 @@ export {
   percentDecodeTokenPart,
   percentEncodeTokenPart,
   toBase64UrlPrefix,
-  WIRE_PREFIX_CHARS,
-} from "./codec/hash";
-export { CodecError, type CodecErrorCode, DyffrDomainError, UnimplementedError } from "./errors";
+} from "./codec/hash.core";
+export { WIRE_PREFIX_CHARS } from "./codec/hash.types";
+export { CodecError, type CodecErrorCode, DyffrDomainError, UnimplementedError } from "./errors.types";
+export { formatAmbiguousFrame } from "./frame/framer.core";
+export type {
+  AmbiguousFrameResult,
+  CodecInstance,
+  CodecOptions,
+  FrameCurrInput,
+  FrameInput,
+  FramePlanInput,
+  FramePrevInput,
+  FrameResult,
+  SliceInput,
+  TryUnchangedInput,
+  ViewOptions,
+} from "./frame/framer.types";
+export { createCodec } from "./frame/framer.wire";
+export { buildFrameJson } from "./frame/json.core";
+export type { FrameBoundary, FrameJsonEnvelope, FrameKind, PrecondStatus } from "./frame/json.types";
+export { decodeFieldsTag, encodeFieldsTag, formatToken, formatViewSig, parseToken, parseViewSig } from "./frame/token.core";
 export {
-  type AmbiguousFrameResult,
-  type CodecInstance,
-  type CodecOptions,
-  createCodec,
-  type FrameCurrInput,
-  type FrameInput,
-  type FramePlanInput,
-  type FramePrevInput,
-  type FrameResult,
-  formatAmbiguousFrame,
-  type SliceInput,
-  type TryUnchangedInput,
-  type ViewOptions,
-} from "./frame/framer";
-export { buildFrameJson, type FrameBoundary, type FrameJsonEnvelope, type FrameKind, type PrecondStatus } from "./frame/json";
-export {
-  decodeFieldsTag,
-  encodeFieldsTag,
   type FieldsRegistry,
-  formatToken,
-  formatViewSig,
   type ParsedToken,
-  parseToken,
-  parseViewSig,
   type ViewSig,
   ViewSigError,
   type ViewSigErrorCode,
-} from "./frame/token";
+} from "./frame/token.types";
 export type {
   AuthzIdentity,
   Blake3Hasher,
@@ -55,27 +53,18 @@ export type {
   JsonValue,
   PriorityRankRule,
   ProtocolVersion,
-} from "./schema/crypto";
-export {
-  bindEntityPolicy,
-  classifyPath,
-  type CompiledEntityPolicy,
-  type EntityPolicyConfig,
-  type EntityPolicyIr,
-  exportPolicyIr,
-  type FieldClass,
-  importPolicyIr,
-} from "./schema/policy";
-export { projectCas, projectPred, projectRender, projectSync, redactSecrets } from "./schema/projections";
-export {
-  extractJsonSchema,
-  type JsonSchemaObject,
-  type JsonSchemaProperty,
-  type JsonSchemaSpec,
-  type SchemaSource,
-  type StandardSchemaIssue,
-  type StandardSchemaLike,
-  type StandardSchemaPathSegment,
-  type StandardSchemaResult,
-  validateWithSchema,
-} from "./schema/standard";
+} from "./schema/crypto.types";
+export { bindEntityPolicy, classifyPath, exportPolicyIr, importPolicyIr } from "./schema/policy.core";
+export type { CompiledEntityPolicy, EntityPolicyConfig, EntityPolicyIr, FieldClass } from "./schema/policy.types";
+export { projectCas, projectPred, projectRender, projectSync, redactSecrets } from "./schema/projections.core";
+export { extractJsonSchema, validateWithSchema } from "./schema/standard.core";
+export type {
+  JsonSchemaObject,
+  JsonSchemaProperty,
+  JsonSchemaSpec,
+  SchemaSource,
+  StandardSchemaIssue,
+  StandardSchemaLike,
+  StandardSchemaPathSegment,
+  StandardSchemaResult,
+} from "./schema/standard.types";

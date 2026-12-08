@@ -13,6 +13,17 @@ import {
   addNodeIssue,
 } from "./types";
 
+interface BoundaryCtx {
+  sf: ts.SourceFile;
+  rootDir: string;
+  relPath: string;
+  pkg: PackageContext | null;
+  inSrc: boolean;
+  edges: Map<string, Set<string>>;
+  valueEdges: Map<string, Set<string>>;
+  issues: GateIssue[];
+}
+
 export function resolvePackageContext(rootDir: string, filePath: string): PackageContext | null {
   const rel = relative(rootDir, filePath).replaceAll("\\", "/");
   const [group, pkgDir] = rel.split("/");
@@ -47,149 +58,111 @@ function resolveLocalTarget(rootDir: string, fromFile: string, specifier: string
   return null;
 }
 
-function validateLocalImport(
-  sf: ts.SourceFile,
-  rootDir: string,
-  relPath: string,
-  pkg: PackageContext | null,
-  specNode: ts.Node,
-  specifier: string,
-  edges: Map<string, Set<string>>,
-  issues: GateIssue[],
-): void {
-  const target = resolveLocalTarget(rootDir, sf.fileName, specifier);
+function addEdge(graph: Map<string, Set<string>>, from: string, to: string): void {
+  const set = graph.get(from) ?? new Set<string>();
+  set.add(to);
+  graph.set(from, set);
+}
+
+function isTypeOnlyDecl(
+  clauseOrDecl: ts.ImportClause | ts.ExportDeclaration | undefined,
+  named: ts.NamedImports | ts.NamedExports | undefined,
+): boolean {
+  if (clauseOrDecl === undefined) return false;
+  if (clauseOrDecl.isTypeOnly) return true;
+  return named?.elements.every((el) => el.isTypeOnly) ?? false;
+}
+
+function validateLocalImport(ctx: BoundaryCtx, specNode: ts.Node, specifier: string, typeOnly: boolean): void {
+  const target = resolveLocalTarget(ctx.rootDir, ctx.sf.fileName, specifier);
   if (target !== null) {
-    const set = edges.get(relPath) ?? new Set<string>();
-    set.add(target);
-    edges.set(relPath, set);
+    addEdge(ctx.edges, ctx.relPath, target);
+    if (!typeOnly) addEdge(ctx.valueEdges, ctx.relPath, target);
   }
   if (
-    pkg !== null &&
-    relative(pkg.root, resolve(dirname(sf.fileName), specifier))
+    ctx.pkg !== null &&
+    relative(ctx.pkg.root, resolve(dirname(ctx.sf.fileName), specifier))
       .replaceAll("\\", "/")
       .startsWith("..")
   ) {
-    addNodeIssue(sf, relPath, specNode, "dag-boundary", `cross-package relative import '${specifier}' forbidden`, issues);
+    addNodeIssue(ctx.sf, ctx.relPath, specNode, "dag-boundary", `cross-package relative import '${specifier}' forbidden`, ctx.issues);
   }
 }
 
-function validateWorkspaceImport(
-  sf: ts.SourceFile,
-  relPath: string,
-  pkg: PackageContext | null,
-  specNode: ts.Node,
-  specifier: string,
-  issues: GateIssue[],
-): void {
+function validateWorkspaceImport(ctx: BoundaryCtx, specNode: ts.Node, specifier: string): void {
   if (specifier.split("/").length > 2)
-    addNodeIssue(sf, relPath, specNode, "dag-boundary", `subpath import '${specifier}' forbidden`, issues);
-  if (pkg === null) return;
-  const allowed = ALLOWED_WORKSPACE_DEPS[pkg.key];
-  if (allowed !== undefined && specifier !== pkg.key && !allowed.includes(specifier)) {
-    addNodeIssue(sf, relPath, specNode, "dag-boundary", `${pkg.key} must not depend on ${specifier}`, issues);
+    addNodeIssue(ctx.sf, ctx.relPath, specNode, "dag-boundary", `subpath import '${specifier}' forbidden`, ctx.issues);
+  if (ctx.pkg === null) return;
+  const allowed = ALLOWED_WORKSPACE_DEPS[ctx.pkg.key];
+  if (allowed !== undefined && specifier !== ctx.pkg.key && !allowed.includes(specifier)) {
+    addNodeIssue(ctx.sf, ctx.relPath, specNode, "dag-boundary", `${ctx.pkg.key} must not depend on ${specifier}`, ctx.issues);
   }
 }
 
-function validatePackageImport(
-  sf: ts.SourceFile,
-  relPath: string,
-  pkg: PackageContext | null,
-  inSrc: boolean,
-  specNode: ts.Node,
-  specifier: string,
-  issues: GateIssue[],
-): void {
-  if (pkg?.isPure && inSrc) {
+function validatePackageImport(ctx: BoundaryCtx, specNode: ts.Node, specifier: string): void {
+  if (ctx.pkg?.isPure && ctx.inSrc) {
     const isNodeOrBun = specifier.startsWith("node:") || specifier === "bun" || specifier.startsWith("bun:");
     if (isNodeOrBun || FORBIDDEN_NODE_BARE.has(specifier)) {
-      addNodeIssue(sf, relPath, specNode, "pure-core-zero-io", `forbidden import '${specifier}' in ${pkg.key}`, issues);
+      addNodeIssue(ctx.sf, ctx.relPath, specNode, "pure-core-zero-io", `forbidden import '${specifier}' in ${ctx.pkg.key}`, ctx.issues);
       return;
     }
   }
-  if (inSrc && NATIVE_REPLACED_NODE_IMPORTS.has(specifier)) {
-    addNodeIssue(sf, relPath, specNode, "native-first", `use native Bun/Web API instead of '${specifier}'`, issues);
+  if (ctx.inSrc && NATIVE_REPLACED_NODE_IMPORTS.has(specifier)) {
+    addNodeIssue(ctx.sf, ctx.relPath, specNode, "native-first", `use native Bun/Web API instead of '${specifier}'`, ctx.issues);
   }
 }
 
-function validateSpecifier(
-  sf: ts.SourceFile,
-  rootDir: string,
-  relPath: string,
-  pkg: PackageContext | null,
-  inSrc: boolean,
-  specNode: ts.Node,
-  specifier: string,
-  edges: Map<string, Set<string>>,
-  issues: GateIssue[],
-): void {
-  if (specifier.startsWith(".")) validateLocalImport(sf, rootDir, relPath, pkg, specNode, specifier, edges, issues);
-  else if (specifier.startsWith("@dyffr/")) validateWorkspaceImport(sf, relPath, pkg, specNode, specifier, issues);
-  else validatePackageImport(sf, relPath, pkg, inSrc, specNode, specifier, issues);
+function validateSpecifier(ctx: BoundaryCtx, specNode: ts.Node, specifier: string, typeOnly: boolean): void {
+  if (specifier.startsWith(".")) validateLocalImport(ctx, specNode, specifier, typeOnly);
+  else if (specifier.startsWith("@dyffr/")) validateWorkspaceImport(ctx, specNode, specifier);
+  else validatePackageImport(ctx, specNode, specifier);
 }
 
-function checkGlobalIdentifier(
-  sf: ts.SourceFile,
-  relPath: string,
-  pkg: PackageContext | null,
-  inSrc: boolean,
-  node: ts.Identifier,
-  checker: ts.TypeChecker,
-  issues: GateIssue[],
-): void {
-  if (!inSrc || isTypeOnlyPosition(node) || isPropertyOrDeclName(node)) return;
+function checkGlobalIdentifier(ctx: BoundaryCtx, node: ts.Identifier, checker: ts.TypeChecker): void {
+  if (!ctx.inSrc || isTypeOnlyPosition(node) || isPropertyOrDeclName(node)) return;
+  const pkg = ctx.pkg;
   const isPureGlobal = pkg?.isPure && FORBIDDEN_PURE_GLOBALS.has(node.text);
   if (!isPureGlobal && node.text !== "Buffer") return;
   const decls = checker.getSymbolAtLocation(node)?.getDeclarations();
   const isLocal = pkg !== null && (decls?.some((d) => !relative(pkg.root, d.getSourceFile().fileName).startsWith("..")) ?? false);
-  if (!isLocal)
-    addNodeIssue(sf, relPath, node, isPureGlobal ? "pure-core-zero-io" : "native-first", `forbidden global '${node.text}'`, issues);
+  if (!isLocal) {
+    const rule = isPureGlobal ? "pure-core-zero-io" : "native-first";
+    addNodeIssue(ctx.sf, ctx.relPath, node, rule, `forbidden global '${node.text}'`, ctx.issues);
+  }
 }
 
-function checkDynamicLoad(
-  sf: ts.SourceFile,
-  rootDir: string,
-  relPath: string,
-  pkg: PackageContext | null,
-  inSrc: boolean,
-  node: ts.CallExpression,
-  edges: Map<string, Set<string>>,
-  issues: GateIssue[],
-): void {
+function checkDynamicLoad(ctx: BoundaryCtx, node: ts.CallExpression): void {
   const isDynImport = node.expression.kind === ts.SyntaxKind.ImportKeyword;
   const isReq = ts.isIdentifier(node.expression) && node.expression.text === "require";
   if (!isDynImport && !isReq) return;
   const arg = node.arguments[0];
-  if (arg !== undefined && ts.isStringLiteral(arg)) validateSpecifier(sf, rootDir, relPath, pkg, inSrc, arg, arg.text, edges, issues);
-  else if (pkg?.isPure && inSrc) addNodeIssue(sf, relPath, node, "pure-core-zero-io", "dynamic import/require forbidden", issues);
+  if (arg !== undefined && ts.isStringLiteral(arg)) validateSpecifier(ctx, arg, arg.text, false);
+  else if (ctx.pkg?.isPure && ctx.inSrc) {
+    addNodeIssue(ctx.sf, ctx.relPath, node, "pure-core-zero-io", "dynamic import/require forbidden", ctx.issues);
+  }
 }
 
-function checkMathRandomInPure(
-  sf: ts.SourceFile,
-  relPath: string,
-  pkg: PackageContext | null,
-  inSrc: boolean,
-  node: ts.Node,
-  issues: GateIssue[],
-): boolean {
+function checkMathRandomInPure(ctx: BoundaryCtx, node: ts.Node): boolean {
   if (!ts.isPropertyAccessExpression(node) || !ts.isIdentifier(node.expression)) return false;
   if (node.expression.text !== "Math" || node.name.text !== "random") return false;
-  if (pkg?.isPure && inSrc) addNodeIssue(sf, relPath, node, "pure-core-zero-io", "Math.random forbidden in pure core", issues);
+  if (ctx.pkg?.isPure && ctx.inSrc) {
+    addNodeIssue(ctx.sf, ctx.relPath, node, "pure-core-zero-io", "Math.random forbidden in pure core", ctx.issues);
+  }
   return true;
 }
 
-function checkExportDeclaration(
-  sf: ts.SourceFile,
-  rootDir: string,
-  relPath: string,
-  pkg: PackageContext | null,
-  inSrc: boolean,
-  node: ts.ExportDeclaration,
-  edges: Map<string, Set<string>>,
-  issues: GateIssue[],
-): void {
-  if (node.moduleSpecifier !== undefined && ts.isStringLiteral(node.moduleSpecifier)) {
-    validateSpecifier(sf, rootDir, relPath, pkg, inSrc, node.moduleSpecifier, node.moduleSpecifier.text, edges, issues);
-  }
+function checkImportDeclaration(ctx: BoundaryCtx, node: ts.ImportDeclaration): void {
+  if (!ts.isStringLiteral(node.moduleSpecifier)) return;
+  const named = node.importClause?.namedBindings;
+  const typeOnly = isTypeOnlyDecl(node.importClause, named !== undefined && ts.isNamedImports(named) ? named : undefined);
+  validateSpecifier(ctx, node.moduleSpecifier, node.moduleSpecifier.text, typeOnly);
+}
+
+function checkExportDeclaration(ctx: BoundaryCtx, node: ts.ExportDeclaration): void {
+  if (node.moduleSpecifier === undefined || !ts.isStringLiteral(node.moduleSpecifier)) return;
+  const clause = node.exportClause;
+  const typeOnly = isTypeOnlyDecl(node, clause !== undefined && ts.isNamedExports(clause) ? clause : undefined);
+  validateSpecifier(ctx, node.moduleSpecifier, node.moduleSpecifier.text, typeOnly);
 }
 
 export function checkBoundariesInSourceFile(
@@ -198,21 +171,18 @@ export function checkBoundariesInSourceFile(
   relPath: string,
   checker: ts.TypeChecker,
   edges: Map<string, Set<string>>,
+  valueEdges: Map<string, Set<string>>,
   issues: GateIssue[],
 ): void {
   const pkg = resolvePackageContext(rootDir, sf.fileName);
   const relPkg = pkg !== null ? relative(pkg.root, sf.fileName).replaceAll("\\", "/") : "";
   const inSrc = pkg !== null && (relPkg === "src" || relPkg.startsWith("src/"));
+  const ctx: BoundaryCtx = { sf, rootDir, relPath, pkg, inSrc, edges, valueEdges, issues };
   const visit = (node: ts.Node): void => {
-    if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
-      validateSpecifier(sf, rootDir, relPath, pkg, inSrc, node.moduleSpecifier, node.moduleSpecifier.text, edges, issues);
-    } else if (ts.isExportDeclaration(node)) {
-      checkExportDeclaration(sf, rootDir, relPath, pkg, inSrc, node, edges, issues);
-    } else if (ts.isCallExpression(node)) {
-      checkDynamicLoad(sf, rootDir, relPath, pkg, inSrc, node, edges, issues);
-    } else if (!checkMathRandomInPure(sf, relPath, pkg, inSrc, node, issues)) {
-      if (ts.isIdentifier(node)) checkGlobalIdentifier(sf, relPath, pkg, inSrc, node, checker, issues);
-    }
+    if (ts.isImportDeclaration(node)) checkImportDeclaration(ctx, node);
+    else if (ts.isExportDeclaration(node)) checkExportDeclaration(ctx, node);
+    else if (ts.isCallExpression(node)) checkDynamicLoad(ctx, node);
+    else if (!checkMathRandomInPure(ctx, node) && ts.isIdentifier(node)) checkGlobalIdentifier(ctx, node, checker);
     ts.forEachChild(node, visit);
   };
   visit(sf);
