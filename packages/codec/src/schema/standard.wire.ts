@@ -1,4 +1,4 @@
-import type { JsonValue } from "./crypto.types";
+import type { JsonValue } from "../common.types";
 import { extractJsonSchemaCore, validateWithSchemaCore } from "./standard.core";
 import type { JsonSchemaObject, SchemaSource, StandardSchemaResult } from "./standard.types";
 

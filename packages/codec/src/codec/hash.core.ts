@@ -1,5 +1,6 @@
+import type { AuthzIdentity, EntityRecord, JsonValue, ProtocolVersion } from "../common.types";
 import { UnimplementedError } from "../errors.types";
-import type { AuthzIdentity, Blake3Hasher, EntityRecord, JsonValue, ProtocolVersion } from "../schema/crypto.types";
+import type { Blake3Hasher } from "../schema/crypto.types";
 import type { CompiledEntityPolicy } from "../schema/policy.types";
 
 export function defaultBlake3HasherCore(_data: Uint8Array): Uint8Array {

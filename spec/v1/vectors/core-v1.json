@@ -80,10 +80,51 @@
       }
     ]
   },
+  "binFormat": {
+    "baselineMagic": "DYFR",
+    "intentMagic": "DYFI",
+    "protocolVer": 1,
+    "headerFixedBytes": 26,
+    "verEndianness": "u16be",
+    "stateDigestBytes": 16,
+    "casLenEndianness": "u32be"
+  },
+  "secretHmacSpec": {
+    "prefix": "hmac:",
+    "domainPrefix": "dyffr:v1:",
+    "digestSliceBytes": 16,
+    "base64UrlChars": 22
+  },
   "collapse": {
     "threshold": 16,
     "collapsesWhenZeroSurvivors": true,
     "retainsIndividualsWhenSurvivorSharesPrefix": true
+  },
+  "diff": {
+    "keyField": "id",
+    "keyedMaps": { "items": "sku" },
+    "prev": [{ "id": "ord-1", "status": "pending", "ship": { "city": "NYC", "note": "leave" }, "items": { "sku-9": { "qty": 1 } } }],
+    "curr": [
+      { "id": "ord-1", "status": "packed", "ship": { "city": "Boston" }, "items": { "sku-9": { "qty": 2 }, "sku-7": { "qty": 1 } } },
+      { "id": "ord-2", "status": "pending" }
+    ],
+    "expectedOps": [
+      { "kind": "replace", "key": "ord-1", "pointer": "/status", "prev": "pending", "next": "packed" },
+      { "kind": "replace", "key": "ord-1", "pointer": "/ship/city", "prev": "NYC", "next": "Boston" },
+      { "kind": "delete", "key": "ord-1", "pointer": "/ship/note" },
+      { "kind": "replace", "key": "ord-1", "pointer": "/items/sku-9/qty", "prev": 1, "next": 2 },
+      { "kind": "insert", "key": "ord-1", "pointer": "/items/sku-7", "value": { "qty": 1 } },
+      { "kind": "add", "key": "ord-2", "attrs": { "status": "pending" } }
+    ]
+  },
+  "window": {
+    "minimumFrameSigil": "!big",
+    "revealSigil": ">",
+    "hideSigil": "<",
+    "boundaryPrefix": "...",
+    "deltaTokenRatioCap": 0.7,
+    "maxHop": 5,
+    "maxDeltaFraction": 0.3
   },
   "cel": {
     "maxFuel": 1000,

@@ -1,8 +1,11 @@
 import type {
   AuthzIdentity,
+  Blake3Hasher,
   CompiledEntityPolicy,
+  CryptoProvider,
   EntityPolicyConfig,
   EntityRecord,
+  FieldsRegistry,
   JsonObject,
   ProtocolVersion,
   SchemaSource,
@@ -10,7 +13,15 @@ import type {
 import type { GateConfig, GatePollResult } from "@dyffr/gate";
 import type { MerkleAttestation } from "@dyffr/merkle";
 import type { FsStoreOptions, MemoryStoreOptions, StoreBundle } from "@dyffr/store";
-import type { ScopeMetadata, TransportApp, TransportCapabilities, ViewSig } from "@dyffr/viewsig";
+import type {
+  ScopeMetadata,
+  TransportApp,
+  TransportCapabilities,
+  TransportInvocationInput,
+  TransportInvocationResult,
+  TransportProgressEvent,
+  ViewSig,
+} from "@dyffr/viewsig";
 import type { MutateOutcome, WalConfig } from "@dyffr/wal";
 
 export interface DriverSnapshot<TEntity extends EntityRecord = EntityRecord> {
@@ -69,6 +80,11 @@ export interface AppBuilderConfig {
   readonly capabilities?: Partial<TransportCapabilities> | undefined;
   readonly wal?: WalConfig | undefined;
   readonly gate?: GateConfig | undefined;
+  readonly crypto?: CryptoProvider | undefined;
+  readonly hasher?: Blake3Hasher | undefined;
+  readonly maxHop?: number | undefined;
+  readonly maxDeltaFraction?: number | undefined;
+  readonly fieldsRegistry?: FieldsRegistry | undefined;
 }
 
 export interface QueryHandlerDef<TEntity extends EntityRecord, TFilters extends EntityRecord> extends DriverReadHooks<TEntity> {
@@ -103,6 +119,21 @@ export interface PipelineContext<TEntity extends EntityRecord = EntityRecord> {
   readonly lastAttestation?: MerkleAttestation | undefined;
   readonly lastGateResult?: GatePollResult<TEntity> | undefined;
 }
+
+export type QueryPipelineFn = <TEntity extends EntityRecord, TFilters extends EntityRecord>(
+  ctx: PipelineContext<TEntity>,
+  def: QueryHandlerDef<TEntity, TFilters>,
+  input: TransportInvocationInput,
+  onProgress?: (event: TransportProgressEvent) => void,
+) => Promise<TransportInvocationResult>;
+
+export type MutatePipelineFn = <TEntity extends EntityRecord, TArgs extends EntityRecord>(
+  ctx: PipelineContext<TEntity>,
+  def: MutateHandlerDef<TEntity, TArgs>,
+  queryRegistry: ReadonlyMap<string, RegisteredQueryAccessor>,
+  input: TransportInvocationInput,
+  onProgress?: (event: TransportProgressEvent) => void,
+) => Promise<TransportInvocationResult>;
 
 export interface RegisteredQueryAccessor {
   readonly policy: CompiledEntityPolicy<EntityRecord>;

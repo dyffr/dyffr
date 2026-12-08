@@ -5,6 +5,7 @@ export interface Radix16Node {
   readonly hash: string;
   readonly count: number;
   readonly children: readonly (Radix16Node | null)[];
+  readonly entities?: readonly JsonObject[] | undefined;
 }
 
 export interface MerkleTrie {

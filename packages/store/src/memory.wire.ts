@@ -2,39 +2,42 @@ import type { ProtocolVersion } from "@dyffr/codec";
 import type { ScopeMetadata } from "@dyffr/viewsig";
 import {
   createMemoryStoreCore,
+  createMemoryStoreStateCore,
   memoryGetBaselineCore,
   memoryGetScopeMetaCore,
   memoryPutBaselineCore,
   memoryPutScopeMetaCore,
   memorySweepCore,
 } from "./memory.core";
-import type { BaselineEntry, BaselineStore, MemoryStoreOptions, StoreBundle } from "./store.types";
+import type { BaselineEntry, BaselineStore, MemoryBaselineStoreState, MemoryStoreOptions, StoreBundle } from "./store.types";
 
 export class MemoryBaselineStore implements BaselineStore {
   public readonly maxEntriesPerScope: number;
+  private readonly storeState: MemoryBaselineStoreState;
 
   public constructor(maxEntriesPerScope = 64) {
     this.maxEntriesPerScope = maxEntriesPerScope;
+    this.storeState = createMemoryStoreStateCore(this.maxEntriesPerScope);
   }
 
   public getBaseline(ver: ProtocolVersion, scopeOrPrefix: string, stateOrPrefix: string): Promise<BaselineEntry | null> {
-    return memoryGetBaselineCore(this.maxEntriesPerScope, ver, scopeOrPrefix, stateOrPrefix);
+    return memoryGetBaselineCore(this.storeState, ver, scopeOrPrefix, stateOrPrefix);
   }
 
   public putBaseline(entry: BaselineEntry): Promise<void> {
-    return memoryPutBaselineCore(this.maxEntriesPerScope, entry);
+    return memoryPutBaselineCore(this.storeState, entry);
   }
 
   public getScopeMeta(ver: ProtocolVersion, scopeOrPrefix: string): Promise<ScopeMetadata | null> {
-    return memoryGetScopeMetaCore(this.maxEntriesPerScope, ver, scopeOrPrefix);
+    return memoryGetScopeMetaCore(this.storeState, ver, scopeOrPrefix);
   }
 
   public putScopeMeta(ver: ProtocolVersion, scope: string, meta: ScopeMetadata): Promise<void> {
-    return memoryPutScopeMetaCore(this.maxEntriesPerScope, ver, scope, meta);
+    return memoryPutScopeMetaCore(this.storeState, ver, scope, meta);
   }
 
   public sweep(maxBytes: number, ttlMs: number): Promise<number> {
-    return memorySweepCore(this.maxEntriesPerScope, maxBytes, ttlMs);
+    return memorySweepCore(this.storeState, maxBytes, ttlMs);
   }
 }
 

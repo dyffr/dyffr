@@ -1,4 +1,4 @@
-import type { EntityRecord, PriorityRankRule } from "./crypto.types";
+import type { EntityRecord, PriorityRankRule } from "../common.types";
 
 export type FieldClass = "key" | "identity" | "semantic" | "volatile" | "secret" | "noise";
 

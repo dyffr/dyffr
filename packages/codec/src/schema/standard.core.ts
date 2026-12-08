@@ -1,5 +1,5 @@
+import type { JsonValue } from "../common.types";
 import { UnimplementedError } from "../errors.types";
-import type { JsonValue } from "./crypto.types";
 import type { JsonSchemaObject, SchemaSource, StandardSchemaResult } from "./standard.types";
 
 export function extractJsonSchemaCore<TOutput>(_schema: SchemaSource<TOutput>): JsonSchemaObject {

@@ -1,4 +1,4 @@
-import type { JsonObject, JsonValue } from "./crypto.types";
+import type { JsonObject, JsonValue } from "../common.types";
 
 export interface StandardSchemaPathSegment {
   readonly key: PropertyKey;
@@ -13,11 +13,22 @@ export type StandardSchemaResult<TOutput> =
   | { readonly value: TOutput; readonly issues?: undefined }
   | { readonly issues: readonly StandardSchemaIssue[] };
 
+export interface StandardJsonSchemaHooks {
+  readonly input: (options: { readonly target: string }) => JsonSchemaObject;
+  readonly output?: ((options: { readonly target: string }) => JsonSchemaObject) | undefined;
+}
+
+export interface LooseStandardJsonSchemaHooks {
+  readonly input: (options: { readonly target: string }) => object;
+  readonly output?: ((options: { readonly target: string }) => object) | undefined;
+}
+
 export interface StandardSchemaLike<TOutput> {
   readonly "~standard": {
     readonly version: 1;
     readonly vendor: string;
     readonly validate: (value: JsonValue) => StandardSchemaResult<TOutput> | Promise<StandardSchemaResult<TOutput>>;
+    readonly jsonSchema?: StandardJsonSchemaHooks | LooseStandardJsonSchemaHooks | undefined;
   };
   readonly jsonSchema?: JsonSchemaObject | undefined;
 }

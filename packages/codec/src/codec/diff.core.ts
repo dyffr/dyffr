@@ -1,5 +1,5 @@
+import type { JsonObject } from "../common.types";
 import { UnimplementedError } from "../errors.types";
-import type { JsonObject } from "../schema/crypto.types";
 import type { DiffOp } from "./diff.types";
 
 export function computeEntityDiffsCore(

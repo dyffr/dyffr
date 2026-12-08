@@ -1,4 +1,4 @@
-import type { JsonObject } from "../schema/crypto.types";
+import type { JsonObject } from "../common.types";
 import { collapseTombstonesCore, computeEntityDiffsCore } from "./diff.core";
 import type { DiffOp } from "./diff.types";
 

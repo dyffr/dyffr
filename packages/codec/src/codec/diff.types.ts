@@ -1,4 +1,4 @@
-import type { JsonObject, JsonValue } from "../schema/crypto.types";
+import type { JsonObject, JsonValue } from "../common.types";
 
 export type DiffOp =
   | { readonly kind: "add"; readonly key: string; readonly attrs: JsonObject }

@@ -1,4 +1,5 @@
-import type { CryptoProvider, EntityRecord, JsonObject } from "./crypto.types";
+import type { EntityRecord, JsonObject } from "../common.types";
+import type { CryptoProvider } from "./crypto.types";
 import type { CompiledEntityPolicy } from "./policy.types";
 import { projectCasCore, projectPredCore, projectRenderCore, projectSyncCore, redactSecretsCore } from "./projections.core";
 

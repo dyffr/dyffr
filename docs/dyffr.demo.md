@@ -39,7 +39,10 @@ const UpdateOrderArgs = z.object({
 // 3. App Definition (4 orthogonal axes enforced by SDK)
 const app = dyffr
   .app({ name: "shop", version: 1, store: Store.auto("shop") })
-  .authz(async (ctx) => ({ principal: ctx.staffId, scope: ctx.warehouseRole }))
+  .authz(async (ctx) => ({
+    principal: ctx.headers["x-staff-id"] ?? "staff-default",
+    scope: ctx.headers["x-warehouse-role"] ?? "fulfillment",
+  }))
   .entity(OrderPolicy)
 
   .query("orders", {

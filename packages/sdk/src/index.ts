@@ -1,5 +1,6 @@
 export { UnimplementedError } from "@dyffr/codec";
-export { dyffr, executeMutatePipeline, executeQueryPipeline } from "./app.wire";
+export { dyffr } from "./app.wire";
+export { executeMutatePipeline, executeQueryPipeline } from "./pipeline.wire";
 export type {
   AppBuilderConfig,
   DriverFetchParams,

@@ -1,5 +1,5 @@
+import type { JsonValue } from "../common.types";
 import { UnimplementedError } from "../errors.types";
-import type { JsonValue } from "../schema/crypto.types";
 
 export function encodeCanonicalCborCore(_value: JsonValue): Uint8Array {
   throw new UnimplementedError("encodeCanonicalCbor");

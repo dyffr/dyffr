@@ -1,5 +1,5 @@
 import type { DiffOp } from "../codec/diff.types";
-import type { JsonObject } from "../schema/crypto.types";
+import type { JsonObject } from "../common.types";
 
 export type FrameKind = "snapshot" | "delta" | "unchanged" | "plan";
 

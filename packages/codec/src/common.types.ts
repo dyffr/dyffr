@@ -1,0 +1,22 @@
+export type ProtocolVersion = 1;
+
+export type JsonPrimitive = string | number | boolean | null;
+
+export type JsonValue = JsonPrimitive | readonly JsonValue[] | { readonly [key: string]: JsonValue };
+
+export type JsonObject = { readonly [key: string]: JsonValue };
+
+export type EntityValue = JsonValue | undefined;
+
+export type EntityRecord = { readonly [key: string]: EntityValue };
+
+export interface AuthzIdentity {
+  readonly principal: string;
+  readonly scope: string | readonly string[];
+}
+
+export interface PriorityRankRule {
+  readonly path: string;
+  readonly map: Readonly<Record<string, number>>;
+  readonly defaultRank?: number | undefined;
+}

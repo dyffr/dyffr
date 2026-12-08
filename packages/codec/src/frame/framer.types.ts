@@ -1,4 +1,5 @@
-import type { Blake3Hasher, CryptoProvider, EntityRecord, JsonObject, ProtocolVersion } from "../schema/crypto.types";
+import type { EntityRecord, JsonObject, ProtocolVersion } from "../common.types";
+import type { Blake3Hasher, CryptoProvider } from "../schema/crypto.types";
 import type { CompiledEntityPolicy } from "../schema/policy.types";
 import type { FrameJsonEnvelope, FrameKind, PrecondStatus } from "./json.types";
 import type { FieldsRegistry, ParsedToken, ViewSig } from "./token.types";

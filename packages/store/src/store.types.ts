@@ -33,6 +33,7 @@ export interface IntentRecord {
   readonly leaseExpiresAtMs: number;
   readonly resultFrameText?: string | undefined;
   readonly resultFrameJson?: string | undefined;
+  readonly resultToken?: string | null | undefined;
   readonly errorCode?: string | undefined;
   readonly errorMessage?: string | undefined;
   readonly errorRetryable?: boolean | undefined;
@@ -43,6 +44,7 @@ export interface IntentFinalizeUpdate {
   readonly status: "COMMITTED" | "ABORTED" | "EXPIRED_AMBIGUOUS";
   readonly resultFrameText?: string | undefined;
   readonly resultFrameJson?: string | undefined;
+  readonly resultToken?: string | null | undefined;
   readonly errorCode?: string | undefined;
   readonly errorMessage?: string | undefined;
   readonly errorRetryable?: boolean | undefined;
@@ -87,4 +89,10 @@ export interface MemoryStoreOptions {
   readonly binName?: string | undefined;
   readonly crypto?: CryptoProvider | undefined;
   readonly withIntents?: boolean | undefined;
+}
+
+export interface MemoryBaselineStoreState {
+  readonly maxEntriesPerScope: number;
+  readonly baselines: Map<string, Map<string, BaselineEntry>>;
+  readonly scopeMeta: Map<string, ScopeMetadata>;
 }

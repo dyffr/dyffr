@@ -1,5 +1,5 @@
-import type { EntityRecord } from "./crypto.types";
-import { classifyPathCore, exportPolicyIrCore, importPolicyIrCore } from "./policy.core";
+import type { EntityRecord } from "../common.types";
+import { bindEntityPolicyCore, classifyPathCore, exportPolicyIrCore, importPolicyIrCore } from "./policy.core";
 import type { CompiledEntityPolicy, EntityPolicyConfig, EntityPolicyIr, FieldClass } from "./policy.types";
 
 export function bindEntityPolicy<TEntity extends EntityRecord>(
@@ -7,28 +7,7 @@ export function bindEntityPolicy<TEntity extends EntityRecord>(
   config: EntityPolicyConfig<TEntity>,
   knownPaths?: readonly string[],
 ): CompiledEntityPolicy<TEntity> {
-  const fieldClasses: Record<string, FieldClass> = { [config.key]: "key" };
-  const classLists: readonly (readonly [readonly string[] | undefined, FieldClass])[] = [
-    [config.identity, "identity"],
-    [config.volatile, "volatile"],
-    [config.writableVolatile, "volatile"],
-    [config.secret, "secret"],
-    [config.noise, "noise"],
-  ];
-  for (const [paths, fieldClass] of classLists) {
-    for (const path of paths ?? []) fieldClasses[path] = fieldClass;
-  }
-  return {
-    name,
-    keyField: config.key,
-    config,
-    knownPaths: knownPaths ?? [],
-    fieldClasses,
-    writableVolatile: config.writableVolatile ?? [],
-    keyedMaps: config.keyedMaps ?? {},
-    isClosedSchema: knownPaths !== undefined,
-    priorityRanks: config.priorityRanks ?? [],
-  };
+  return bindEntityPolicyCore(name, config, knownPaths);
 }
 
 export function exportPolicyIr<TEntity extends EntityRecord>(policy: CompiledEntityPolicy<TEntity>): EntityPolicyIr {

@@ -16,6 +16,16 @@ export {
   toBase64UrlPrefix,
 } from "./codec/hash.wire";
 export { WIRE_PREFIX_CHARS } from "./codec/hash.types";
+export type {
+  AuthzIdentity,
+  EntityRecord,
+  EntityValue,
+  JsonObject,
+  JsonPrimitive,
+  JsonValue,
+  PriorityRankRule,
+  ProtocolVersion,
+} from "./common.types";
 export { CodecError, type CodecErrorCode, DyffrDomainError, UnimplementedError } from "./errors.types";
 export type {
   AmbiguousFrameResult,
@@ -41,24 +51,15 @@ export {
   type ViewSigErrorCode,
 } from "./frame/token.types";
 export { decodeFieldsTag, encodeFieldsTag, formatToken, formatViewSig, parseToken, parseViewSig } from "./frame/token.wire";
-export type {
-  AuthzIdentity,
-  Blake3Hasher,
-  CryptoProvider,
-  EntityRecord,
-  EntityValue,
-  JsonObject,
-  JsonPrimitive,
-  JsonValue,
-  PriorityRankRule,
-  ProtocolVersion,
-} from "./schema/crypto.types";
+export type { Blake3Hasher, CryptoProvider } from "./schema/crypto.types";
 export type { CompiledEntityPolicy, EntityPolicyConfig, EntityPolicyIr, FieldClass } from "./schema/policy.types";
 export { bindEntityPolicy, classifyPath, exportPolicyIr, importPolicyIr } from "./schema/policy.wire";
 export { projectCas, projectPred, projectRender, projectSync, redactSecrets } from "./schema/projections.wire";
 export { extractJsonSchema, validateWithSchema } from "./schema/standard.wire";
 export type {
   JsonSchemaObject,
+  LooseStandardJsonSchemaHooks,
+  StandardJsonSchemaHooks,
   JsonSchemaProperty,
   JsonSchemaSpec,
   SchemaSource,
