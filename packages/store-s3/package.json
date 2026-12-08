@@ -7,8 +7,7 @@
   "files": ["dist"],
   "dependencies": {
     "@dyffr/codec": "workspace:*",
-    "@dyffr/store": "workspace:*",
-    "@dyffr/viewsig": "workspace:*"
+    "@dyffr/store": "workspace:*"
   },
   "exports": {
     ".": {

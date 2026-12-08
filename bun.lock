@@ -93,7 +93,6 @@
       "dependencies": {
         "@dyffr/codec": "workspace:*",
         "@dyffr/store": "workspace:*",
-        "@dyffr/viewsig": "workspace:*",
       },
     },
     "packages/store-s3": {
@@ -102,7 +101,6 @@
       "dependencies": {
         "@dyffr/codec": "workspace:*",
         "@dyffr/store": "workspace:*",
-        "@dyffr/viewsig": "workspace:*",
       },
     },
     "packages/viewsig": {

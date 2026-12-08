@@ -1,6 +1,5 @@
 import { type CryptoProvider, type ProtocolVersion, UnimplementedError } from "@dyffr/codec";
 import type { StoreBundle } from "@dyffr/store";
-import type { ScopeMetadata } from "@dyffr/viewsig";
 
 export interface RedisStoreOptions {
   readonly url?: string | undefined;
@@ -8,7 +7,16 @@ export interface RedisStoreOptions {
   readonly ttlSeconds?: number | undefined;
   readonly protocolVer?: ProtocolVersion | undefined;
   readonly crypto?: CryptoProvider | undefined;
-  readonly defaultScopeMeta?: ScopeMetadata | undefined;
+}
+
+export function buildRedisKey(
+  _prefix: string,
+  _ver: ProtocolVersion,
+  _kind: "scope" | "state" | "intent",
+  _scope: string,
+  _subKey?: string,
+): string {
+  throw new UnimplementedError("buildRedisKey");
 }
 
 export function createRedisStore(_options?: RedisStoreOptions): StoreBundle {

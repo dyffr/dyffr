@@ -27,16 +27,19 @@ export interface DriverMutateParams<TArgs extends EntityRecord = EntityRecord> {
   readonly expectedCas: string | null;
 }
 
+export interface DriverReadHooks<TEntity extends EntityRecord = EntityRecord> {
+  readonly fetchBaseline?: ((ver: ProtocolVersion, scope: string, stateDigest: string) => Promise<readonly TEntity[] | null>) | undefined;
+  readonly assertVisibility?: ((scope: string, viewSig: ViewSig | null, targetKeys: readonly string[]) => Promise<boolean>) | undefined;
+  readonly resolveScopeMeta?: ((scope: string) => Promise<ScopeMetadata | null>) | undefined;
+}
+
 export interface DyffrDriver<
   TEntity extends EntityRecord = EntityRecord,
   TFilters extends EntityRecord = EntityRecord,
   TArgs extends EntityRecord = EntityRecord,
-> {
+> extends DriverReadHooks<TEntity> {
   readonly resolveAuthz: () => Promise<AuthzIdentity>;
   readonly fetch: (params: DriverFetchParams<TFilters>) => Promise<DriverFetchResult<TEntity>>;
-  readonly fetchBaseline?: ((ver: ProtocolVersion, scope: string, stateDigest: string) => Promise<readonly TEntity[] | null>) | undefined;
-  readonly assertVisibility?: ((scope: string, viewSig: ViewSig | null, targetKeys: readonly string[]) => Promise<boolean>) | undefined;
-  readonly resolveScopeMeta?: ((scope: string) => Promise<ScopeMetadata | null>) | undefined;
   readonly mutate?: ((params: DriverMutateParams<TArgs>) => Promise<MutateOutcome>) | undefined;
   readonly reconcile?: ((opId: string) => Promise<DriverSnapshot<TEntity> | null>) | undefined;
 }

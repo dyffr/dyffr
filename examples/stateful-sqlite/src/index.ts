@@ -33,7 +33,12 @@ export function createStatefulSqliteApp(_dbPath = ":memory:"): TransportApp {
       {
         name: "tasks",
         kind: "query",
-        inputSchema: { type: "object", properties: {} },
+        inputSchema: {
+          type: "object",
+          properties: {
+            state: { type: "string", enum: ["open", "done"] },
+          },
+        },
         requireOpId: false,
         argKeys: ["state"],
       },

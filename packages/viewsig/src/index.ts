@@ -1,4 +1,11 @@
-export { type JsonObject, type JsonSchemaObject, type ProtocolVersion, UnimplementedError } from "@dyffr/codec";
+export {
+  type JsonObject,
+  type JsonSchemaObject,
+  matchesDigestPrefix,
+  type ProtocolVersion,
+  UnimplementedError,
+  WIRE_PREFIX_CHARS,
+} from "@dyffr/codec";
 export { assertScopeCompatible, assertVisible, type ScopeMetadata, type ScopeValidationInput, type VisibilityCheckInput } from "./occ";
 export {
   decodeFieldsTag,

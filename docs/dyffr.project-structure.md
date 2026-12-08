@@ -33,17 +33,22 @@ dyffr/
 │   ├── dyffr.architecture.md         # Canonical v1 protocol & kernel spec
 │   ├── dyffr.project-structure.md    # Monorepo layout & DAG spec
 │   └── dyffr.demo.md                 # E2E shop CLI + MCP reference walkthrough
+├── spec/                             # Language-neutral protocol IR & conformance suite (polyglot SDK contract)
+│   └── v1/
+│       ├── policy.schema.json        # EntityPolicyIr JSON Schema
+│       └── vectors/                  # Golden CBOR, .bin, ViewSig, Merkle, diff, CEL, Redis/S3 fixtures
+├── core/                             # Shared Rust pure-core workspace (dyffr-core + dyffr-ffi C-ABI/WASM for Python/Rust/Go)
 │
 ├── packages/
 │   ├── codec/                        # @dyffr/codec — Pure 0-I/O projections, CBOR, diff, framer
 │   │   ├── package.json
 │   │   ├── src/
-│   │   │   ├── index.ts              # createCodec() (hashState/tryFrameUnchanged/frame), computeScope(), BaselineCache, MemoryBaselineRing, TokenData/ViewSigData DTOs
+│   │   │   ├── index.ts              # createCodec() (hashState/tryFrameUnchanged/frame/framePlan/slice), computeScope(), BaselineCache, MemoryBaselineRing, ViewSig/ParsedToken
 │   │   │   ├── cache/
 │   │   │   │   └── ring.ts           # BaselineCache interface + MemoryBaselineRing
 │   │   │   ├── schema/
 │   │   │   │   ├── policy.ts         # Sparse FieldClass overlay, wildcards, keyedMaps
-│   │   │   │   ├── standard.ts       # @standard-schema/spec & Zod adapter + JSON Schema gen
+│   │   │   │   ├── standard.ts       # JSON Schema Draft 2020-12 IR + @standard-schema/spec adapter
 │   │   │   │   ├── projections.ts    # π_sync, π_pred, π_cas, π_render extractors
 │   │   │   │   └── crypto.ts         # CryptoProvider interface (HMAC/versionId injection)
 │   │   │   ├── codec/
@@ -52,7 +57,8 @@ dyffr/
 │   │   │   │   └── diff.ts           # RFC 6901 JSON-Pointer diff + prefix collapse (>=16)
 │   │   │   └── frame/
 │   │   │       ├── framer.ts         # View slicer (priority/key, --budget, sigils >,<,...,!big)
-│   │   │       └── json.ts           # Discriminated FrameResult.json envelope
+│   │   │       ├── json.ts           # Discriminated FrameResult.json envelope
+│   │   │       └── token.ts          # Full + bare Delta parser; POSIX-safe f/d/a/c/h comma tags
 │   │   └── tests/
 │   │       ├── codec.test.ts         # CBOR (-0.0, NaN, NFC), % escape, pure 0-I/O boundary check
 │   │       └── sync.test.ts          # Truncation reveal/hide, field widening, 0.7 cap, drift re-anchor
@@ -61,7 +67,7 @@ dyffr/
 │   │   ├── package.json
 │   │   ├── src/
 │   │   │   ├── index.ts              # parseToken(), formatViewSig(), assertVisible(), ViewSigError, FieldsRegistry
-│   │   │   ├── token.ts              # Full + bare Delta parser; POSIX-safe f/d/a/c/h comma tags
+│   │   │   ├── token.ts              # Re-exports ViewSig & token codecs from @dyffr/codec
 │   │   │   ├── occ.ts                # ScopeMetadata check + (AfterKey, CutKey] window visibility
 │   │   │   └── transport.ts          # Pure TransportApp & TransportOutcome contracts + capability flags
 │   │   └── tests/
@@ -77,9 +83,9 @@ dyffr/
 │   ├── store/                        # @dyffr/store — Optional BaselineStore polyfill + default CryptoProvider
 │   │   ├── package.json
 │   │   ├── src/
-│   │   │   ├── index.ts              # Store interface, .bin ("DYFR" v1), scope.json (known_fields)
+│   │   │   ├── index.ts              # Store interface, .bin ("DYFR"/"DYFI" v1), scope.json (known_fields)
 │   │   │   ├── fs.ts                 # Local FS (0700/0600, O_EXCL+rename, verify-on-read)
-│   │   │   ├── secrets.ts            # Local 0600 $XDG_STATE_HOME CryptoProvider fallback
+│   │   │   ├── secrets.ts            # Local 0600 $XDG_STATE_HOME CryptoProvider + formatSecretHmac
 │   │   │   ├── lock.ts               # POSIX flock via bun:ffi (OS-branched libc suffix)
 │   │   │   └── memory.ts             # Ephemeral store for deterministic unit tests
 │   │   └── tests/
@@ -103,7 +109,7 @@ dyffr/
 │   │   ├── package.json
 │   │   ├── src/
 │   │   │   ├── index.ts              # Public API: dyffr.app(), dyffr.bind(), Store.auto()
-│   │   │   ├── driver.ts             # DyffrDriver (resolveAuthz, fetch, fetchBaseline?, assertVisibility?, resolveScopeMeta?, mutate?, reconcile?)
+│   │   │   ├── driver.ts             # DriverReadHooks + DyffrDriver
 │   │   │   └── pipeline.ts           # Capability-gated (View, Baseline, Intent, Gate) runner
 │   │   └── tests/
 │   │       └── sdk.test.ts           # Full facade integration + ifNoneMatchCas fast path
@@ -183,7 +189,7 @@ Strict acyclic graph. `@dyffr/codec` and `@dyffr/viewsig` are decoupled pure cor
 (@dyffr/cli, @dyffr/mcp ──▶ @dyffr/viewsig; @dyffr/merkle ──▶ @dyffr/codec;
  @dyffr/store ──▶ @dyffr/viewsig, @dyffr/codec;
  @dyffr/wal, @dyffr/gate ──▶ @dyffr/store, @dyffr/viewsig, @dyffr/codec;
- @dyffr/store-s3, @dyffr/store-redis ──▶ @dyffr/store, @dyffr/codec, @dyffr/viewsig;
+ @dyffr/store-s3, @dyffr/store-redis ──▶ @dyffr/store, @dyffr/codec;
  examples/stateful-sqlite ──▶ @dyffr/codec, @dyffr/viewsig, @dyffr/cli, @dyffr/mcp)
 ```
 

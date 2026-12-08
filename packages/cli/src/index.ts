@@ -4,6 +4,7 @@ export interface ServeCliOptions {
   readonly argv?: readonly string[] | undefined;
   readonly isTty?: boolean | undefined;
   readonly authHeader?: string | undefined;
+  readonly headers?: Readonly<Record<string, string>> | undefined;
   readonly traceParent?: string | undefined;
 }
 

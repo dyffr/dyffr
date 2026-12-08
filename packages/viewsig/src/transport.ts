@@ -75,6 +75,7 @@ export interface TransportInvocationInput {
   readonly sync: AxisFlags;
   readonly traceId: string;
   readonly authHeader?: string | undefined;
+  readonly headers?: Readonly<Record<string, string>> | undefined;
 }
 
 export interface TransportInvocationResult {

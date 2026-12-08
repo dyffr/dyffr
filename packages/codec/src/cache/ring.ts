@@ -2,7 +2,7 @@ import { UnimplementedError } from "../errors";
 import type { EntityRecord, ProtocolVersion } from "../schema/crypto";
 
 export interface BaselineCache<TEntity extends EntityRecord = EntityRecord> {
-  get(ver: ProtocolVersion, scope: string, state: string): readonly TEntity[] | null;
+  get(ver: ProtocolVersion, scopeOrPrefix: string, stateOrPrefix: string): readonly TEntity[] | null;
   put(ver: ProtocolVersion, scope: string, state: string, entities: readonly TEntity[]): void;
 }
 
@@ -17,7 +17,7 @@ export class MemoryBaselineRing<TEntity extends EntityRecord = EntityRecord> imp
     this.maxEntriesPerScope = options?.maxEntriesPerScope ?? 8;
   }
 
-  public get(_ver: ProtocolVersion, _scope: string, _state: string): readonly TEntity[] | null {
+  public get(_ver: ProtocolVersion, _scopeOrPrefix: string, _stateOrPrefix: string): readonly TEntity[] | null {
     throw new UnimplementedError("MemoryBaselineRing.get");
   }
 

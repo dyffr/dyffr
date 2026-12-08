@@ -1,9 +1,13 @@
-import { type AxisFlags, type JsonObject, type ProtocolVersion, UnimplementedError } from "@dyffr/viewsig";
+import { type AxisFlags, type JsonObject, type ProtocolVersion, UnimplementedError, type ViewSig } from "@dyffr/viewsig";
 import type { McpToolCallResult } from "./mapper";
 
 export interface McpClientProxyOptions {
   readonly keyField?: string | undefined;
   readonly protocolVer?: ProtocolVersion | undefined;
+  readonly applyFrame?:
+    | ((prev: ReadonlyMap<string, JsonObject>, frameText: string, keyField: string) => ReadonlyMap<string, JsonObject>)
+    | undefined;
+  readonly computeAttestation?: ((entities: readonly JsonObject[], keyField: string, viewSig: ViewSig | null) => string) | undefined;
   readonly callTool: (name: string, args: JsonObject) => Promise<McpToolCallResult>;
 }
 

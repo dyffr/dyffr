@@ -48,6 +48,11 @@ export const shopApp: SdkApp = dyffr
     readScope: "orders",
     writeScope: (a) => ({ status: a.status }),
     targetKey: (a) => a.id,
+    requiredFields: (a) => [
+      ...(a.status !== undefined ? ["status"] : []),
+      ...(a.addSku !== undefined || a.qty !== undefined ? ["items"] : []),
+      ...(a.city !== undefined ? ["ship"] : []),
+    ],
     requireOpId: true,
     run: async ({ args, cas, opId }) => api.patchOrder(args.id, args, { ifMatch: cas, idempotencyKey: opId }),
     reconcile: async ({ opId }) => {

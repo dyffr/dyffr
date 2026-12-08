@@ -41,7 +41,14 @@ export type CelAstNode =
       readonly left: CelAstNode;
       readonly right: CelAstNode;
     }
-  | { readonly kind: "call"; readonly fn: "size" | "has" | "exists" | "all"; readonly args: readonly CelAstNode[] };
+  | { readonly kind: "call"; readonly fn: "size" | "has"; readonly args: readonly CelAstNode[] }
+  | {
+      readonly kind: "comprehension";
+      readonly op: "exists" | "all";
+      readonly target: CelAstNode;
+      readonly iterVar: string;
+      readonly predicate: CelAstNode;
+    };
 
 export interface GateSnapshot<TEntity extends EntityRecord = EntityRecord> {
   readonly entities: readonly TEntity[];
@@ -72,7 +79,7 @@ export function parseCelSubset(_expr: string): CelAstNode {
   throw new UnimplementedError("parseCelSubset");
 }
 
-export function evaluateCelSubset(_ast: CelAstNode, _predEntity: JsonObject, _maxFuel?: number): boolean {
+export function evaluateCelSubset(_ast: CelAstNode, _context: JsonObject, _maxFuel?: number): boolean {
   throw new UnimplementedError("evaluateCelSubset");
 }
 

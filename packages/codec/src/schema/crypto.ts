@@ -16,8 +16,14 @@ export interface AuthzIdentity {
 }
 
 export interface CryptoProvider {
-  readonly hmac: (value: string) => string;
+  readonly hmac: (value: string, fieldPath?: string) => string;
   readonly versionId?: ((value: string) => string) | undefined;
 }
 
 export type Blake3Hasher = (data: Uint8Array) => Uint8Array;
+
+export interface PriorityRankRule {
+  readonly path: string;
+  readonly map: Readonly<Record<string, number>>;
+  readonly defaultRank?: number | undefined;
+}

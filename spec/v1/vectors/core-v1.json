@@ -1,0 +1,104 @@
+{
+  "version": 1,
+  "cbor": {
+    "valid": [
+      { "name": "zero", "input": 0, "hex": "00" },
+      { "name": "neg_zero_normalized", "input": -0.0, "hex": "00" },
+      { "name": "neg_one", "input": -1, "hex": "20" },
+      { "name": "float_half", "input": 1.5, "hex": "f93e00" },
+      { "name": "utf8_byte_key_order", "input": { "b": 1, "aa": 2 }, "hex": "a262616102616201" }
+    ],
+    "rejectNonFinite": ["NaN", "Infinity", "-Infinity"]
+  },
+  "percentEscape": [{ "raw": "etag:v1/a,b~c%20", "encoded": "etag%3Av1%2Fa%2Cb%7Ec%2520" }, { "raw": "ord 1", "encoded": "ord%201" }],
+  "fieldsBitset": {
+    "knownPaths": ["customer", "etaMin", "items", "status"],
+    "cases": [{ "selected": ["status", "items"], "tag": "fDA" }]
+  },
+  "tokens": {
+    "valid": [
+      {
+        "raw": "k7m2p9x1/m3b8x2v9:v1~fDA,aord-001,cord-002,h1",
+        "parsed": {
+          "scope": "k7m2p9x1",
+          "state": "m3b8x2v9",
+          "cas": "v1",
+          "viewSig": { "fieldsTag": "fDA", "afterKey": "ord-001", "cutKey": "ord-002", "hop": 1 }
+        }
+      },
+      {
+        "raw": "n8c4q2z0:v2",
+        "parsed": { "scope": null, "state": "n8c4q2z0", "cas": "v2", "viewSig": null }
+      },
+      {
+        "raw": "k7m2p9x1/m3b8x2v9:etag%3Av1%2Fa",
+        "parsed": { "scope": "k7m2p9x1", "state": "m3b8x2v9", "cas": "etag:v1/a", "viewSig": null }
+      }
+    ],
+    "invalidCodes": [{ "raw": "bad_no_colon", "code": "INVALID_TOKEN" }, { "raw": "k7m2p9x1/m3b8x2v9:v1~h-1", "code": "INVALID_VIEWSIG" }]
+  },
+  "storeKeys": {
+    "redis": [
+      {
+        "prefix": "dyffr",
+        "ver": 1,
+        "kind": "scope",
+        "scope": "k7m2p9x1abcdefgh123456",
+        "expected": "dyffr:v1:scope:k7m2p9x1abcdefgh123456"
+      },
+      {
+        "prefix": "dyffr",
+        "ver": 1,
+        "kind": "state",
+        "scope": "k7m2p9x1abcdefgh123456",
+        "subKey": "m3b8x2v9abcdefgh123456",
+        "expected": "dyffr:v1:state:k7m2p9x1abcdefgh123456:m3b8x2v9abcdefgh123456"
+      },
+      {
+        "prefix": "dyffr",
+        "ver": 1,
+        "kind": "intent",
+        "scope": "k7m2p9x1abcdefgh123456",
+        "subKey": "op-12",
+        "expected": "dyffr:v1:intent:k7m2p9x1abcdefgh123456:op-12"
+      }
+    ],
+    "s3": [
+      {
+        "prefix": "dyffr",
+        "ver": 1,
+        "scope": "k7m2p9x1abcdefgh123456",
+        "file": "scope.json",
+        "expected": "dyffr/states/1/k7m2p9x1abcdefgh123456/scope.json"
+      },
+      {
+        "prefix": "dyffr",
+        "ver": 1,
+        "scope": "k7m2p9x1abcdefgh123456",
+        "file": "m3b8x2v9abcdefgh123456.bin",
+        "expected": "dyffr/states/1/k7m2p9x1abcdefgh123456/m3b8x2v9abcdefgh123456.bin"
+      }
+    ]
+  },
+  "collapse": {
+    "threshold": 16,
+    "collapsesWhenZeroSurvivors": true,
+    "retainsIndividualsWhenSurvivorSharesPrefix": true
+  },
+  "cel": {
+    "maxFuel": 1000,
+    "cases": [
+      { "expr": "etaMin <= 15", "context": { "etaMin": 12 }, "expected": true },
+      {
+        "expr": "entities.all(e, e.etaMin <= 15)",
+        "context": { "entities": [{ "etaMin": 10 }, { "etaMin": 20 }] },
+        "expected": false
+      },
+      {
+        "expr": "items.exists(i, i.qty > 1)",
+        "context": { "items": [{ "qty": 1 }, { "qty": 2 }] },
+        "expected": true
+      }
+    ]
+  }
+}

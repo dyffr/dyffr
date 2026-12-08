@@ -8,25 +8,42 @@ export {
   computeScope,
   computeStateDigest,
   defaultBlake3Hasher,
+  matchesDigestPrefix,
   percentDecodeTokenPart,
   percentEncodeTokenPart,
   toBase64UrlPrefix,
+  WIRE_PREFIX_CHARS,
 } from "./codec/hash";
 export { CodecError, type CodecErrorCode, DyffrDomainError, UnimplementedError } from "./errors";
 export {
+  type AmbiguousFrameResult,
   type CodecInstance,
   type CodecOptions,
   createCodec,
   type FrameCurrInput,
   type FrameInput,
+  type FramePlanInput,
   type FramePrevInput,
   type FrameResult,
-  type TokenData,
+  formatAmbiguousFrame,
+  type SliceInput,
   type TryUnchangedInput,
   type ViewOptions,
-  type ViewSigData,
 } from "./frame/framer";
 export { buildFrameJson, type FrameBoundary, type FrameJsonEnvelope, type FrameKind, type PrecondStatus } from "./frame/json";
+export {
+  decodeFieldsTag,
+  encodeFieldsTag,
+  type FieldsRegistry,
+  formatToken,
+  formatViewSig,
+  type ParsedToken,
+  parseToken,
+  parseViewSig,
+  type ViewSig,
+  ViewSigError,
+  type ViewSigErrorCode,
+} from "./frame/token";
 export type {
   AuthzIdentity,
   Blake3Hasher,
@@ -36,14 +53,26 @@ export type {
   JsonObject,
   JsonPrimitive,
   JsonValue,
+  PriorityRankRule,
   ProtocolVersion,
 } from "./schema/crypto";
-export { bindEntityPolicy, classifyPath, type CompiledEntityPolicy, type EntityPolicyConfig, type FieldClass } from "./schema/policy";
+export {
+  bindEntityPolicy,
+  classifyPath,
+  type CompiledEntityPolicy,
+  type EntityPolicyConfig,
+  type EntityPolicyIr,
+  exportPolicyIr,
+  type FieldClass,
+  importPolicyIr,
+} from "./schema/policy";
 export { projectCas, projectPred, projectRender, projectSync, redactSecrets } from "./schema/projections";
 export {
   extractJsonSchema,
   type JsonSchemaObject,
   type JsonSchemaProperty,
+  type JsonSchemaSpec,
+  type SchemaSource,
   type StandardSchemaIssue,
   type StandardSchemaLike,
   type StandardSchemaPathSegment,

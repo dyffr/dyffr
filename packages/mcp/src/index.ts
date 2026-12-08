@@ -6,6 +6,7 @@ export interface ServeMcpOptions {
   readonly hostname?: string | undefined;
   readonly path?: string | undefined;
   readonly authHeader?: string | undefined;
+  readonly headers?: Readonly<Record<string, string>> | undefined;
 }
 
 export function serveMcp(_app: TransportApp, _options?: ServeMcpOptions): Promise<void> {
@@ -15,9 +16,13 @@ export function serveMcp(_app: TransportApp, _options?: ServeMcpOptions): Promis
 export { createMcpClientProxy, type McpClientProxy, type McpClientProxyOptions } from "./client-proxy";
 export { type McpHttpOptions, type McpHttpServerHandle, serveMcpHttp } from "./http";
 export {
+  formatLogNotification,
   formatProgressNotification,
+  formatResourceUpdatedNotification,
   mapOutcomeToMcp,
+  type McpLogNotification,
   type McpProgressNotification,
+  type McpResourceUpdatedNotification,
   type McpTextContent,
   type McpToolCallMeta,
   type McpToolCallResult,

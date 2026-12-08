@@ -34,10 +34,11 @@ export interface WalRunParams {
   readonly store: IntentStore;
   readonly scope: string;
   readonly opId: string;
-  readonly expectedCas: string;
+  readonly expectedCas: string | null;
   readonly execute: () => Promise<MutateOutcome>;
   readonly reconcile: (opId: string) => Promise<MutateOutcome | null>;
   readonly renderCommitted: (outcome: Extract<MutateOutcome, { readonly kind: "committed" }>) => Promise<WalRenderResult>;
+  readonly renderConflict?: ((outcome: Extract<MutateOutcome, { readonly kind: "cas_conflict" }>) => Promise<WalRenderResult>) | undefined;
 }
 
 export type WalRunResult =
@@ -48,7 +49,14 @@ export type WalRunResult =
       readonly token: string | null;
       readonly replayed: boolean;
     }
-  | { readonly status: "cas_conflict"; readonly actualCas?: string | undefined; readonly entities?: readonly EntityRecord[] | undefined }
+  | {
+      readonly status: "cas_conflict";
+      readonly actualCas?: string | undefined;
+      readonly entities?: readonly EntityRecord[] | undefined;
+      readonly text?: string | undefined;
+      readonly json?: string | undefined;
+      readonly token?: string | null | undefined;
+    }
   | { readonly status: "rejected"; readonly code: string; readonly message: string; readonly retryable: boolean }
   | { readonly status: "ambiguous"; readonly opId: string; readonly message: string; readonly lastRecord?: IntentRecord | undefined };
 

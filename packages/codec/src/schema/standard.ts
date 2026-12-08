@@ -1,5 +1,5 @@
 import { UnimplementedError } from "../errors";
-import type { JsonValue } from "./crypto";
+import type { JsonObject, JsonValue } from "./crypto";
 
 export interface StandardSchemaPathSegment {
   readonly key: PropertyKey;
@@ -20,6 +20,7 @@ export interface StandardSchemaLike<TOutput> {
     readonly vendor: string;
     readonly validate: (value: JsonValue) => StandardSchemaResult<TOutput> | Promise<StandardSchemaResult<TOutput>>;
   };
+  readonly jsonSchema?: JsonSchemaObject | undefined;
 }
 
 export interface JsonSchemaProperty {
@@ -33,19 +34,23 @@ export interface JsonSchemaProperty {
 }
 
 export interface JsonSchemaObject {
+  readonly $schema?: string | undefined;
   readonly type: "object";
   readonly properties: Readonly<Record<string, JsonSchemaProperty>>;
   readonly required?: readonly string[] | undefined;
   readonly additionalProperties?: boolean | undefined;
 }
 
-export function extractJsonSchema<TOutput>(_schema: StandardSchemaLike<TOutput>): JsonSchemaObject {
+export type JsonSchemaSpec<TOutput = JsonObject> = JsonSchemaObject & {
+  readonly _output?: TOutput | undefined;
+};
+
+export type SchemaSource<TOutput = JsonObject> = StandardSchemaLike<TOutput> | JsonSchemaSpec<TOutput>;
+
+export function extractJsonSchema<TOutput>(_schema: SchemaSource<TOutput>): JsonSchemaObject {
   throw new UnimplementedError("extractJsonSchema");
 }
 
-export function validateWithSchema<TOutput>(
-  _schema: StandardSchemaLike<TOutput>,
-  _input: JsonValue,
-): Promise<StandardSchemaResult<TOutput>> {
+export function validateWithSchema<TOutput>(_schema: SchemaSource<TOutput>, _input: JsonValue): Promise<StandardSchemaResult<TOutput>> {
   throw new UnimplementedError("validateWithSchema");
 }

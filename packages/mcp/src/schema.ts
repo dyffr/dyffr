@@ -27,7 +27,7 @@ export interface ExtractedMcpArgs {
   readonly sync: AxisFlags;
 }
 
-export function buildMcpTools(_app: TransportApp, _capabilities: TransportCapabilities): readonly McpToolDefinition[] {
+export function buildMcpTools(_app: TransportApp): readonly McpToolDefinition[] {
   throw new UnimplementedError("buildMcpTools");
 }
 

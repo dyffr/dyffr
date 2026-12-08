@@ -15,7 +15,7 @@ export class MemoryBaselineStore implements BaselineStore {
     this.maxEntriesPerScope = maxEntriesPerScope;
   }
 
-  public getBaseline(_ver: ProtocolVersion, _scope: string, _stateOrPrefix: string): Promise<BaselineEntry | null> {
+  public getBaseline(_ver: ProtocolVersion, _scopeOrPrefix: string, _stateOrPrefix: string): Promise<BaselineEntry | null> {
     throw new UnimplementedError("MemoryBaselineStore.getBaseline");
   }
 
