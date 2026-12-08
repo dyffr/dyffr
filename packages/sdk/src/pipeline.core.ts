@@ -1,5 +1,10 @@
-import { type EntityRecord, UnimplementedError } from "@dyffr/codec";
-import type { TransportInvocationInput, TransportInvocationResult, TransportProgressEvent } from "@dyffr/viewsig";
+import {
+  type EntityRecord,
+  type TransportInvocationInput,
+  type TransportInvocationResult,
+  type TransportProgressEvent,
+  UnimplementedError,
+} from "@dyffr/contracts";
 import type { MutateHandlerDef, PipelineContext, QueryHandlerDef, RegisteredQueryAccessor } from "./sdk.types";
 
 export function executeQueryPipelineCore<TEntity extends EntityRecord, TFilters extends EntityRecord>(

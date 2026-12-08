@@ -1,21 +1,10 @@
-import type { FieldsRegistry, JsonValue } from "@dyffr/codec";
-
-export interface ScopeMetadata {
-  readonly scope: string;
-  readonly command: string;
-  readonly canonical_filters: JsonValue;
-  readonly authz_identity: string;
-  readonly schema_hash: string;
-  readonly known_fields?: Readonly<Record<string, readonly string[]>> | undefined;
-}
+import type { FieldsLookup, JsonValue, ScopeMetadata } from "@dyffr/contracts";
 
 export interface VisibilityCheckInput {
   readonly targetKey: string;
   readonly requiredFields?: readonly string[] | undefined;
-  readonly fieldsRegistry?: FieldsRegistry | undefined;
-  readonly knownFields?: Readonly<Record<string, readonly string[]>> | undefined;
-  readonly targetInWindow?: boolean | undefined;
-  readonly inWindow?: ((afterKey: string | undefined, cutKey: string | undefined) => boolean) | undefined;
+  readonly fieldsRegistry?: FieldsLookup | undefined;
+  readonly inWindow?: boolean | ((afterKey: string | undefined, cutKey: string | undefined) => boolean) | undefined;
 }
 
 export interface ScopeValidationInput {

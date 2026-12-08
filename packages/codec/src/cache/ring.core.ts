@@ -1,5 +1,4 @@
-import type { EntityRecord, ProtocolVersion } from "../common.types";
-import { UnimplementedError } from "../errors.types";
+import { type EntityRecord, type ProtocolVersion, UnimplementedError } from "@dyffr/contracts";
 import type { MemoryBaselineRingState } from "./ring.types";
 
 export function createRingStateCore<TEntity extends EntityRecord>(maxEntriesPerScope: number): MemoryBaselineRingState<TEntity> {

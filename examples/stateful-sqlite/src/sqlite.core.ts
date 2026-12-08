@@ -1,14 +1,15 @@
-import { UnimplementedError } from "@dyffr/codec";
-import type { TransportInvocationInput, TransportInvocationResult } from "@dyffr/viewsig";
+import type { CodecInstance } from "@dyffr/codec";
+import { type BaselineCache, type TransportInvocationInput, type TransportInvocationResult, UnimplementedError } from "@dyffr/contracts";
+import type { SqliteTask } from "./sqlite.types";
 
 export function sqliteHmac(_value: string): string {
   throw new UnimplementedError("stateful-sqlite.hmac");
 }
 
 export function sqliteInvoke(
-  policyName: string,
-  maxEntriesPerScope: number,
+  codec: CodecInstance<SqliteTask>,
+  _ring: BaselineCache<SqliteTask>,
   _input: TransportInvocationInput,
 ): Promise<TransportInvocationResult> {
-  throw new UnimplementedError(`stateful-sqlite.invoke(${policyName}:${maxEntriesPerScope})`);
+  throw new UnimplementedError(`stateful-sqlite.invoke(${codec.policy.name})`);
 }

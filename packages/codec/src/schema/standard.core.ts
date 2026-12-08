@@ -1,6 +1,4 @@
-import type { JsonValue } from "../common.types";
-import { UnimplementedError } from "../errors.types";
-import type { JsonSchemaObject, SchemaSource, StandardSchemaResult } from "./standard.types";
+import { type JsonSchemaObject, type JsonValue, type SchemaSource, type StandardSchemaResult, UnimplementedError } from "@dyffr/contracts";
 
 export function extractJsonSchemaCore<TOutput>(_schema: SchemaSource<TOutput>): JsonSchemaObject {
   throw new UnimplementedError("extractJsonSchema");

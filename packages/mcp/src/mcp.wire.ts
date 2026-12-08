@@ -1,4 +1,4 @@
-import type { JsonObject, TransportApp, TransportCapabilities, TransportInvocationResult, TransportProgressEvent } from "@dyffr/viewsig";
+import type { JsonObject, TransportApp, TransportCapabilities, TransportInvocationResult, TransportProgressEvent } from "@dyffr/contracts";
 import { createMcpClientProxyCore } from "./client-proxy.core";
 import { serveMcpHttpCore } from "./http.core";
 import {

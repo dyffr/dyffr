@@ -1,4 +1,4 @@
-import { type TransportInvocationResult, type TransportProgressEvent, UnimplementedError } from "@dyffr/viewsig";
+import { type TransportInvocationResult, type TransportProgressEvent, UnimplementedError } from "@dyffr/contracts";
 import type { McpLogNotification, McpProgressNotification, McpResourceUpdatedNotification, McpToolCallResult } from "./mcp.types";
 
 export function mapOutcomeToMcpCore(_result: TransportInvocationResult): McpToolCallResult {

@@ -3,7 +3,8 @@ import { join, relative } from "node:path";
 import ts from "typescript";
 import { checkBoundariesInSourceFile } from "./gate/boundaries";
 import { checkExtraTsComments, checkNonTsComments, checkSourceFileComments, fixRepoComments } from "./gate/comments";
-import { checkIndexBarrel, checkLayerArchitecture, collectProductSrcFiles } from "./gate/layers";
+import { checkLayerContracts } from "./gate/layer-contracts";
+import { checkLayerArchitecture, collectProductSrcFiles } from "./gate/layers";
 import { checkPureAndPolymorphism, reportMultiFileUnionSwitches } from "./gate/pure-checks";
 import { checkQualityInSourceFile } from "./gate/quality-checks";
 import { checkCycles, collectScaffoldsAndCheckPkgJson, getJsonProp, parseJsonObject } from "./gate/scaffolds";
@@ -83,7 +84,7 @@ interface GateContext {
 
 function checkSourceFile(ctx: GateContext, rel: string, sf: ts.SourceFile, issues: GateIssue[]): void {
   checkSourceFileComments(sf, rel, issues);
-  checkIndexBarrel(sf, rel, issues);
+  checkLayerContracts(sf, ctx.rootDir, rel, ctx.checker, issues);
   checkTypesAndPromises(sf, rel, ctx.checker, ctx.typeCache, issues);
   checkBoundariesInSourceFile(sf, ctx.rootDir, rel, ctx.checker, ctx.edges, ctx.valueEdges, issues);
   checkQualityInSourceFile(sf, rel, ctx.scaffoldDirs, issues);

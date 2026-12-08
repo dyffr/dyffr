@@ -1,9 +1,4 @@
-import type { EntityRecord, ProtocolVersion } from "../common.types";
-
-export interface BaselineCache<TEntity extends EntityRecord = EntityRecord> {
-  get(ver: ProtocolVersion, scopeOrPrefix: string, stateOrPrefix: string): readonly TEntity[] | null;
-  put(ver: ProtocolVersion, scope: string, state: string, entities: readonly TEntity[]): void;
-}
+import type { EntityRecord } from "@dyffr/contracts";
 
 export interface MemoryBaselineRingOptions {
   readonly maxEntriesPerScope?: number | undefined;

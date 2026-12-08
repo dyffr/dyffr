@@ -1,7 +1,4 @@
-import type { EntityRecord, JsonObject } from "../common.types";
-import { UnimplementedError } from "../errors.types";
-import type { CryptoProvider } from "./crypto.types";
-import type { CompiledEntityPolicy } from "./policy.types";
+import { type CompiledEntityPolicy, type CryptoProvider, type EntityRecord, type JsonObject, UnimplementedError } from "@dyffr/contracts";
 
 export function projectSyncCore<TEntity extends EntityRecord>(
   _policy: CompiledEntityPolicy<TEntity>,

@@ -1,4 +1,4 @@
-import type { Blake3Hasher, JsonObject, ProtocolVersion, ViewSig } from "@dyffr/codec";
+import type { Blake3Hasher, JsonObject, ProtocolVersion, ViewSig } from "@dyffr/contracts";
 import {
   buildMerkleTrieCore,
   computeAttestationCore,

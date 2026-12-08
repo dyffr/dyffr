@@ -1,5 +1,4 @@
-import { UnimplementedError } from "@dyffr/codec";
-import type { IntentRecord } from "./store.types";
+import { type IntentRecord, UnimplementedError } from "@dyffr/contracts";
 
 export function encodeIntentRecordCore(_record: IntentRecord): Uint8Array {
   throw new UnimplementedError("encodeIntentRecord");

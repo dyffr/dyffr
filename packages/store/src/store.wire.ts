@@ -1,10 +1,10 @@
-import type { CryptoProvider } from "@dyffr/codec";
+import type { BaselineEntry, CryptoProvider, IntentRecord, StoreBundle } from "@dyffr/contracts";
 import { decodeBinRecordCore, encodeBinRecordCore } from "./bin.core";
 import { createFsStoreCore, resolveCacheRootCore } from "./fs.core";
 import { decodeIntentRecordCore, encodeIntentRecordCore } from "./intent.core";
 import { acquireFlockCore, releaseFlockCore, tryAcquireFlockCore } from "./lock.core";
 import { createDefaultCryptoProviderCore, formatSecretHmacCore, resolveSecretKeyPathCore } from "./secrets.core";
-import type { BaselineEntry, FileLockHandle, FsStoreOptions, IntentRecord, StoreBundle } from "./store.types";
+import type { FileLockHandle, FsStoreOptions } from "./store.types";
 
 export function encodeBinRecord(entry: BaselineEntry): Uint8Array {
   return encodeBinRecordCore(entry);

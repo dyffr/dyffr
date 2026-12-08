@@ -1,4 +1,6 @@
-import type { FrameKind, JsonObject, JsonSchemaObject, ProtocolVersion } from "@dyffr/codec";
+import type { EntityRecord, JsonObject, ProtocolVersion } from "./common.types";
+import type { FramePayload } from "./frame.types";
+import type { JsonSchemaObject } from "./schema.types";
 
 export interface TransportCapabilities {
   readonly baseline: boolean;
@@ -8,6 +10,12 @@ export interface TransportCapabilities {
 }
 
 export type TransportOutcome = "OK" | "ERROR" | "CONFLICT" | "GATE_TIMEOUT" | "AMBIGUOUS_COMMIT";
+
+export type MutateOutcome =
+  | { readonly kind: "committed"; readonly cas: string; readonly entities?: readonly EntityRecord[] | undefined }
+  | { readonly kind: "cas_conflict"; readonly actualCas?: string | undefined; readonly entities?: readonly EntityRecord[] | undefined }
+  | { readonly kind: "rejected"; readonly code: string; readonly message: string; readonly retryable: boolean }
+  | { readonly kind: "ambiguous"; readonly message: string };
 
 export type ExitCode = 0 | 1 | 4 | 5 | 6;
 
@@ -47,13 +55,6 @@ export interface TransportErrorPayload {
   readonly op_id?: string | undefined;
 }
 
-export interface TransportFrameData {
-  readonly kind: FrameKind | "ambiguous";
-  readonly token: string | null;
-  readonly text: string;
-  readonly json: string;
-}
-
 export interface TransportProgressEvent {
   readonly progress: number;
   readonly total?: number | undefined;
@@ -81,7 +82,7 @@ export interface TransportInvocationInput {
 export interface TransportInvocationResult {
   readonly outcome: TransportOutcome;
   readonly exitCode: ExitCode;
-  readonly frame?: TransportFrameData | undefined;
+  readonly frame?: FramePayload | undefined;
   readonly renderEntities?: readonly JsonObject[] | undefined;
   readonly error?: TransportErrorPayload | undefined;
 }

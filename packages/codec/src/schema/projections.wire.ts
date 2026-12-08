@@ -1,6 +1,4 @@
-import type { EntityRecord, JsonObject } from "../common.types";
-import type { CryptoProvider } from "./crypto.types";
-import type { CompiledEntityPolicy } from "./policy.types";
+import type { CompiledEntityPolicy, CryptoProvider, EntityRecord, JsonObject } from "@dyffr/contracts";
 import { projectCasCore, projectPredCore, projectRenderCore, projectSyncCore, redactSecretsCore } from "./projections.core";
 
 export function projectSync<TEntity extends EntityRecord>(

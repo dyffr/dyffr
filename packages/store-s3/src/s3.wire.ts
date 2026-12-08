@@ -1,5 +1,4 @@
-import type { ProtocolVersion } from "@dyffr/codec";
-import type { BaselineStore } from "@dyffr/store";
+import type { BaselineStore, ProtocolVersion } from "@dyffr/contracts";
 import { buildS3ObjectKeyCore, createS3StoreCore } from "./s3.core";
 import type { S3StoreOptions } from "./s3.types";
 

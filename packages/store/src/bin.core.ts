@@ -1,5 +1,4 @@
-import { UnimplementedError } from "@dyffr/codec";
-import type { BaselineEntry } from "./store.types";
+import { type BaselineEntry, UnimplementedError } from "@dyffr/contracts";
 
 export function encodeBinRecordCore(_entry: BaselineEntry): Uint8Array {
   throw new UnimplementedError("encodeBinRecord");

@@ -1,4 +1,4 @@
-import { type CryptoProvider, UnimplementedError } from "@dyffr/codec";
+import { type CryptoProvider, UnimplementedError } from "@dyffr/contracts";
 
 export function resolveSecretKeyPathCore(_binName: string, _stateHome?: string): string {
   throw new UnimplementedError("resolveSecretKeyPath");

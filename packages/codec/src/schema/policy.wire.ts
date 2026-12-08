@@ -1,6 +1,5 @@
-import type { EntityRecord } from "../common.types";
+import type { CompiledEntityPolicy, EntityPolicyConfig, EntityPolicyIr, EntityRecord, FieldClass } from "@dyffr/contracts";
 import { bindEntityPolicyCore, classifyPathCore, exportPolicyIrCore, importPolicyIrCore } from "./policy.core";
-import type { CompiledEntityPolicy, EntityPolicyConfig, EntityPolicyIr, FieldClass } from "./policy.types";
 
 export function bindEntityPolicy<TEntity extends EntityRecord>(
   name: string,

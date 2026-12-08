@@ -7,10 +7,10 @@
   "files": ["dist"],
   "dependencies": {
     "@dyffr/codec": "workspace:*",
+    "@dyffr/contracts": "workspace:*",
     "@dyffr/gate": "workspace:*",
     "@dyffr/merkle": "workspace:*",
     "@dyffr/store": "workspace:*",
-    "@dyffr/viewsig": "workspace:*",
     "@dyffr/wal": "workspace:*"
   },
   "exports": {

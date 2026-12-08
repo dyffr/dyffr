@@ -1,16 +1,5 @@
-import type { EntityRecord, JsonObject, ProtocolVersion } from "../common.types";
-import { UnimplementedError } from "../errors.types";
-import type { CompiledEntityPolicy } from "../schema/policy.types";
-import type {
-  AmbiguousFrameResult,
-  CodecInstance,
-  CodecOptions,
-  FrameInput,
-  FramePlanInput,
-  FrameResult,
-  SliceInput,
-  TryUnchangedInput,
-} from "./framer.types";
+import { type CompiledEntityPolicy, type EntityRecord, type JsonObject, type ProtocolVersion, UnimplementedError } from "@dyffr/contracts";
+import type { CodecInstance, CodecOptions, FrameInput, FramePlanInput, FrameResult, SliceInput, TryUnchangedInput } from "./framer.types";
 
 interface CodecCoreContext<TEntity extends EntityRecord> {
   readonly policy: CompiledEntityPolicy<TEntity>;
@@ -67,8 +56,4 @@ export function createCodecCore<TEntity extends EntityRecord>(
     framePlan: (input) => framePlanEntitiesCore(ctx, input),
     slice: (input) => sliceEntitiesCore(ctx, input),
   };
-}
-
-export function formatAmbiguousFrameCore(_opId: string): AmbiguousFrameResult {
-  throw new UnimplementedError("formatAmbiguousFrame");
 }

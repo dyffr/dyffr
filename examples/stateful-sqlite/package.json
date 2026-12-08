@@ -7,7 +7,7 @@
   "dependencies": {
     "@dyffr/cli": "workspace:*",
     "@dyffr/codec": "workspace:*",
-    "@dyffr/mcp": "workspace:*",
-    "@dyffr/viewsig": "workspace:*"
+    "@dyffr/contracts": "workspace:*",
+    "@dyffr/mcp": "workspace:*"
   }
 }

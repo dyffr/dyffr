@@ -1,4 +1,4 @@
-import { type TransportErrorPayload, type TransportProgressEvent, UnimplementedError } from "@dyffr/viewsig";
+import { type TransportErrorPayload, type TransportProgressEvent, UnimplementedError } from "@dyffr/contracts";
 import type { CliChannelOptions } from "./cli.types";
 
 export function resolveProgressFdCore(_rawFd?: number): number | null {

@@ -1,5 +1,5 @@
-import { UnimplementedError } from "@dyffr/codec";
-import type { FsStoreOptions, StoreBundle } from "./store.types";
+import { type StoreBundle, UnimplementedError } from "@dyffr/contracts";
+import type { FsStoreOptions } from "./store.types";
 
 export function resolveCacheRootCore(_binName: string, _cacheDir?: string): string {
   throw new UnimplementedError("resolveCacheRoot");

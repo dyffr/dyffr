@@ -1,4 +1,4 @@
-import { type EntityRecord, UnimplementedError } from "@dyffr/codec";
+import { type EntityRecord, UnimplementedError } from "@dyffr/contracts";
 import type { GateConfig, GatePollResult, GateWaitInput } from "./gate.types";
 
 export function waitForGateCore<TEntity extends EntityRecord>(

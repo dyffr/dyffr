@@ -1,12 +1,5 @@
-import {
-  type FsStoreOptions,
-  type IntentStore,
-  type MemoryStoreOptions,
-  type StoreBundle,
-  StoreError,
-  createFsStore,
-  createMemoryStore,
-} from "@dyffr/store";
+import { type IntentStore, type StoreBundle, StoreError } from "@dyffr/contracts";
+import { type FsStoreOptions, type MemoryStoreOptions, createFsStore, createMemoryStore } from "@dyffr/store";
 import type { StoreAutoOptions, StoreFactory } from "./sdk.types";
 
 export function createStoreFactoryCore(): StoreFactory {

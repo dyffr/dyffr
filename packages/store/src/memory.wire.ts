@@ -1,5 +1,4 @@
-import type { ProtocolVersion } from "@dyffr/codec";
-import type { ScopeMetadata } from "@dyffr/viewsig";
+import type { BaselineEntry, BaselineStore, ProtocolVersion, ScopeMetadata, StoreBundle } from "@dyffr/contracts";
 import {
   createMemoryStoreCore,
   createMemoryStoreStateCore,
@@ -9,7 +8,7 @@ import {
   memoryPutScopeMetaCore,
   memorySweepCore,
 } from "./memory.core";
-import type { BaselineEntry, BaselineStore, MemoryBaselineStoreState, MemoryStoreOptions, StoreBundle } from "./store.types";
+import type { MemoryBaselineStoreState, MemoryStoreOptions } from "./store.types";
 
 export class MemoryBaselineStore implements BaselineStore {
   public readonly maxEntriesPerScope: number;

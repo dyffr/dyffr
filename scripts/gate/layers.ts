@@ -1,10 +1,9 @@
 import { extname, relative } from "node:path";
-import ts from "typescript";
-import { CODE_EXTS, type GateIssue, addNodeIssue, isProductSrc } from "./types";
+import { CODE_EXTS, type GateIssue, isProductSrc } from "./types";
 
 type SrcRole = "index" | "types" | "wire" | "core";
 
-function classifySrcRole(relPath: string): SrcRole | null {
+export function classifySrcRole(relPath: string): SrcRole | null {
   if (/^(?:packages|examples)\/[^/]+\/src\/index\.ts$/.test(relPath)) return "index";
   if (relPath.endsWith(".types.ts")) return "types";
   if (relPath.endsWith(".wire.ts")) return "wire";
@@ -56,20 +55,6 @@ function collectReachable(seeds: readonly string[], valueEdges: ReadonlyMap<stri
     }
   }
   return seen;
-}
-
-export function checkIndexBarrel(sf: ts.SourceFile, relPath: string, issues: GateIssue[]): void {
-  if (classifySrcRole(relPath) !== "index") return;
-  const isExample = relPath.startsWith("examples/");
-  for (const stmt of sf.statements) {
-    if (ts.isExportDeclaration(stmt)) continue;
-    if (isExample && ts.isImportDeclaration(stmt)) continue;
-    if (isExample && ts.isIfStatement(stmt) && stmt.expression.getText(sf) === "import.meta.main") continue;
-    const msg = isExample
-      ? "examples/*/src/index.ts may only import, export, and run import.meta.main"
-      : "packages/*/src/index.ts must be pure export barrel";
-    addNodeIssue(sf, relPath, stmt, "layer-barrel", msg, issues);
-  }
 }
 
 export function collectProductSrcFiles(rootDir: string, allFiles: readonly string[]): string[] {

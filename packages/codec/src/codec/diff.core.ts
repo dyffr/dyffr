@@ -1,6 +1,4 @@
-import type { JsonObject } from "../common.types";
-import { UnimplementedError } from "../errors.types";
-import type { DiffOp } from "./diff.types";
+import { type DiffOp, type JsonObject, UnimplementedError } from "@dyffr/contracts";
 
 export function computeEntityDiffsCore(
   _prevEntities: readonly JsonObject[],

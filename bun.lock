@@ -17,6 +17,7 @@
       "version": "1.0.0",
       "dependencies": {
         "@dyffr/cli": "workspace:*",
+        "@dyffr/contracts": "workspace:*",
         "@dyffr/mcp": "workspace:*",
         "@dyffr/sdk": "workspace:*",
         "zod": "^4.6.7",
@@ -28,42 +29,48 @@
       "dependencies": {
         "@dyffr/cli": "workspace:*",
         "@dyffr/codec": "workspace:*",
+        "@dyffr/contracts": "workspace:*",
         "@dyffr/mcp": "workspace:*",
-        "@dyffr/viewsig": "workspace:*",
       },
     },
     "packages/cli": {
       "name": "@dyffr/cli",
       "version": "1.0.0",
       "dependencies": {
-        "@dyffr/viewsig": "workspace:*",
+        "@dyffr/contracts": "workspace:*",
       },
     },
     "packages/codec": {
       "name": "@dyffr/codec",
+      "version": "1.0.0",
+      "dependencies": {
+        "@dyffr/contracts": "workspace:*",
+      },
+    },
+    "packages/contracts": {
+      "name": "@dyffr/contracts",
       "version": "1.0.0",
     },
     "packages/gate": {
       "name": "@dyffr/gate",
       "version": "1.0.0",
       "dependencies": {
-        "@dyffr/codec": "workspace:*",
+        "@dyffr/contracts": "workspace:*",
         "@dyffr/store": "workspace:*",
-        "@dyffr/viewsig": "workspace:*",
       },
     },
     "packages/mcp": {
       "name": "@dyffr/mcp",
       "version": "1.0.0",
       "dependencies": {
-        "@dyffr/viewsig": "workspace:*",
+        "@dyffr/contracts": "workspace:*",
       },
     },
     "packages/merkle": {
       "name": "@dyffr/merkle",
       "version": "1.0.0",
       "dependencies": {
-        "@dyffr/codec": "workspace:*",
+        "@dyffr/contracts": "workspace:*",
       },
     },
     "packages/sdk": {
@@ -71,10 +78,10 @@
       "version": "1.0.0",
       "dependencies": {
         "@dyffr/codec": "workspace:*",
+        "@dyffr/contracts": "workspace:*",
         "@dyffr/gate": "workspace:*",
         "@dyffr/merkle": "workspace:*",
         "@dyffr/store": "workspace:*",
-        "@dyffr/viewsig": "workspace:*",
         "@dyffr/wal": "workspace:*",
       },
     },
@@ -82,40 +89,35 @@
       "name": "@dyffr/store",
       "version": "1.0.0",
       "dependencies": {
-        "@dyffr/codec": "workspace:*",
-        "@dyffr/viewsig": "workspace:*",
+        "@dyffr/contracts": "workspace:*",
       },
     },
     "packages/store-redis": {
       "name": "@dyffr/store-redis",
       "version": "1.0.0",
       "dependencies": {
-        "@dyffr/codec": "workspace:*",
-        "@dyffr/store": "workspace:*",
+        "@dyffr/contracts": "workspace:*",
       },
     },
     "packages/store-s3": {
       "name": "@dyffr/store-s3",
       "version": "1.0.0",
       "dependencies": {
-        "@dyffr/codec": "workspace:*",
-        "@dyffr/store": "workspace:*",
+        "@dyffr/contracts": "workspace:*",
       },
     },
     "packages/viewsig": {
       "name": "@dyffr/viewsig",
       "version": "1.0.0",
       "dependencies": {
-        "@dyffr/codec": "workspace:*",
+        "@dyffr/contracts": "workspace:*",
       },
     },
     "packages/wal": {
       "name": "@dyffr/wal",
       "version": "1.0.0",
       "dependencies": {
-        "@dyffr/codec": "workspace:*",
-        "@dyffr/store": "workspace:*",
-        "@dyffr/viewsig": "workspace:*",
+        "@dyffr/contracts": "workspace:*",
       },
     },
   },
@@ -151,6 +153,8 @@
     "@dyffr/cli": ["@dyffr/cli@workspace:packages/cli"],
 
     "@dyffr/codec": ["@dyffr/codec@workspace:packages/codec"],
+
+    "@dyffr/contracts": ["@dyffr/contracts@workspace:packages/contracts"],
 
     "@dyffr/gate": ["@dyffr/gate@workspace:packages/gate"],
 

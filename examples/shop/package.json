@@ -6,6 +6,7 @@
   "dyffrScaffold": true,
   "dependencies": {
     "@dyffr/cli": "workspace:*",
+    "@dyffr/contracts": "workspace:*",
     "@dyffr/mcp": "workspace:*",
     "@dyffr/sdk": "workspace:*",
     "zod": "^4.6.7"

@@ -1,5 +1,4 @@
-import { type ProtocolVersion, UnimplementedError } from "@dyffr/codec";
-import type { StoreBundle } from "@dyffr/store";
+import { type ProtocolVersion, type StoreBundle, UnimplementedError } from "@dyffr/contracts";
 import type { RedisStoreOptions } from "./redis.types";
 
 export function buildRedisKeyCore(

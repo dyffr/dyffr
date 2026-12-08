@@ -1,6 +1,6 @@
-import type { EntityRecord, ProtocolVersion } from "../common.types";
+import type { BaselineCache, EntityRecord, ProtocolVersion } from "@dyffr/contracts";
 import { createRingStateCore, ringGetCore, ringPutCore } from "./ring.core";
-import type { BaselineCache, MemoryBaselineRingOptions, MemoryBaselineRingState } from "./ring.types";
+import type { MemoryBaselineRingOptions, MemoryBaselineRingState } from "./ring.types";
 
 export class MemoryBaselineRing<TEntity extends EntityRecord = EntityRecord> implements BaselineCache<TEntity> {
   public readonly maxEntriesPerScope: number;

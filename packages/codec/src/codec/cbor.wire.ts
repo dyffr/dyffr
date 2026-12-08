@@ -1,4 +1,4 @@
-import type { JsonValue } from "../common.types";
+import type { JsonValue } from "@dyffr/contracts";
 import { decodeCanonicalCborCore, encodeCanonicalCborCore } from "./cbor.core";
 
 export function encodeCanonicalCbor(value: JsonValue): Uint8Array {

@@ -1,4 +1,4 @@
-import type { ExitCode, JsonObject, TransportApp, TransportErrorPayload, TransportProgressEvent } from "@dyffr/viewsig";
+import type { ExitCode, JsonObject, TransportApp, TransportErrorPayload, TransportProgressEvent } from "@dyffr/contracts";
 import { resolveProgressFdCore, writePrimaryFrameCore, writeProgressHeartbeatCore, writeStderrErrorCore } from "./channel.core";
 import { serveCliCore } from "./cli.core";
 import type { CliChannelOptions, ParsedCliInvocation, ServeCliOptions } from "./cli.types";

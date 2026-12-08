@@ -1,4 +1,6 @@
-import { type SdkApp, Store, dyffr } from "@dyffr/sdk";
+import { PROTOCOL_VERSION } from "@dyffr/contracts";
+import type { TransportApp } from "@dyffr/contracts";
+import { Store, dyffr } from "@dyffr/sdk";
 import { z } from "zod";
 import { createStoreApi } from "./store-api.core";
 import type { Order, OrderFilters, StoreApi, UpdateOrderInput } from "./store-api.types";
@@ -27,8 +29,8 @@ const UpdateOrderArgs = z.object({
   city: z.string().optional(),
 });
 
-export const shopApp: SdkApp = dyffr
-  .app({ name: "shop", version: 1, store: Store.auto("shop") })
+export const shopApp: TransportApp = dyffr
+  .app({ name: "shop", version: PROTOCOL_VERSION, store: Store.auto("shop") })
   .authz(async (ctx) => ({
     principal: ctx.headers["x-staff-id"] ?? "staff-default",
     scope: ctx.headers["x-warehouse-role"] ?? "fulfillment",

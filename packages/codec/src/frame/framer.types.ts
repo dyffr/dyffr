@@ -1,8 +1,20 @@
-import type { EntityRecord, JsonObject, ProtocolVersion } from "../common.types";
-import type { Blake3Hasher, CryptoProvider } from "../schema/crypto.types";
-import type { CompiledEntityPolicy } from "../schema/policy.types";
-import type { FrameJsonEnvelope, FrameKind, PrecondStatus } from "./json.types";
-import type { FieldsRegistry, ParsedToken, ViewSig } from "./token.types";
+import type {
+  Blake3Hasher,
+  CompiledEntityPolicy,
+  CryptoProvider,
+  EntityPriority,
+  EntityRecord,
+  EntitySnapshot,
+  FieldsLookup,
+  FrameJsonEnvelope,
+  FrameKind,
+  FramePayload,
+  JsonObject,
+  ParsedToken,
+  PrecondStatus,
+  ProtocolVersion,
+  ViewSig,
+} from "@dyffr/contracts";
 
 export interface ViewOptions<TEntity extends EntityRecord = EntityRecord> {
   readonly fields?: readonly string[] | undefined;
@@ -10,10 +22,8 @@ export interface ViewOptions<TEntity extends EntityRecord = EntityRecord> {
   readonly after?: string | undefined;
   readonly format?: "compact" | "json" | "human" | undefined;
   readonly repairPrefix?: string | undefined;
-  readonly priority?: ((entity: TEntity) => number) | undefined;
-  readonly priorities?: Readonly<Record<string, number>> | undefined;
-  readonly fieldsRegistry?: FieldsRegistry | undefined;
-  readonly knownFields?: Readonly<Record<string, readonly string[]>> | undefined;
+  readonly priority?: EntityPriority<TEntity> | undefined;
+  readonly fieldsRegistry?: FieldsLookup | undefined;
 }
 
 export interface FramePrevInput {
@@ -21,15 +31,11 @@ export interface FramePrevInput {
   readonly cas: string;
   readonly entities: readonly EntityRecord[];
   readonly viewSig: ViewSig | null;
-  readonly fieldsRegistry?: FieldsRegistry | undefined;
-  readonly knownFields?: Readonly<Record<string, readonly string[]>> | undefined;
+  readonly fieldsRegistry?: FieldsLookup | undefined;
 }
 
-export interface FrameCurrInput<TEntity extends EntityRecord = EntityRecord> {
+export interface FrameCurrInput<TEntity extends EntityRecord = EntityRecord> extends EntitySnapshot<TEntity> {
   readonly state: string;
-  readonly cas: string;
-  readonly entities: readonly TEntity[];
-  readonly upstreamTruncated?: boolean | undefined;
 }
 
 export interface TryUnchangedInput<TEntity extends EntityRecord = EntityRecord> {
@@ -59,28 +65,16 @@ export interface FramePlanInput<TEntity extends EntityRecord = EntityRecord> {
 export interface SliceInput<TEntity extends EntityRecord = EntityRecord> {
   readonly entities: readonly EntityRecord[];
   readonly viewSig: ViewSig | null;
-  readonly priority?: ((entity: TEntity) => number) | undefined;
-  readonly priorities?: Readonly<Record<string, number>> | undefined;
-  readonly fieldsRegistry?: FieldsRegistry | undefined;
-  readonly knownFields?: Readonly<Record<string, readonly string[]>> | undefined;
+  readonly priority?: EntityPriority<TEntity> | undefined;
+  readonly fieldsRegistry?: FieldsLookup | undefined;
 }
 
-export interface FrameResult {
+export interface FrameResult extends FramePayload {
   readonly kind: FrameKind;
-  readonly token: string | null;
-  readonly text: string;
-  readonly json: string;
   readonly envelope: FrameJsonEnvelope;
   readonly sliceEntities: readonly JsonObject[];
   readonly renderEntities: readonly JsonObject[];
   readonly fieldsEntry?: readonly [string, readonly string[]] | undefined;
-}
-
-export interface AmbiguousFrameResult {
-  readonly kind: "ambiguous";
-  readonly token: null;
-  readonly text: string;
-  readonly json: string;
 }
 
 export interface CodecOptions {
@@ -89,8 +83,7 @@ export interface CodecOptions {
   readonly protocolVer?: ProtocolVersion | undefined;
   readonly maxHop?: number | undefined;
   readonly maxDeltaFraction?: number | undefined;
-  readonly fieldsRegistry?: FieldsRegistry | undefined;
-  readonly knownFields?: Readonly<Record<string, readonly string[]>> | undefined;
+  readonly fieldsRegistry?: FieldsLookup | undefined;
 }
 
 export interface CodecInstance<TEntity extends EntityRecord = EntityRecord> {

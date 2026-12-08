@@ -1,5 +1,4 @@
-import type { JsonValue } from "../common.types";
-import { UnimplementedError } from "../errors.types";
+import { type JsonValue, UnimplementedError } from "@dyffr/contracts";
 
 export function encodeCanonicalCborCore(_value: JsonValue): Uint8Array {
   throw new UnimplementedError("encodeCanonicalCbor");

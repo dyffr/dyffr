@@ -1,6 +1,12 @@
-import type { EntityRecord } from "../common.types";
-import { CodecError, UnimplementedError } from "../errors.types";
-import type { CompiledEntityPolicy, EntityPolicyConfig, EntityPolicyIr, FieldClass } from "./policy.types";
+import {
+  type CompiledEntityPolicy,
+  type EntityPolicyConfig,
+  type EntityPolicyIr,
+  type EntityRecord,
+  type FieldClass,
+  UnimplementedError,
+} from "@dyffr/contracts";
+import { CodecError } from "../errors.types";
 
 export function bindEntityPolicyCore<TEntity extends EntityRecord>(
   name: string,

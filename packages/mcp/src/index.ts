@@ -8,7 +8,6 @@ export type {
   McpProgressNotification,
   McpResourceUpdatedNotification,
   McpStdioOptions,
-  McpSyncInput,
   McpTextContent,
   McpToolCallMeta,
   McpToolCallResult,

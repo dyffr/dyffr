@@ -5,6 +5,9 @@
   "sideEffects": false,
   "dyffrScaffold": true,
   "files": ["dist"],
+  "dependencies": {
+    "@dyffr/contracts": "workspace:*"
+  },
   "exports": {
     ".": {
       "bun": "./src/index.ts",

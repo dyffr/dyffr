@@ -1,9 +1,9 @@
 import { serveCli } from "@dyffr/cli";
 import { serveMcp } from "@dyffr/mcp";
-import { createStatefulSqliteApp, sqliteApp } from "./sqlite.wire";
+import { sqliteApp } from "./sqlite.wire";
 
 export type { SqliteTask } from "./sqlite.types";
-export { createStatefulSqliteApp, sqliteApp };
+export { createStatefulSqliteApp, sqliteApp } from "./sqlite.wire";
 
 if (import.meta.main) {
   if (process.argv[2] === "mcp") await serveMcp(sqliteApp);

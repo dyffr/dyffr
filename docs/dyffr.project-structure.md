@@ -40,37 +40,45 @@ dyffr/
 ├── core/                             # Shared Rust pure-core workspace (dyffr-core + dyffr-ffi C-ABI/WASM for Python/Rust/Go)
 │
 ├── packages/
+│   ├── contracts/                    # @dyffr/contracts — Zero-dep canonical contracts, IRs, constants, errors
+│   │   ├── package.json
+│   │   └── src/
+│   │       ├── index.ts              # Public contract exports
+│   │       ├── common.types.ts       # ProtocolVersion, JsonValue/JsonObject, EntityRecord, EntitySnapshot, CryptoProvider
+│   │       ├── errors.types.ts       # UnimplementedError, DyffrDomainError, ViewSigError
+│   │       ├── schema.types.ts       # FieldClass, EntityPolicyConfig/Ir, JsonSchemaObject, StandardSchemaLike
+│   │       ├── frame.types.ts        # DiffOp, FrameKind, FramePayload, ViewSig, ParsedToken, ScopeMetadata, BaselineCache
+│   │       ├── store.types.ts        # BaselineStore, IntentStore, StoreBundle, StoreError, DYFR/DYFI magic
+│   │       └── transport.types.ts    # TransportApp, TransportCapabilities, AxisFlags, ExitCode, OUTCOME_TO_EXIT_CODE
+│   │
 │   ├── codec/                        # @dyffr/codec — Pure 0-I/O projections, CBOR, diff, framer
 │   │   ├── package.json
 │   │   ├── src/
-│   │   │   ├── index.ts              # createCodec() (hashState/tryFrameUnchanged/frame/framePlan/slice), computeScope(), BaselineCache, MemoryBaselineRing, ViewSig/ParsedToken
-│   │   │   ├── common.types.ts       # ProtocolVersion, JsonValue/JsonObject, EntityRecord, AuthzIdentity, PriorityRankRule
-│   │   │   ├── errors.types.ts       # DyffrDomainError, CodecError, UnimplementedError
+│   │   │   ├── index.ts              # createCodec() (hashState/tryFrameUnchanged/frame/framePlan/slice), computeScope(), MemoryBaselineRing
+│   │   │   ├── errors.types.ts       # CodecError, CodecErrorCode
 │   │   │   ├── cache/
-│   │   │   │   └── ring.{types,core,wire}.ts         # BaselineCache interface + MemoryBaselineRing
+│   │   │   │   └── ring.{types,core,wire}.ts         # MemoryBaselineRing implementation
 │   │   │   ├── schema/
-│   │   │   │   ├── policy.{types,core,wire}.ts       # Sparse FieldClass overlay, wildcards, keyedMaps
-│   │   │   │   ├── standard.{types,core,wire}.ts     # JSON Schema Draft 2020-12 IR + @standard-schema/spec adapter
-│   │   │   │   ├── projections.{core,wire}.ts        # π_sync, π_pred, π_cas, π_render extractors
-│   │   │   │   └── crypto.types.ts                   # CryptoProvider + Blake3Hasher contracts
+│   │   │   │   ├── policy.{core,wire}.ts             # Sparse FieldClass overlay, wildcards, keyedMaps
+│   │   │   │   ├── standard.{core,wire}.ts           # JSON Schema Draft 2020-12 + @standard-schema/spec adapter
+│   │   │   │   └── projections.{core,wire}.ts        # π_sync, π_pred, π_cas, π_render extractors
 │   │   │   ├── codec/
 │   │   │   │   ├── cbor.{core,wire}.ts               # Deterministic CBOR (RFC 8949 §4.2)
-│   │   │   │   ├── hash.{types,core,wire}.ts         # BLAKE3-128 + 8-char Base64url prefix + Scope/State (sorted CBOR) + % escape
-│   │   │   │   └── diff.{types,core,wire}.ts         # RFC 6901 JSON-Pointer diff + prefix collapse (>=16)
+│   │   │   │   ├── hash.{core,wire}.ts               # BLAKE3-128 + 8-char Base64url prefix + Scope/State (sorted CBOR)
+│   │   │   │   └── diff.{core,wire}.ts               # RFC 6901 JSON-Pointer diff + prefix collapse (>=16)
 │   │   │   └── frame/
 │   │   │       ├── framer.{types,core,wire}.ts       # View slicer (priority/key, --budget, sigils >,<,...,!big)
-│   │   │       ├── json.{types,core,wire}.ts         # Discriminated FrameResult.json envelope
-│   │   │       └── token.{types,core,wire}.ts        # Full + bare Delta parser; POSIX-safe f/d/a/c/h comma tags
+│   │   │       └── json.{core,wire}.ts               # Discriminated FrameResult.json envelope
 │   │   └── tests/
 │   │       ├── codec.test.ts         # CBOR (-0.0, NaN, NFC), % escape, pure 0-I/O boundary check
 │   │       └── sync.test.ts          # Truncation reveal/hide, field widening, 0.7 cap, drift re-anchor
 │   │
-│   ├── viewsig/                      # @dyffr/viewsig — Pure 0-I/O ViewSig & OCC visibility guard
+│   ├── viewsig/                      # @dyffr/viewsig — Pure 0-I/O token/ViewSig codec & OCC visibility guard
 │   │   ├── package.json
 │   │   ├── src/
-│   │   │   ├── index.ts              # parseToken(), formatViewSig(), assertVisible(), ViewSigError, FieldsRegistry
-│   │   │   ├── occ.{types,core,wire}.ts              # ScopeMetadata check + (AfterKey, CutKey] window visibility
-│   │   │   └── transport.types.ts                    # Pure TransportApp & TransportOutcome contracts + capability flags
+│   │   │   ├── index.ts              # parseToken(), formatViewSig(), assertVisible(), matchesDigestPrefix()
+│   │   │   ├── token.{types,core,wire}.ts            # Full + bare Delta parser; POSIX-safe f/d/a/c/h tags; % escape; prefix resolution
+│   │   │   └── occ.{types,core,wire}.ts              # ScopeMetadata check + (AfterKey, CutKey] window visibility
 │   │   └── tests/
 │   │       └── viewsig.test.ts       # Bare Delta resolution, --after bounds, shell-safe round-trip
 │   │
@@ -86,7 +94,8 @@ dyffr/
 │   │   ├── package.json
 │   │   ├── src/
 │   │   │   ├── index.ts              # Public store exports
-│   │   │   ├── store.{types,wire}.ts # Store interfaces, constants, error class, facade wiring
+│   │   │   ├── store.types.ts        # FS / memory / flock store implementation option types
+│   │   │   ├── store.wire.ts         # Store facade wiring
 │   │   │   ├── bin.core.ts           # .bin ("DYFR" v1) codec + verify-on-read
 │   │   │   ├── intent.core.ts        # .bin ("DYFI" v1) intent record codec
 │   │   │   ├── fs.core.ts            # Local FS (0700/0600, O_EXCL+rename, verify-on-read)
@@ -108,7 +117,7 @@ dyffr/
 │   │   ├── package.json
 │   │   ├── src/
 │   │   │   ├── index.ts              # Public gate exports
-│   │   │   ├── gate.{types,wire}.ts  # Gate errors, config, wait contracts
+│   │   │   ├── gate.{types,wire}.ts  # GateError, GateConfig, CEL AST, wait contracts
 │   │   │   ├── cel.core.ts           # Bounded CEL subset parser & evaluator
 │   │   │   └── waiter.core.ts        # Jitter backoff & waiter slot loop
 │   │   └── tests/
@@ -118,7 +127,7 @@ dyffr/
 │   │   ├── package.json
 │   │   ├── src/
 │   │   │   ├── index.ts              # Public API: dyffr.app(), dyffr.bind(), Store.auto()
-│   │   │   ├── sdk.types.ts          # DriverReadHooks, DyffrDriver, AppBuilderConfig, handler defs
+│   │   │   ├── sdk.types.ts          # DriverReadHooks, AppBuilderConfig, query/mutate handler defs
 │   │   │   ├── app.{core,wire}.ts    # Fluent dyffr.app() / dyffr.bind() builder
 │   │   │   ├── pipeline.{core,wire}.ts               # Capability-gated (View, Baseline, Intent, Gate) runner
 │   │   │   └── store.{core,wire}.ts  # Lazy Store.auto / fs / memory factory
@@ -179,38 +188,38 @@ dyffr/
 
 ## 2. Dependency DAG
 
-Strict acyclic graph. `@dyffr/codec` and `@dyffr/viewsig` are decoupled pure core roots. Transports (`@dyffr/cli`, `@dyffr/mcp`) bind strictly to `TransportApp` in `@dyffr/viewsig` with zero imports from `@dyffr/codec` or polyfills; stateful ACID engines embed only the pure core + transports.
+Strict acyclic graph. `@dyffr/contracts` is the single zero-dependency root. `@dyffr/viewsig` owns token/ViewSig/OCC with zero dependency on `@dyffr/codec`. Transports (`@dyffr/cli`, `@dyffr/mcp`) and `@dyffr/wal` bind strictly to `@dyffr/contracts` with zero transitive dependency on `@dyffr/codec`, `@dyffr/viewsig`, or polyfills; stateful ACID engines embed only pure core + transports.
 
 ```text
-┌───────────────────┐               ┌───────────────────┐
-│   @dyffr/viewsig  │               │    @dyffr/codec   │
-└─▲───────▲───────▲─┘               └──▲──────▲───────▲─┘
-  │       │       │                    │      │       │
-┌─┴─────┐ │       └─────────┬──────────┘      │       │
-│@dyffr/│ │                 │                 │       │
-│cli,mcp│ │           ┌─────┴───────┐   ┌─────┴───────┴─┐
-└─▲─────┘ │           │@dyffr/merkle│   │  @dyffr/store │
-  │       │           └─────▲───────┘   └──▲────▲─────▲─┘
-  │       │                 │              │    │     │
-  │       │     ┌───────────┴──────────────┴──┐ │   ┌─┴────────────┐
-  │       │     │    @dyffr/wal, @dyffr/gate  │ │   │@dyffr/store- │
-  │       │     └───────────▲─────────────────┘ │   │redis, s3     │
-  │       │                 │                   │   └──────────────┘
-  │       └───────────┬─────┴───────────────────┘
-  │                   │
-  │             ┌─────┴───────┐
-  │             │  @dyffr/sdk │
-  │             └─────▲───────┘
-  │                   │
-┌─┴───────────────┐ ┌─┴─────────────┐
-│examples/        │ │examples/shop  │
-│stateful-sqlite  │ └───────────────┘
-└─────────────────┘
-(@dyffr/cli, @dyffr/mcp ──▶ @dyffr/viewsig; @dyffr/merkle ──▶ @dyffr/codec;
- @dyffr/store ──▶ @dyffr/viewsig, @dyffr/codec;
- @dyffr/wal, @dyffr/gate ──▶ @dyffr/store, @dyffr/viewsig, @dyffr/codec;
- @dyffr/store-s3, @dyffr/store-redis ──▶ @dyffr/store, @dyffr/codec;
- examples/stateful-sqlite ──▶ @dyffr/codec, @dyffr/viewsig, @dyffr/cli, @dyffr/mcp)
+                        ┌─────────────────────┐
+                        │   @dyffr/contracts  │
+                        └─▲───────▲─────────▲─┘
+                          │       │         │
+        ┌─────────────────┤       │         ├─────────────────┐
+        │                 │       │         │                 │
+┌───────┴───────┐   ┌─────┴───────┴─┐   ┌───┴──────────┐  ┌───┴──────┐
+│ @dyffr/cli,   │   │ @dyffr/viewsig│   │ @dyffr/wal   │  │          │
+│ @dyffr/mcp    │   └───▲───────▲───┘   └───▲──────────┘  │          │
+└───────▲───────┘       │       │           │             │          │
+        │         ┌─────┴───────┴─┐         │             │          │
+        │         │ @dyffr/codec  │         │             │          │
+        │         └───▲───────▲───┘         │             │          │
+        │             │       │             │             │          │
+        │     ┌───────┴──┐  ┌─┴─────────────┴─┐   ┌───────┴────────┐ │
+        │     │@dyffr/   │  │  @dyffr/store   ├──▶│@dyffr/store-   │ │
+        │     │merkle    │  └──▲───────────▲──┘   │redis, s3       │ │
+        │     └───────▲──┘     │           │      └────────────────┘ │
+        │             │     ┌──┴───────────┴──┐                      │
+        │             │     │  @dyffr/gate    │                      │
+        │             │     └────────▲────────┘                      │
+        │             └──────┬───────┴─────────┬─────────────────────┘
+        │                    │  @dyffr/sdk     │
+        │                    └───────▲─────────┘
+        ├────────────────────────────┼───────────────────────────────┐
+┌───────┴─────────────┐      ┌───────┴───────┐
+│examples/            │      │examples/shop  │
+│stateful-sqlite      │      └───────────────┘
+└─────────────────────┘
 ```
 
 ---

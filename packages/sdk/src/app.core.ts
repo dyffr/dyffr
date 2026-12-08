@@ -1,21 +1,16 @@
-import {
-  type AuthzIdentity,
-  CodecError,
-  type CompiledEntityPolicy,
-  type EntityPolicyConfig,
-  type EntityRecord,
-  type SchemaSource,
-  bindEntityPolicy,
-  extractJsonSchema,
-  validateWithSchema,
-} from "@dyffr/codec";
+import { CodecError, bindEntityPolicy, extractJsonSchema, validateWithSchema } from "@dyffr/codec";
 import type {
+  AuthzIdentity,
+  CompiledEntityPolicy,
+  EntityPolicyConfig,
+  EntityRecord,
+  SchemaSource,
   TransportCapabilities,
   TransportCommandSpec,
   TransportInvocationInput,
   TransportInvocationResult,
   TransportProgressEvent,
-} from "@dyffr/viewsig";
+} from "@dyffr/contracts";
 import type {
   AppBuilderConfig,
   DyffrAppBuilder,
@@ -102,24 +97,12 @@ function createBuilder<TEntity extends EntityRecord>(state: BuilderState<TEntity
       if (!policy) throw new CodecError("INVALID_POLICY", `Query "${name}" requires an active entity policy`);
       const priorityFn = def.priority;
       const isPolicyEntity = (entity: EntityRecord): entity is TEntity => typeof entity[policy.keyField] === "string";
-      const computePriorities = priorityFn
-        ? (entities: readonly EntityRecord[]): Readonly<Record<string, number>> => {
-            const scores: Record<string, number> = {};
-            for (const entity of entities) {
-              const key = entity[policy.keyField];
-              if (typeof key !== "string" || !isPolicyEntity(entity)) continue;
-              scores[key] = priorityFn(entity);
-            }
-            return scores;
-          }
-        : undefined;
       const nextQueries = new Map(state.queries);
       nextQueries.set(name, {
         spec: () => buildCommandSpec(name, "query", def.filters, def.description, false),
         accessor: {
           policy,
           priority: priorityFn ? (entity: EntityRecord): number => (isPolicyEntity(entity) ? priorityFn(entity) : 0) : undefined,
-          computePriorities,
           fetch: async (rawFilters, keys, ifNoneMatchCas) => {
             const parsed = await validateWithSchema(def.filters, rawFilters);
             if (parsed.issues) {

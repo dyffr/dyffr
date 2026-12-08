@@ -1,5 +1,5 @@
 import { MemoryBaselineRing, bindEntityPolicy, createCodec } from "@dyffr/codec";
-import type { TransportApp, TransportInvocationInput, TransportInvocationResult } from "@dyffr/viewsig";
+import { PROTOCOL_VERSION, type TransportApp, type TransportInvocationInput, type TransportInvocationResult } from "@dyffr/contracts";
 import { sqliteHmac, sqliteInvoke } from "./sqlite.core";
 import type { SqliteTask } from "./sqlite.types";
 
@@ -16,7 +16,7 @@ export function createStatefulSqliteApp(_dbPath = ":memory:"): TransportApp {
 
   return {
     name: "stateful-sqlite",
-    version: 1,
+    version: PROTOCOL_VERSION,
     capabilities: { baseline: true, merkle: false, wal: false, gate: false },
     commands: [
       {
@@ -32,8 +32,7 @@ export function createStatefulSqliteApp(_dbPath = ":memory:"): TransportApp {
         argKeys: ["state"],
       },
     ],
-    invoke: (input: TransportInvocationInput): Promise<TransportInvocationResult> =>
-      sqliteInvoke(codec.policy.name, ring.maxEntriesPerScope, input),
+    invoke: (input: TransportInvocationInput): Promise<TransportInvocationResult> => sqliteInvoke(codec, ring, input),
   };
 }
 

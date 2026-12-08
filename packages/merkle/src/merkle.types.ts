@@ -1,4 +1,4 @@
-import type { JsonObject } from "@dyffr/codec";
+import type { JsonObject } from "@dyffr/contracts";
 
 export interface Radix16Node {
   readonly prefix: string;

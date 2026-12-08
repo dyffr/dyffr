@@ -11,6 +11,7 @@ import {
   PURE_PACKAGE_DIRS,
   type PackageContext,
   addNodeIssue,
+  isProductSrc,
 } from "./types";
 
 interface BoundaryCtx {
@@ -50,9 +51,9 @@ function isTypeOnlyPosition(node: ts.Node): boolean {
   return false;
 }
 
-function resolveLocalTarget(rootDir: string, fromFile: string, specifier: string): string | null {
+export function resolveLocalTarget(rootDir: string, fromFile: string, specifier: string): string | null {
   const base = resolve(dirname(fromFile), specifier);
-  for (const candidate of [base, `${base}.ts`, `${base}.tsx`, `${base}/index.ts`, `${base}/index.tsx`]) {
+  for (const candidate of [base, `${base}.ts`, `${base}.tsx`, `${base}.d.ts`, `${base}.js`, `${base}/index.ts`, `${base}/index.tsx`]) {
     if (existsSync(candidate)) return relative(rootDir, candidate).replaceAll("\\", "/");
   }
   return null;
@@ -78,6 +79,9 @@ function validateLocalImport(ctx: BoundaryCtx, specNode: ts.Node, specifier: str
   if (target !== null) {
     addEdge(ctx.edges, ctx.relPath, target);
     if (!typeOnly) addEdge(ctx.valueEdges, ctx.relPath, target);
+    if (ctx.inSrc && (!isProductSrc(target) || target.endsWith(".d.ts"))) {
+      addNodeIssue(ctx.sf, ctx.relPath, specNode, "dag-boundary", `forbidden import target '${target}'`, ctx.issues);
+    }
   }
   if (
     ctx.pkg !== null &&
@@ -93,8 +97,12 @@ function validateWorkspaceImport(ctx: BoundaryCtx, specNode: ts.Node, specifier:
   if (specifier.split("/").length > 2)
     addNodeIssue(ctx.sf, ctx.relPath, specNode, "dag-boundary", `subpath import '${specifier}' forbidden`, ctx.issues);
   if (ctx.pkg === null) return;
+  if (specifier === ctx.pkg.key) {
+    addNodeIssue(ctx.sf, ctx.relPath, specNode, "dag-boundary", `self-import '${specifier}' forbidden`, ctx.issues);
+    return;
+  }
   const allowed = ALLOWED_WORKSPACE_DEPS[ctx.pkg.key];
-  if (allowed !== undefined && specifier !== ctx.pkg.key && !allowed.includes(specifier)) {
+  if (allowed !== undefined && !allowed.includes(specifier)) {
     addNodeIssue(ctx.sf, ctx.relPath, specNode, "dag-boundary", `${ctx.pkg.key} must not depend on ${specifier}`, ctx.issues);
   }
 }
@@ -182,6 +190,8 @@ export function checkBoundariesInSourceFile(
     if (ts.isImportDeclaration(node)) checkImportDeclaration(ctx, node);
     else if (ts.isExportDeclaration(node)) checkExportDeclaration(ctx, node);
     else if (ts.isCallExpression(node)) checkDynamicLoad(ctx, node);
+    else if (ctx.inSrc && ts.isImportTypeNode(node))
+      addNodeIssue(ctx.sf, ctx.relPath, node, "no-reexport", "inline import() type forbidden", ctx.issues);
     else if (!checkMathRandomInPure(ctx, node) && ts.isIdentifier(node)) checkGlobalIdentifier(ctx, node, checker);
     ts.forEachChild(node, visit);
   };

@@ -1,6 +1,5 @@
-import type { JsonObject } from "../common.types";
+import type { DiffOp, JsonObject } from "@dyffr/contracts";
 import { collapseTombstonesCore, computeEntityDiffsCore } from "./diff.core";
-import type { DiffOp } from "./diff.types";
 
 export function computeEntityDiffs(
   prevEntities: readonly JsonObject[],

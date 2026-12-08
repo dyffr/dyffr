@@ -1,4 +1,4 @@
-import { UnimplementedError } from "@dyffr/sdk";
+import { UnimplementedError } from "@dyffr/contracts";
 import type { StoreApi } from "./store-api.types";
 
 export function createStoreApi(): StoreApi {

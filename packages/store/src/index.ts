@@ -1,21 +1,5 @@
 export { createMemoryStore, MemoryBaselineStore } from "./memory.wire";
-export {
-  type BaselineEntry,
-  type BaselineStore,
-  BIN_FORMAT_VERSION,
-  DYFI_MAGIC,
-  DYFR_MAGIC,
-  type FileLockHandle,
-  type FsStoreOptions,
-  type IntentFinalizeUpdate,
-  type IntentRecord,
-  type IntentStatus,
-  type IntentStore,
-  type MemoryStoreOptions,
-  type StoreBundle,
-  StoreError,
-  type StoreErrorCode,
-} from "./store.types";
+export type { FileLockHandle, FsStoreOptions, MemoryStoreOptions } from "./store.types";
 export {
   acquireFlock,
   createDefaultCryptoProvider,

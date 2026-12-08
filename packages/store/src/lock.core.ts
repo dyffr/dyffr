@@ -1,4 +1,4 @@
-import { UnimplementedError } from "@dyffr/codec";
+import { UnimplementedError } from "@dyffr/contracts";
 import type { FileLockHandle } from "./store.types";
 
 export function acquireFlockCore(_lockPath: string): FileLockHandle {

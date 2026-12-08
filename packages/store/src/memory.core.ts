@@ -1,6 +1,5 @@
-import { type ProtocolVersion, UnimplementedError } from "@dyffr/codec";
-import type { ScopeMetadata } from "@dyffr/viewsig";
-import type { BaselineEntry, MemoryBaselineStoreState, MemoryStoreOptions, StoreBundle } from "./store.types";
+import { type BaselineEntry, type ProtocolVersion, type ScopeMetadata, type StoreBundle, UnimplementedError } from "@dyffr/contracts";
+import type { MemoryBaselineStoreState, MemoryStoreOptions } from "./store.types";
 
 export function createMemoryStoreStateCore(maxEntriesPerScope: number): MemoryBaselineStoreState {
   return {

@@ -1,12 +1,4 @@
-export class UnimplementedError extends Error {
-  public readonly operation: string;
-
-  public constructor(operation: string) {
-    super(`Unimplemented scaffold operation: ${operation}`);
-    this.name = "UnimplementedError";
-    this.operation = operation;
-  }
-}
+import { DyffrDomainError, type DyffrErrorOptions } from "@dyffr/contracts";
 
 export type CodecErrorCode =
   | "INVALID_CBOR"
@@ -16,20 +8,8 @@ export type CodecErrorCode =
   | "STALE_BASELINE"
   | "UNAUTHENTICATED";
 
-export class DyffrDomainError<TCode extends string> extends Error {
-  public readonly code: TCode;
-  public readonly retryable: boolean;
-
-  public constructor(name: string, code: TCode, message: string, retryable = false) {
-    super(message);
-    this.name = name;
-    this.code = code;
-    this.retryable = retryable;
-  }
-}
-
 export class CodecError extends DyffrDomainError<CodecErrorCode> {
-  public constructor(code: CodecErrorCode, message: string, retryable = false) {
-    super("CodecError", code, message, retryable);
+  public constructor(code: CodecErrorCode, message: string, options?: DyffrErrorOptions) {
+    super("CodecError", code, message, options);
   }
 }

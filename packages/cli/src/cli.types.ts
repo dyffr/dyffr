@@ -1,19 +1,13 @@
-import type { AxisFlags, JsonObject, TransportCommandSpec } from "@dyffr/viewsig";
+import { type AxisFlags, DyffrDomainError, type JsonObject, type TransportCommandSpec } from "@dyffr/contracts";
 
 export interface CliChannelOptions {
   readonly progressFd?: number | undefined;
   readonly traceParent?: string | undefined;
 }
 
-export class CliFlagError extends Error {
-  public readonly code: string;
-  public readonly hint?: string | undefined;
-
+export class CliFlagError extends DyffrDomainError<string> {
   public constructor(code: string, message: string, hint?: string) {
-    super(message);
-    this.name = "CliFlagError";
-    this.code = code;
-    this.hint = hint;
+    super("CliFlagError", code, message, { details: { hint } });
   }
 }
 

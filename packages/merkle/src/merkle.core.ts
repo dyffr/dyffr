@@ -1,4 +1,4 @@
-import { type Blake3Hasher, type JsonObject, type ProtocolVersion, UnimplementedError, type ViewSig } from "@dyffr/codec";
+import { type Blake3Hasher, type JsonObject, type ProtocolVersion, UnimplementedError, type ViewSig } from "@dyffr/contracts";
 import type { MerkleAttestation, MerkleRepairResult, MerkleTrie } from "./merkle.types";
 
 export function parseHaveAttestationCore(_raw: string): MerkleAttestation {

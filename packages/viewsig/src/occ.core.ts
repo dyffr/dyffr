@@ -1,4 +1,4 @@
-import { type CompiledEntityPolicy, type EntityRecord, UnimplementedError, type ViewSig } from "@dyffr/codec";
+import { type CompiledEntityPolicy, type EntityRecord, UnimplementedError, type ViewSig } from "@dyffr/contracts";
 import type { ScopeValidationInput, VisibilityCheckInput } from "./occ.types";
 
 export function assertScopeCompatibleCore(_input: ScopeValidationInput): Promise<void> {

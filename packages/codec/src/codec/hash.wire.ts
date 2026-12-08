@@ -1,6 +1,4 @@
-import type { AuthzIdentity, EntityRecord, JsonValue, ProtocolVersion } from "../common.types";
-import type { Blake3Hasher } from "../schema/crypto.types";
-import type { CompiledEntityPolicy } from "../schema/policy.types";
+import type { AuthzIdentity, Blake3Hasher, CompiledEntityPolicy, EntityRecord, JsonValue, ProtocolVersion } from "@dyffr/contracts";
 import {
   blake3HashCore,
   computeCasDigestCore,
@@ -8,9 +6,6 @@ import {
   computeScopeCore,
   computeStateDigestCore,
   defaultBlake3HasherCore,
-  matchesDigestPrefixCore,
-  percentDecodeTokenPartCore,
-  percentEncodeTokenPartCore,
   toBase64UrlPrefixCore,
 } from "./hash.core";
 
@@ -24,18 +19,6 @@ export function blake3Hash(data: Uint8Array, hasher?: Blake3Hasher): Uint8Array 
 
 export function toBase64UrlPrefix(digest: Uint8Array, chars?: number): string {
   return toBase64UrlPrefixCore(digest, chars);
-}
-
-export function matchesDigestPrefix(fullOrPrefix: string, candidate: string): boolean {
-  return matchesDigestPrefixCore(fullOrPrefix, candidate);
-}
-
-export function percentEncodeTokenPart(value: string): string {
-  return percentEncodeTokenPartCore(value);
-}
-
-export function percentDecodeTokenPart(value: string): string {
-  return percentDecodeTokenPartCore(value);
 }
 
 export function computeSchemaHash<TEntity extends EntityRecord>(policy: CompiledEntityPolicy<TEntity>, hasher?: Blake3Hasher): string {

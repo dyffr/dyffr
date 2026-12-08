@@ -1,4 +1,4 @@
-import type { AxisFlags, JsonObject, JsonSchemaObject, ProtocolVersion, TransportOutcome, ViewSig } from "@dyffr/viewsig";
+import type { AxisFlags, JsonObject, JsonSchemaObject, ProtocolVersion, TransportOutcome, ViewSig } from "@dyffr/contracts";
 
 export interface ServeMcpOptions {
   readonly transport?: "stdio" | "http" | undefined;
@@ -77,15 +77,6 @@ export interface McpHttpServerHandle {
   readonly url: string;
   readonly port: number;
   stop(): Promise<void>;
-}
-
-export interface McpSyncInput extends Pick<AxisFlags, "after" | "budget" | "fields" | "have" | "repair" | "since"> {
-  readonly if_state?: string | undefined;
-  readonly op_id?: string | undefined;
-  readonly plan?: boolean | undefined;
-  readonly allow_racy_cas?: boolean | undefined;
-  readonly until?: string | undefined;
-  readonly timeout?: string | undefined;
 }
 
 export interface McpToolDefinition {

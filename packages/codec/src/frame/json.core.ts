@@ -1,5 +1,4 @@
-import { UnimplementedError } from "../errors.types";
-import type { FrameJsonEnvelope } from "./json.types";
+import { type FrameJsonEnvelope, UnimplementedError } from "@dyffr/contracts";
 
 export function buildFrameJsonCore(_envelope: FrameJsonEnvelope): string {
   throw new UnimplementedError("buildFrameJson");

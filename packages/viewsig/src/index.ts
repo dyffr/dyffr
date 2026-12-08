@@ -1,35 +1,15 @@
+export type { ScopeValidationInput, VisibilityCheckInput } from "./occ.types";
+export { assertScopeCompatible, assertVisible } from "./occ.wire";
+export type { DigestPrefixMatch } from "./token.types";
 export {
   decodeFieldsTag,
   encodeFieldsTag,
-  type FieldsRegistry,
   formatToken,
   formatViewSig,
-  type JsonObject,
-  type JsonSchemaObject,
   matchesDigestPrefix,
-  type ParsedToken,
   parseToken,
   parseViewSig,
-  type ProtocolVersion,
-  UnimplementedError,
-  type ViewSig,
-  ViewSigError,
-  type ViewSigErrorCode,
-  WIRE_PREFIX_CHARS,
-} from "@dyffr/codec";
-export type { ScopeMetadata, ScopeValidationInput, VisibilityCheckInput } from "./occ.types";
-export { assertScopeCompatible, assertVisible } from "./occ.wire";
-export {
-  type AxisFlags,
-  type ExitCode,
-  OUTCOME_TO_EXIT_CODE,
-  type TransportApp,
-  type TransportCapabilities,
-  type TransportCommandSpec,
-  type TransportErrorPayload,
-  type TransportFrameData,
-  type TransportInvocationInput,
-  type TransportInvocationResult,
-  type TransportOutcome,
-  type TransportProgressEvent,
-} from "./transport.types";
+  percentDecodeTokenPart,
+  percentEncodeTokenPart,
+  resolveDigestPrefix,
+} from "./token.wire";

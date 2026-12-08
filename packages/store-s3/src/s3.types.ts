@@ -1,4 +1,4 @@
-import type { ProtocolVersion } from "@dyffr/codec";
+import type { ProtocolVersion } from "@dyffr/contracts";
 
 export interface S3StoreOptions {
   readonly bucket: string;

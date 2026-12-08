@@ -1,4 +1,4 @@
-import type { EntityRecord, JsonObject } from "@dyffr/codec";
+import type { EntityRecord, JsonObject } from "@dyffr/contracts";
 import { evaluateCelSubsetCore, parseCelSubsetCore } from "./cel.core";
 import type { CelAstNode, GateConfig, GatePollResult, GateWaitInput } from "./gate.types";
 import { waitForGateCore } from "./waiter.core";

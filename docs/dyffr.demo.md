@@ -316,7 +316,8 @@ Stateful ACID engines (SQLite/KV/event stores, Surface read adapters) already ow
 
 ```ts
 import { createCodec, computeScope, MemoryBaselineRing } from "@dyffr/codec";
-import { parseToken, assertVisible, ViewSigError } from "@dyffr/viewsig";
+import { ViewSigError } from "@dyffr/contracts";
+import { parseToken, assertVisible } from "@dyffr/viewsig";
 
 // 1. Pure zero-I/O codec with injected host secret HMAC and bounded in-memory baseline ring
 const orderCodec = createCodec(OrderPolicy, {

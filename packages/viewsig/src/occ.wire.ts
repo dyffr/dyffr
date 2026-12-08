@@ -1,4 +1,4 @@
-import type { CompiledEntityPolicy, EntityRecord, ViewSig } from "@dyffr/codec";
+import type { CompiledEntityPolicy, EntityRecord, ViewSig } from "@dyffr/contracts";
 import { assertScopeCompatibleCore, assertVisibleCore } from "./occ.core";
 import type { ScopeValidationInput, VisibilityCheckInput } from "./occ.types";
 

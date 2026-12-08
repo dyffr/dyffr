@@ -6,9 +6,8 @@
   "dyffrScaffold": true,
   "files": ["dist"],
   "dependencies": {
-    "@dyffr/codec": "workspace:*",
-    "@dyffr/store": "workspace:*",
-    "@dyffr/viewsig": "workspace:*"
+    "@dyffr/contracts": "workspace:*",
+    "@dyffr/store": "workspace:*"
   },
   "exports": {
     ".": {

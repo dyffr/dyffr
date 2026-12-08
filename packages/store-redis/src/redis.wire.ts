@@ -1,5 +1,4 @@
-import type { ProtocolVersion } from "@dyffr/codec";
-import type { StoreBundle } from "@dyffr/store";
+import type { ProtocolVersion, StoreBundle } from "@dyffr/contracts";
 import { buildRedisKeyCore, createRedisStoreCore } from "./redis.core";
 import type { RedisStoreOptions } from "./redis.types";
 
