@@ -10,9 +10,12 @@ import type { FileLockHandle } from "@dyffr/store";
 
 export type GateErrorCode = "INVALID_CEL" | "FUEL_EXHAUSTED" | "WAITER_LIMIT_EXCEEDED" | "GATE_TIMEOUT";
 
-export class GateError extends DyffrDomainError<GateErrorCode> {
+export class GateError extends DyffrDomainError {
+  public override readonly code: GateErrorCode;
+
   public constructor(code: GateErrorCode, message: string, retryable = false, retryAfterMs?: number) {
     super("GateError", code, message, { retryable, details: { retryAfterMs } });
+    this.code = code;
   }
 }
 

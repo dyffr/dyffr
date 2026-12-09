@@ -1,4 +1,4 @@
-import { MemoryBaselineRing, bindEntityPolicy, createCodec } from "@dyffr/codec";
+import { type MemoryBaselineRing, bindEntityPolicy, createCodec, createMemoryBaselineRing } from "@dyffr/codec";
 import { PROTOCOL_VERSION, type TransportApp, type TransportInvocationInput, type TransportInvocationResult } from "@dyffr/contracts";
 import { sqliteHmac, sqliteInvoke } from "./sqlite.core";
 import type { SqliteTask } from "./sqlite.types";
@@ -12,7 +12,7 @@ export function createStatefulSqliteApp(_dbPath = ":memory:"): TransportApp {
   const codec = createCodec(TaskPolicy, {
     crypto: { hmac: sqliteHmac },
   });
-  const ring = new MemoryBaselineRing<SqliteTask>({ maxEntriesPerScope: 8 });
+  const ring: MemoryBaselineRing<SqliteTask> = createMemoryBaselineRing<SqliteTask>({ maxEntriesPerScope: 8 });
 
   return {
     name: "stateful-sqlite",

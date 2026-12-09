@@ -25,7 +25,7 @@ export function matchesDigestPrefix(fullOrPrefix: string, candidate: string): bo
   return matchesDigestPrefixCore(fullOrPrefix, candidate);
 }
 
-export function resolveDigestPrefix(candidates: Iterable<string>, fullOrPrefix: string): DigestPrefixMatch {
+export function resolveDigestPrefix(candidates: readonly string[], fullOrPrefix: string): DigestPrefixMatch {
   return resolveDigestPrefixCore(candidates, fullOrPrefix);
 }
 

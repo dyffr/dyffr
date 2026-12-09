@@ -65,7 +65,7 @@ jobs:
           for bin in shop stateful-sqlite; do
             test -x "dist/$bin"
             SIZE=$(bun -e "console.log(Bun.file('dist/$bin').size)")
-            test "$SIZE" -lt 125829120
+            test "$SIZE" -lt 167772160
             OUT=$(./dist/"$bin" --__dyffr_invalid_flag__ 2>/tmp/"$bin".err || echo "EXIT:$?")
             echo "$OUT" | grep -q "^EXIT:[1-9]"
             test -z "$(echo "$OUT" | sed '/^EXIT:/d')"

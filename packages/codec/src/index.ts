@@ -1,5 +1,6 @@
 export type { MemoryBaselineRingOptions } from "./cache/ring.types";
-export { MemoryBaselineRing } from "./cache/ring.wire";
+export { createMemoryBaselineRing } from "./cache/ring.wire";
+export type { MemoryBaselineRing } from "./cache/ring.wire";
 export { decodeCanonicalCbor, encodeCanonicalCbor } from "./codec/cbor.wire";
 export { collapseTombstones, computeEntityDiffs } from "./codec/diff.wire";
 export {

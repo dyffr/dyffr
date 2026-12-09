@@ -11,9 +11,12 @@ import {
 
 export type WalErrorCode = "MISSING_OP_ID" | "EXPIRED_AMBIGUOUS" | "AMBIGUOUS_COMMIT" | ViewSigErrorCode;
 
-export class WalError extends DyffrDomainError<WalErrorCode> {
+export class WalError extends DyffrDomainError {
+  public override readonly code: WalErrorCode;
+
   public constructor(code: WalErrorCode, opId: string, message: string, retryable = false) {
     super("WalError", code, message, { retryable, details: { opId } });
+    this.code = code;
   }
 }
 

@@ -9,8 +9,8 @@ export function writePrimaryFrameCore(_text: string): void {
   throw new UnimplementedError("writePrimaryFrame");
 }
 
-export function writeStderrErrorCore(_payload: TransportErrorPayload): void {
-  throw new UnimplementedError("writeStderrError");
+export function writeStderrErrorCore(payload: TransportErrorPayload): void {
+  process.stderr.write(`${JSON.stringify(payload)}\n`);
 }
 
 export function writeProgressHeartbeatCore(_event: TransportProgressEvent, _options?: CliChannelOptions): void {

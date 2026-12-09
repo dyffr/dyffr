@@ -8,8 +8,11 @@ export type CodecErrorCode =
   | "STALE_BASELINE"
   | "UNAUTHENTICATED";
 
-export class CodecError extends DyffrDomainError<CodecErrorCode> {
+export class CodecError extends DyffrDomainError {
+  public override readonly code: CodecErrorCode;
+
   public constructor(code: CodecErrorCode, message: string, options?: DyffrErrorOptions) {
     super("CodecError", code, message, options);
+    this.code = code;
   }
 }

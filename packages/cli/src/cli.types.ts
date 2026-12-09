@@ -5,7 +5,7 @@ export interface CliChannelOptions {
   readonly traceParent?: string | undefined;
 }
 
-export class CliFlagError extends DyffrDomainError<string> {
+export class CliFlagError extends DyffrDomainError {
   public constructor(code: string, message: string, hint?: string) {
     super("CliFlagError", code, message, { details: { hint } });
   }

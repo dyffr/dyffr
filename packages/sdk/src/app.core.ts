@@ -171,8 +171,8 @@ export function createDyffrNamespaceCore(pipelines: BuilderPipelines): DyffrName
         authzFn: () => {
           throw new CodecError("UNAUTHENTICATED", "authz handler not configured; call .authz() before invoke");
         },
-        queries: new Map(),
-        mutates: new Map(),
+        queries: new Map<string, QueryRunner>(),
+        mutates: new Map<string, MutateRunner>(),
       }),
   };
 }

@@ -13,7 +13,7 @@ export function matchesDigestPrefixCore(_fullOrPrefix: string, _candidate: strin
   throw new UnimplementedError("matchesDigestPrefix");
 }
 
-export function resolveDigestPrefixCore(_candidates: Iterable<string>, _fullOrPrefix: string): DigestPrefixMatch {
+export function resolveDigestPrefixCore(_candidates: readonly string[], _fullOrPrefix: string): DigestPrefixMatch {
   throw new UnimplementedError("resolveDigestPrefix");
 }
 

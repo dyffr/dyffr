@@ -1,7 +1,7 @@
 import type { ExitCode, JsonObject, TransportApp, TransportErrorPayload, TransportProgressEvent } from "@dyffr/contracts";
 import { resolveProgressFdCore, writePrimaryFrameCore, writeProgressHeartbeatCore, writeStderrErrorCore } from "./channel.core";
 import { serveCliCore } from "./cli.core";
-import type { CliChannelOptions, ParsedCliInvocation, ServeCliOptions } from "./cli.types";
+import { type CliChannelOptions, CliFlagError, type ParsedCliInvocation, type ServeCliOptions } from "./cli.types";
 import { parseCliArgsCore } from "./flags.core";
 import { renderHumanTableCore } from "./render.core";
 
@@ -29,6 +29,19 @@ export function renderHumanTable(entities: readonly JsonObject[], columns?: read
   return renderHumanTableCore(entities, columns);
 }
 
-export function serveCli(app: TransportApp, options?: ServeCliOptions): Promise<ExitCode> {
-  return serveCliCore(app, options);
+export async function serveCli(app: TransportApp, options?: ServeCliOptions): Promise<ExitCode> {
+  try {
+    return await serveCliCore(app, options);
+  } catch (error) {
+    if (error instanceof CliFlagError) {
+      writeStderrError({
+        code: error.code,
+        retryable: error.retryable,
+        trace_id: crypto.randomUUID(),
+        hint: error.details.hint,
+      });
+      return 1;
+    }
+    throw error;
+  }
 }

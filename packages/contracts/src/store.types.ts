@@ -8,9 +8,12 @@ export const BIN_FORMAT_VERSION: ProtocolVersion = 1;
 
 export type StoreErrorCode = "CORRUPT_RECORD" | "AMBIGUOUS_PREFIX" | "LOCK_CONTENTION" | "IO_ERROR" | "UNSUPPORTED";
 
-export class StoreError extends DyffrDomainError<StoreErrorCode> {
+export class StoreError extends DyffrDomainError {
+  public override readonly code: StoreErrorCode;
+
   public constructor(code: StoreErrorCode, message: string, options?: DyffrErrorOptions) {
     super("StoreError", code, message, options);
+    this.code = code;
   }
 }
 
@@ -25,13 +28,7 @@ export interface BaselineEntry {
 
 export type IntentStatus = "PENDING" | "COMMITTED" | "ABORTED" | "EXPIRED_AMBIGUOUS";
 
-export interface IntentRecord {
-  readonly protocolVer: ProtocolVersion;
-  readonly scope: string;
-  readonly opId: string;
-  readonly status: IntentStatus;
-  readonly expectedCas: string | null;
-  readonly leaseExpiresAtMs: number;
+interface IntentResultFields {
   readonly resultFrameText?: string | undefined;
   readonly resultFrameJson?: string | undefined;
   readonly resultToken?: string | null | undefined;
@@ -41,15 +38,17 @@ export interface IntentRecord {
   readonly actualCas?: string | undefined;
 }
 
-export interface IntentFinalizeUpdate {
+export interface IntentRecord extends IntentResultFields {
+  readonly protocolVer: ProtocolVersion;
+  readonly scope: string;
+  readonly opId: string;
+  readonly status: IntentStatus;
+  readonly expectedCas: string | null;
+  readonly leaseExpiresAtMs: number;
+}
+
+export interface IntentFinalizeUpdate extends IntentResultFields {
   readonly status: "COMMITTED" | "ABORTED" | "EXPIRED_AMBIGUOUS";
-  readonly resultFrameText?: string | undefined;
-  readonly resultFrameJson?: string | undefined;
-  readonly resultToken?: string | null | undefined;
-  readonly errorCode?: string | undefined;
-  readonly errorMessage?: string | undefined;
-  readonly errorRetryable?: boolean | undefined;
-  readonly actualCas?: string | undefined;
 }
 
 export interface BaselineStore {
