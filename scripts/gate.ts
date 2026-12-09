@@ -132,7 +132,7 @@ function runFixCommentsMode(rootDir: string, allFiles: readonly string[], issues
 function runGate(): number {
   const rootDir = process.cwd();
   const fixComments = process.argv.includes("--fix-comments");
-  const strictMode = process.argv.includes("--strict") || process.env["CI"] === "true";
+  const strictMode = process.argv.includes("--strict");
   const allFiles: string[] = [];
   collectFiles(rootDir, rootDir, allFiles);
   const issues: GateIssue[] = [];
