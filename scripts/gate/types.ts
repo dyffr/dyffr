@@ -153,7 +153,7 @@ export const ALLOWED_WORKSPACE_DEPS: Record<string, readonly string[]> = {
   "@dyffr/gate": ["@dyffr/contracts", "@dyffr/store"],
   "@dyffr/cli": ["@dyffr/contracts"],
   "@dyffr/mcp": ["@dyffr/contracts"],
-  "@dyffr/sdk": ["@dyffr/codec", "@dyffr/contracts", "@dyffr/gate", "@dyffr/merkle", "@dyffr/store", "@dyffr/wal"],
+  "@dyffr/sdk": ["@dyffr/codec", "@dyffr/contracts", "@dyffr/gate", "@dyffr/merkle", "@dyffr/store", "@dyffr/viewsig", "@dyffr/wal"],
   "examples/shop": ["@dyffr/contracts", "@dyffr/sdk", "@dyffr/cli", "@dyffr/mcp"],
   "examples/stateful-sqlite": ["@dyffr/contracts", "@dyffr/codec", "@dyffr/viewsig", "@dyffr/cli", "@dyffr/mcp"],
 };

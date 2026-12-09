@@ -1,5 +1,5 @@
 import type { CompiledEntityPolicy, EntityPolicyConfig, EntityPolicyIr, EntityRecord, FieldClass } from "@dyffr/contracts";
-import { bindEntityPolicyCore, classifyPathCore, exportPolicyIrCore, importPolicyIrCore } from "./policy.core";
+import { bindEntityPolicyCore, classifyPathCore, exportPolicyIrCore, importPolicyIrCore, matchesFieldPatternCore } from "./policy.core";
 
 export function bindEntityPolicy<TEntity extends EntityRecord>(
   name: string,
@@ -19,4 +19,8 @@ export function importPolicyIr(ir: EntityPolicyIr): CompiledEntityPolicy<EntityR
 
 export function classifyPath<TEntity extends EntityRecord>(policy: CompiledEntityPolicy<TEntity>, path: string): FieldClass {
   return classifyPathCore(policy, path);
+}
+
+export function matchesFieldPattern(pattern: string, normPath: string): boolean {
+  return matchesFieldPatternCore(pattern, normPath);
 }

@@ -1,4 +1,22 @@
-import type { AxisFlags, JsonObject, JsonSchemaObject, ProtocolVersion, TransportOutcome, ViewSig } from "@dyffr/contracts";
+import type {
+  AxisFlags,
+  JsonObject,
+  JsonSchemaObject,
+  ProtocolVersion,
+  TransportApp,
+  TransportCapabilities,
+  TransportInvocationResult,
+  TransportOutcome,
+  TransportProgressEvent,
+  ViewSig,
+} from "@dyffr/contracts";
+
+export interface McpTransportDeps {
+  readonly buildTools: (app: TransportApp) => readonly McpToolDefinition[];
+  readonly extractSync: (rawArgs: JsonObject, caps: TransportCapabilities) => ExtractedMcpArgs;
+  readonly mapOutcome: (result: TransportInvocationResult) => McpToolCallResult;
+  readonly formatProgress: (token: string | number, event: TransportProgressEvent) => McpProgressNotification;
+}
 
 export interface ServeMcpOptions {
   readonly transport?: "stdio" | "http" | undefined;

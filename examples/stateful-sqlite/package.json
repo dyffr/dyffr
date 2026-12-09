@@ -1,13 +1,13 @@
 {
-  "name": "dyffr-example-stateful-sqlite",
+  "name": "@dyffr/example-stateful-sqlite",
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "dyffrScaffold": true,
   "dependencies": {
     "@dyffr/cli": "workspace:*",
     "@dyffr/codec": "workspace:*",
     "@dyffr/contracts": "workspace:*",
-    "@dyffr/mcp": "workspace:*"
+    "@dyffr/mcp": "workspace:*",
+    "@dyffr/viewsig": "workspace:*"
   }
 }

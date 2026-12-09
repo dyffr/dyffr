@@ -11,6 +11,11 @@
     "rejectNonFinite": ["NaN", "Infinity", "-Infinity"]
   },
   "percentEscape": [{ "raw": "etag:v1/a,b~c%20", "encoded": "etag%3Av1%2Fa%2Cb%7Ec%2520" }, { "raw": "ord 1", "encoded": "ord%201" }],
+  "base64Url": [
+    { "hex": "", "encoded": "" },
+    { "hex": "0c", "encoded": "DA" },
+    { "hex": "af1349b9f5f9a1a6a0404dea36dcc949", "encoded": "rxNJufX5oaagQE3qNtzJSQ" }
+  ],
   "fieldsBitset": {
     "knownPaths": ["customer", "etaMin", "items", "status"],
     "cases": [{ "selected": ["status", "items"], "tag": "fDA" }]
@@ -87,7 +92,24 @@
     "headerFixedBytes": 26,
     "verEndianness": "u16be",
     "stateDigestBytes": 16,
-    "casLenEndianness": "u32be"
+    "casLenEndianness": "u32be",
+    "intentHeaderFixedBytes": 10,
+    "intentPayloadLenEndianness": "u32be"
+  },
+  "digestSpec": {
+    "hash": "blake3-128",
+    "casDigestBytes": 8,
+    "schemaHashTuple": ["version", "name", "keyField", "sortedFieldClasses", "keyedMaps", "priorityRanks"],
+    "scopeTuple": ["version", "cmd", "canonicalFilters", "authzIdentity", "schemaHash"],
+    "stateTuple": ["version", "sortedPiSyncEntities"],
+    "fieldsDigestTagPrefix": "d",
+    "fieldsDigestPrefixChars": 4
+  },
+  "merkleSpec": {
+    "radix": 16,
+    "leafPrefix": "dyffr:merkle:v1:leaf:",
+    "nodePrefix": "dyffr:merkle:v1:node:",
+    "emptyRoot": "00000000"
   },
   "secretHmacSpec": {
     "prefix": "hmac:",

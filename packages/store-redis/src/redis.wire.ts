@@ -1,4 +1,5 @@
 import type { ProtocolVersion, StoreBundle } from "@dyffr/contracts";
+import { decodeBinRecord, decodeIntentRecord, encodeBinRecord, encodeIntentRecord, parseScopeMetaText } from "@dyffr/store";
 import { buildRedisKeyCore, createRedisStoreCore } from "./redis.core";
 import type { RedisStoreOptions } from "./redis.types";
 
@@ -13,5 +14,11 @@ export function buildRedisKey(
 }
 
 export function createRedisStore(options?: RedisStoreOptions): StoreBundle {
-  return createRedisStoreCore(options);
+  return createRedisStoreCore(options, {
+    encodeBin: encodeBinRecord,
+    decodeBin: decodeBinRecord,
+    encodeIntent: encodeIntentRecord,
+    decodeIntent: decodeIntentRecord,
+    parseScopeMeta: parseScopeMetaText,
+  });
 }

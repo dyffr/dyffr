@@ -1,9 +1,9 @@
-import { type JsonValue, UnimplementedError } from "@dyffr/contracts";
+import { type JsonValue, decodeCbor, encodeCbor } from "@dyffr/contracts";
 
-export function encodeCanonicalCborCore(_value: JsonValue): Uint8Array {
-  throw new UnimplementedError("encodeCanonicalCbor");
+export function encodeCanonicalCborCore(value: JsonValue): Uint8Array {
+  return encodeCbor(value);
 }
 
-export function decodeCanonicalCborCore(_bytes: Uint8Array): JsonValue {
-  throw new UnimplementedError("decodeCanonicalCbor");
+export function decodeCanonicalCborCore(bytes: Uint8Array): JsonValue {
+  return decodeCbor(bytes);
 }

@@ -20,17 +20,27 @@ import type {
   McpStdioOptions,
   McpToolCallResult,
   McpToolDefinition,
+  McpTransportDeps,
   ServeMcpOptions,
 } from "./mcp.types";
 import { buildMcpToolsCore, extractSyncArgsCore } from "./schema.core";
 import { serveMcpStdioCore } from "./stdio.core";
+
+function transportDeps(): McpTransportDeps {
+  return {
+    buildTools: buildMcpToolsCore,
+    extractSync: extractSyncArgsCore,
+    mapOutcome: mapOutcomeToMcpCore,
+    formatProgress: formatProgressNotificationCore,
+  };
+}
 
 export function createMcpClientProxy(options: McpClientProxyOptions): McpClientProxy {
   return createMcpClientProxyCore(options);
 }
 
 export function serveMcpHttp(app: TransportApp, options?: McpHttpOptions): Promise<McpHttpServerHandle> {
-  return serveMcpHttpCore(app, options);
+  return serveMcpHttpCore(app, options, transportDeps());
 }
 
 export function mapOutcomeToMcp(result: TransportInvocationResult): McpToolCallResult {
@@ -58,9 +68,12 @@ export function extractSyncArgs(rawArgs: JsonObject, capabilities: TransportCapa
 }
 
 export function serveMcpStdio(app: TransportApp, options?: McpStdioOptions): Promise<void> {
-  return serveMcpStdioCore(app, options);
+  return serveMcpStdioCore(app, options, transportDeps());
 }
 
 export function serveMcp(app: TransportApp, options?: ServeMcpOptions): Promise<void> {
-  return serveMcpCore(app, options);
+  return serveMcpCore(app, options, {
+    serveStdio: (target: TransportApp, opts?: McpStdioOptions) => serveMcpStdioCore(target, opts, transportDeps()),
+    serveHttp: (target: TransportApp, opts?: McpHttpOptions) => serveMcpHttpCore(target, opts, transportDeps()),
+  });
 }

@@ -1,3 +1,4 @@
+import { encodeCanonicalCbor } from "@dyffr/codec";
 import type { Blake3Hasher, JsonObject, ProtocolVersion, ViewSig } from "@dyffr/contracts";
 import {
   buildMerkleTrieCore,
@@ -18,7 +19,7 @@ export function buildMerkleTrie(
   keyField: string,
   hasher?: Blake3Hasher,
 ): MerkleTrie {
-  return buildMerkleTrieCore(protocolVer, entities, keyField, hasher);
+  return buildMerkleTrieCore(protocolVer, entities, keyField, encodeCanonicalCbor, hasher);
 }
 
 export function computeAttestation(
@@ -28,7 +29,7 @@ export function computeAttestation(
   viewSig?: ViewSig | null,
   hasher?: Blake3Hasher,
 ): MerkleAttestation {
-  return computeAttestationCore(protocolVer, sliceEntities, keyField, viewSig, hasher);
+  return computeAttestationCore(protocolVer, sliceEntities, keyField, viewSig, encodeCanonicalCbor, hasher);
 }
 
 export function verifyHaveAttestation(expected: MerkleAttestation, actual: MerkleAttestation): boolean {
@@ -36,5 +37,5 @@ export function verifyHaveAttestation(expected: MerkleAttestation, actual: Merkl
 }
 
 export function extractRepairSubtree(trie: MerkleTrie, prefix: string): MerkleRepairResult {
-  return extractRepairSubtreeCore(trie, prefix);
+  return extractRepairSubtreeCore(trie, prefix, encodeCanonicalCbor);
 }

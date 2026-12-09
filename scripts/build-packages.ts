@@ -4,8 +4,9 @@ import ts from "typescript";
 import { loadBaseTsConfig } from "./shared";
 
 const BUILD_ORDER: readonly string[] = [
-  "codec",
+  "contracts",
   "viewsig",
+  "codec",
   "merkle",
   "store",
   "store-redis",

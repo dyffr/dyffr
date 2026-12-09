@@ -1,12 +1,15 @@
-import type { CodecOptions } from "@dyffr/codec";
+import type { CodecInstance, CodecOptions } from "@dyffr/codec";
 import type {
   AuthzIdentity,
+  BaselineEntry,
   CompiledEntityPolicy,
+  CryptoProvider,
   EntityPolicyConfig,
   EntityRecord,
   EntitySnapshot,
   JsonObject,
   MutateOutcome,
+  ParsedToken,
   ProtocolVersion,
   SchemaSource,
   ScopeMetadata,
@@ -140,3 +143,27 @@ export interface DyffrNamespace {
   ): CompiledEntityPolicy<TEntity>;
   app(config: AppBuilderConfig): DyffrAppBuilder<EntityRecord>;
 }
+
+export interface MutateHelpers {
+  readonly validateCaps: (caps: TransportCapabilities, input: TransportInvocationInput) => TransportInvocationResult | null;
+  readonly failResult: (code: string, hint: string, traceId: string, retryable?: boolean) => TransportInvocationResult;
+  readonly resolveCrypto: <T extends EntityRecord>(ctx: PipelineContext<T>) => CryptoProvider;
+  readonly normalizeJson: (val: EntityRecord) => JsonObject;
+  readonly authzDigest: (authz: AuthzIdentity) => string;
+}
+
+export interface MutateExecuteEnv<TEntity extends EntityRecord, TArgs extends EntityRecord> {
+  readonly ctx: PipelineContext<TEntity>;
+  readonly def: MutateHandlerDef<TEntity, TArgs>;
+  readonly queryAcc: RegisteredQueryAccessor;
+  readonly codec: CodecInstance<EntityRecord>;
+  readonly args: TArgs;
+  readonly scope: string;
+  readonly ifTok: ParsedToken | null;
+  readonly prevEntry: BaselineEntry | null;
+  readonly input: TransportInvocationInput;
+  readonly caps: TransportCapabilities;
+  readonly helpers: MutateHelpers;
+}
+
+export type MutateStep<T> = { readonly error: TransportInvocationResult } | { readonly error?: undefined; readonly value: T };

@@ -9,6 +9,7 @@ export {
   encodeBinRecord,
   encodeIntentRecord,
   formatSecretHmac,
+  parseScopeMetaText,
   releaseFlock,
   resolveCacheRoot,
   resolveSecretKeyPath,

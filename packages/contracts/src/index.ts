@@ -1,3 +1,18 @@
+export { blake3Digest } from "./blake3.wire";
+export {
+  bytesEqual,
+  compareBytes,
+  compareUtf8,
+  decodeBase64Url,
+  decodeUtf8,
+  encodeBase64Url,
+  encodeUtf8,
+  findUniquePrefixHit,
+  fromHex,
+  matchesDigestPrefix,
+  toHex,
+} from "./bytes.wire";
+export { decodeCbor, encodeCbor } from "./cbor.wire";
 export {
   type AuthzIdentity,
   type Blake3Hasher,
@@ -37,6 +52,7 @@ export {
   type ViewSig,
   WIRE_PREFIX_CHARS,
 } from "./frame.types";
+export { isJsonArray, isJsonObject, jsonValuesEqual, parseJsonValue, sanitizeJsonValue } from "./json.wire";
 export type {
   CompiledEntityPolicy,
   EntityPolicyConfig,

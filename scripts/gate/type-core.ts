@@ -42,6 +42,15 @@ function checkTypeList(
   return null;
 }
 
+function isLibDeclaredSymbol(symbol: ts.Symbol): boolean {
+  const decls = symbol.getDeclarations();
+  if (decls === undefined || decls.length === 0) return false;
+  return decls.every((d) => {
+    const fileName = d.getSourceFile().fileName;
+    return fileName.includes("/node_modules/") || fileName.includes("\\node_modules\\");
+  });
+}
+
 function checkObjectMembers(
   type: ts.ObjectType,
   checker: ts.TypeChecker,
@@ -50,6 +59,7 @@ function checkObjectMembers(
   cache: Map<ts.Type, "any" | "unknown" | "clean">,
 ): "any" | "unknown" | null {
   for (const prop of checker.getPropertiesOfType(type)) {
+    if (isLibDeclaredSymbol(prop)) continue;
     const hit = containsAnyOrUnknown(checker.getTypeOfSymbolAtLocation(prop, anchor), checker, anchor, seen, cache);
     if (hit !== null) return hit;
   }

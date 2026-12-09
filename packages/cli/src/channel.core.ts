@@ -1,18 +1,36 @@
-import { type TransportErrorPayload, type TransportProgressEvent, UnimplementedError } from "@dyffr/contracts";
-import type { CliChannelOptions } from "./cli.types";
+import { writeSync } from "node:fs";
+import type { TransportErrorPayload, TransportProgressEvent } from "@dyffr/contracts";
+import { type CliChannelOptions, CliFlagError } from "./cli.types";
 
-export function resolveProgressFdCore(_rawFd?: number): number | null {
-  throw new UnimplementedError("resolveProgressFd");
+export function resolveProgressFdCore(rawFd?: number): number | null {
+  const candidate = rawFd !== undefined ? String(rawFd) : process.env["DYFFR_PROGRESS_FD"];
+  if (candidate === undefined || candidate.length === 0) return null;
+  if (!/^[1-9][0-9]*$/.test(candidate)) {
+    throw new CliFlagError("INVALID_FLAG", `Invalid progress fd "${candidate}"`);
+  }
+  const fd = Number(candidate);
+  if (fd <= 2) throw new CliFlagError("INVALID_FLAG", "Progress fd must be >= 3");
+  return fd;
 }
 
-export function writePrimaryFrameCore(_text: string): void {
-  throw new UnimplementedError("writePrimaryFrame");
+export function isStdoutTtyCore(): boolean {
+  return process.stdout.isTTY ?? false;
+}
+
+export function writePrimaryFrameCore(text: string): void {
+  if (text.length > 0) process.stdout.write(`${text}\n`);
 }
 
 export function writeStderrErrorCore(payload: TransportErrorPayload): void {
   process.stderr.write(`${JSON.stringify(payload)}\n`);
 }
 
-export function writeProgressHeartbeatCore(_event: TransportProgressEvent, _options?: CliChannelOptions): void {
-  throw new UnimplementedError("writeProgressHeartbeat");
+export function writeProgressHeartbeatCore(event: TransportProgressEvent, options?: CliChannelOptions): void {
+  const line = `${JSON.stringify({ ...event, trace_id: options?.traceParent })}\n`;
+  const fd = options?.progressFd;
+  if (fd !== undefined && fd > 2) {
+    writeSync(fd, line);
+    return;
+  }
+  process.stderr.write(line);
 }

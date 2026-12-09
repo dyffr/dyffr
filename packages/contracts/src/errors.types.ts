@@ -1,11 +1,10 @@
-export class UnimplementedError {
-  public readonly name: string;
-  public readonly message: string;
+export class UnimplementedError extends Error {
+  public override readonly name: string;
   public readonly operation: string;
 
   public constructor(operation: string) {
+    super(`Unimplemented scaffold operation: ${operation}`);
     this.name = "UnimplementedError";
-    this.message = `Unimplemented scaffold operation: ${operation}`;
     this.operation = operation;
   }
 }
@@ -23,17 +22,16 @@ export interface DyffrErrorOptions {
   readonly details?: DyffrErrorDetails | undefined;
 }
 
-export class DyffrDomainError {
-  public readonly name: string;
+export class DyffrDomainError extends Error {
+  public override readonly name: string;
   public readonly code: string;
-  public readonly message: string;
   public readonly retryable: boolean;
   public readonly details: DyffrErrorDetails;
 
   public constructor(name: string, code: string, message: string, options?: DyffrErrorOptions) {
+    super(message);
     this.name = name;
     this.code = code;
-    this.message = message;
     this.retryable = options?.retryable ?? false;
     this.details = options?.details ?? {};
   }

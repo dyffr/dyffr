@@ -15,3 +15,7 @@ export interface ScopeValidationInput {
   readonly expectedSchemaHash?: string | undefined;
   readonly resolveScopeMeta?: ((scope: string) => ScopeMetadata | null | Promise<ScopeMetadata | null>) | undefined;
 }
+
+export type MatchPrefixFn = (fullOrPrefix: string, candidate: string) => boolean;
+
+export type DecodeFieldsFn = (knownPaths: readonly string[], fieldsTag: string, fieldsRegistry?: FieldsLookup) => readonly string[] | null;

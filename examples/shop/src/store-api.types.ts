@@ -1,3 +1,5 @@
+import type { MutateOutcome } from "@dyffr/contracts";
+
 type OrderItem = {
   readonly sku: string;
   readonly qty: number;
@@ -40,8 +42,6 @@ type ListOrdersResult =
   | { readonly notModified: true }
   | { readonly notModified?: false | undefined; readonly items: readonly Order[]; readonly etag: string };
 
-type PatchOrderResult = { readonly kind: "committed"; readonly cas: string; readonly entities: readonly Order[] };
-
 export interface StoreApi {
   listOrders(
     filters: OrderFilters,
@@ -52,6 +52,6 @@ export interface StoreApi {
     id: string,
     input: UpdateOrderInput,
     opts: { readonly ifMatch: string | null; readonly idempotencyKey: string | null },
-  ): Promise<PatchOrderResult>;
+  ): Promise<MutateOutcome>;
   findOrderByOpId(opId: string): Promise<{ readonly order: Order; readonly etag: string } | null>;
 }

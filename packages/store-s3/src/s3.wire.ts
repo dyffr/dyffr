@@ -1,4 +1,5 @@
 import type { BaselineStore, ProtocolVersion } from "@dyffr/contracts";
+import { decodeBinRecord, encodeBinRecord, parseScopeMetaText } from "@dyffr/store";
 import { buildS3ObjectKeyCore, createS3StoreCore } from "./s3.core";
 import type { S3StoreOptions } from "./s3.types";
 
@@ -7,5 +8,9 @@ export function buildS3ObjectKey(prefix: string, ver: ProtocolVersion, scope: st
 }
 
 export function createS3Store(options: S3StoreOptions): BaselineStore {
-  return createS3StoreCore(options);
+  return createS3StoreCore(options, {
+    encodeBin: encodeBinRecord,
+    decodeBin: decodeBinRecord,
+    parseScopeMeta: parseScopeMetaText,
+  });
 }

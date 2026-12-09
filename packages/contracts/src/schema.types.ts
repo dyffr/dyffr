@@ -87,7 +87,7 @@ export interface JsonSchemaObject {
 }
 
 export type JsonSchemaSpec<TOutput = JsonObject> = JsonSchemaObject & {
-  readonly _output?: TOutput | undefined;
+  readonly decode: (value: JsonObject) => StandardSchemaResult<TOutput>;
 };
 
 export type SchemaSource<TOutput = JsonObject> = StandardSchemaLike<TOutput> | JsonSchemaSpec<TOutput>;

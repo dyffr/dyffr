@@ -2,6 +2,7 @@ import type {
   Blake3Hasher,
   CompiledEntityPolicy,
   CryptoProvider,
+  DiffOp,
   EntityPriority,
   EntityRecord,
   EntitySnapshot,
@@ -15,6 +16,7 @@ import type {
   ProtocolVersion,
   ViewSig,
 } from "@dyffr/contracts";
+import type { OrderedItem } from "./slicer.types";
 
 export interface ViewOptions<TEntity extends EntityRecord = EntityRecord> {
   readonly fields?: readonly string[] | undefined;
@@ -94,4 +96,19 @@ export interface CodecInstance<TEntity extends EntityRecord = EntityRecord> {
   readonly frame: (input: FrameInput<TEntity>) => FrameResult;
   readonly framePlan: (input: FramePlanInput<TEntity>) => FrameResult;
   readonly slice: (input: SliceInput<TEntity>) => readonly JsonObject[];
+}
+
+export interface FrameSharedDeps {
+  readonly computeEntityDiffs: (prev: readonly JsonObject[], curr: readonly JsonObject[], keyField: string) => readonly DiffOp[];
+  readonly collapseTombstones: (ops: readonly DiffOp[], survivingKeys: readonly string[]) => readonly DiffOp[];
+  readonly buildFrameJson: (envelope: FrameJsonEnvelope) => string;
+  readonly formatDiffOpLine: (op: DiffOp, keyField: string) => string;
+  readonly sliceAfterKey: (
+    sorted: readonly OrderedItem<EntityRecord>[],
+    afterKey: string | undefined,
+  ) => readonly OrderedItem<EntityRecord>[];
+  readonly sliceToCutKey: (
+    afterSliced: readonly OrderedItem<EntityRecord>[],
+    cutKey: string | undefined,
+  ) => readonly OrderedItem<EntityRecord>[];
 }

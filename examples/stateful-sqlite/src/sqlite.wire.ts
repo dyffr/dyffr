@@ -1,6 +1,6 @@
 import { type MemoryBaselineRing, bindEntityPolicy, createCodec, createMemoryBaselineRing } from "@dyffr/codec";
 import { PROTOCOL_VERSION, type TransportApp, type TransportInvocationInput, type TransportInvocationResult } from "@dyffr/contracts";
-import { sqliteHmac, sqliteInvoke } from "./sqlite.core";
+import { openSqliteTasksDb, sqliteHmac, sqliteInvoke } from "./sqlite.core";
 import type { SqliteTask } from "./sqlite.types";
 
 const TaskPolicy = bindEntityPolicy<SqliteTask>("Task", {
@@ -8,11 +8,12 @@ const TaskPolicy = bindEntityPolicy<SqliteTask>("Task", {
   volatile: ["updatedAt"],
 });
 
-export function createStatefulSqliteApp(_dbPath = ":memory:"): TransportApp {
+export function createStatefulSqliteApp(dbPath = ":memory:"): TransportApp {
   const codec = createCodec(TaskPolicy, {
     crypto: { hmac: sqliteHmac },
   });
   const ring: MemoryBaselineRing<SqliteTask> = createMemoryBaselineRing<SqliteTask>({ maxEntriesPerScope: 8 });
+  const db = openSqliteTasksDb(dbPath);
 
   return {
     name: "stateful-sqlite",
@@ -32,8 +33,6 @@ export function createStatefulSqliteApp(_dbPath = ":memory:"): TransportApp {
         argKeys: ["state"],
       },
     ],
-    invoke: (input: TransportInvocationInput): Promise<TransportInvocationResult> => sqliteInvoke(codec, ring, input),
+    invoke: (input: TransportInvocationInput): Promise<TransportInvocationResult> => sqliteInvoke(codec, ring, input, db),
   };
 }
-
-export const sqliteApp: TransportApp = createStatefulSqliteApp();

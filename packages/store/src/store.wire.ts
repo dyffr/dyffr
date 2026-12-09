@@ -1,6 +1,6 @@
-import type { BaselineEntry, CryptoProvider, IntentRecord, StoreBundle } from "@dyffr/contracts";
+import type { BaselineEntry, CryptoProvider, IntentRecord, ScopeMetadata, StoreBundle } from "@dyffr/contracts";
 import { decodeBinRecordCore, encodeBinRecordCore } from "./bin.core";
-import { createFsStoreCore, resolveCacheRootCore } from "./fs.core";
+import { createFsStoreCore, parseScopeMetaTextCore, resolveCacheRootCore } from "./fs.core";
 import { decodeIntentRecordCore, encodeIntentRecordCore } from "./intent.core";
 import { acquireFlockCore, releaseFlockCore, tryAcquireFlockCore } from "./lock.core";
 import { createDefaultCryptoProviderCore, formatSecretHmacCore, resolveSecretKeyPathCore } from "./secrets.core";
@@ -27,7 +27,15 @@ export function resolveCacheRoot(binName: string, cacheDir?: string): string {
 }
 
 export function createFsStore(options: FsStoreOptions): StoreBundle {
-  return createFsStoreCore(options);
+  return createFsStoreCore(options, {
+    encodeBin: encodeBinRecordCore,
+    decodeBin: decodeBinRecordCore,
+    encodeIntent: encodeIntentRecordCore,
+    decodeIntent: decodeIntentRecordCore,
+    createCrypto: createDefaultCryptoProviderCore,
+    tryLock: tryAcquireFlockCore,
+    unlock: releaseFlockCore,
+  });
 }
 
 export function acquireFlock(lockPath: string): FileLockHandle {
@@ -52,4 +60,8 @@ export function formatSecretHmac(key: Uint8Array, value: string, fieldPath?: str
 
 export function createDefaultCryptoProvider(binName: string, stateHome?: string): CryptoProvider {
   return createDefaultCryptoProviderCore(binName, stateHome);
+}
+
+export function parseScopeMetaText(text: string): ScopeMetadata | null {
+  return parseScopeMetaTextCore(text);
 }

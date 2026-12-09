@@ -60,7 +60,7 @@ export interface FieldsRegistry {
   register(fields: readonly string[]): string;
 }
 
-export type FieldsLookup = FieldsRegistry | Readonly<Record<string, readonly string[]>>;
+export type FieldsLookup = FieldsRegistry | ((fieldsDigest4: string) => readonly string[] | null);
 
 export interface ScopeMetadata {
   readonly scope: string;

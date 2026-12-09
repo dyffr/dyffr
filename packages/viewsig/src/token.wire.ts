@@ -1,7 +1,6 @@
-import type { Blake3Hasher, FieldsLookup, ParsedToken, ViewSig } from "@dyffr/contracts";
+import type { Blake3Hasher, FieldsLookup, FieldsRegistry, ParsedToken, ViewSig } from "@dyffr/contracts";
+import { decodeFieldsTagCore, encodeFieldsTagCore } from "./token-tag.core";
 import {
-  decodeFieldsTagCore,
-  encodeFieldsTagCore,
   formatTokenCore,
   formatViewSigCore,
   matchesDigestPrefixCore,
@@ -56,4 +55,31 @@ export function encodeFieldsTag(
 
 export function decodeFieldsTag(knownPaths: readonly string[], fieldsTag: string, fieldsRegistry?: FieldsLookup): readonly string[] | null {
   return decodeFieldsTagCore(knownPaths, fieldsTag, fieldsRegistry);
+}
+
+class MapFieldsRegistry implements FieldsRegistry {
+  private readonly entries: Map<string, readonly string[]>;
+
+  public constructor(initial: readonly (readonly [string, readonly string[]])[]) {
+    this.entries = new Map<string, readonly string[]>(initial);
+  }
+
+  public resolve(fieldsDigest4: string): readonly string[] | null {
+    return this.entries.get(fieldsDigest4) ?? null;
+  }
+
+  public register(fields: readonly string[]): string {
+    const digest4 = encodeFieldsTagCore([], fields, false).slice(1);
+    const sorted = [...fields].toSorted();
+    const deduped: string[] = [];
+    for (const field of sorted) {
+      if (deduped[deduped.length - 1] !== field) deduped.push(field);
+    }
+    this.entries.set(digest4, deduped);
+    return digest4;
+  }
+}
+
+export function createFieldsRegistry(initial?: Readonly<Record<string, readonly string[]>>): FieldsRegistry {
+  return new MapFieldsRegistry(initial === undefined ? [] : Object.entries(initial));
 }

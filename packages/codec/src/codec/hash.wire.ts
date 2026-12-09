@@ -1,4 +1,5 @@
 import type { AuthzIdentity, Blake3Hasher, CompiledEntityPolicy, EntityRecord, JsonValue, ProtocolVersion } from "@dyffr/contracts";
+import { encodeCanonicalCbor } from "./cbor.wire";
 import {
   blake3HashCore,
   computeCasDigestCore,
@@ -22,7 +23,7 @@ export function toBase64UrlPrefix(digest: Uint8Array, chars?: number): string {
 }
 
 export function computeSchemaHash<TEntity extends EntityRecord>(policy: CompiledEntityPolicy<TEntity>, hasher?: Blake3Hasher): string {
-  return computeSchemaHashCore(policy, hasher);
+  return computeSchemaHashCore(policy, encodeCanonicalCbor, hasher);
 }
 
 export function computeScope(
@@ -33,13 +34,13 @@ export function computeScope(
   schemaHash: string,
   hasher?: Blake3Hasher,
 ): string {
-  return computeScopeCore(protocolVer, cmd, filters, authz, schemaHash, hasher);
+  return computeScopeCore(protocolVer, cmd, filters, authz, schemaHash, encodeCanonicalCbor, hasher);
 }
 
 export function computeStateDigest(protocolVer: ProtocolVersion, canonicalEntities: readonly JsonValue[], hasher?: Blake3Hasher): string {
-  return computeStateDigestCore(protocolVer, canonicalEntities, hasher);
+  return computeStateDigestCore(protocolVer, canonicalEntities, encodeCanonicalCbor, hasher);
 }
 
 export function computeCasDigest(pairs: readonly (readonly [string, string])[], hasher?: Blake3Hasher): string {
-  return computeCasDigestCore(pairs, hasher);
+  return computeCasDigestCore(pairs, encodeCanonicalCbor, hasher);
 }
