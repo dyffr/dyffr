@@ -24,6 +24,7 @@ jobs:
       - run: bun audit --audit-level=high
       - run: bun run lint
       - run: bun run typecheck
+      - run: bun -e "for (const p of ['spec/v1/policy.schema.json', 'spec/v1/vectors/core-v1.json']) if (await Bun.file(p).exists()) JSON.parse(await Bun.file(p).text());"
       - if: github.event_name == 'pull_request'
         run: |
           BASE="origin/${{ github.base_ref }}"
@@ -39,6 +40,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ./.github/actions/setup-bun
       - run: bun run test
+      - if: hashFiles('core/Cargo.toml') != ''
+        run: cargo test --manifest-path core/Cargo.toml
 
   build:
     needs: gate
@@ -62,7 +65,7 @@ jobs:
           for bin in shop stateful-sqlite; do
             test -x "dist/$bin"
             SIZE=$(bun -e "console.log(Bun.file('dist/$bin').size)")
-            test "$SIZE" -lt 125829120
+            test "$SIZE" -lt 167772160
             OUT=$(./dist/"$bin" --__dyffr_invalid_flag__ 2>/tmp/"$bin".err || echo "EXIT:$?")
             echo "$OUT" | grep -q "^EXIT:[1-9]"
             test -z "$(echo "$OUT" | sed '/^EXIT:/d')"

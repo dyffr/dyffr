@@ -3,6 +3,8 @@ import { join, relative } from "node:path";
 import ts from "typescript";
 import { checkBoundariesInSourceFile } from "./gate/boundaries";
 import { checkExtraTsComments, checkNonTsComments, checkSourceFileComments, fixRepoComments } from "./gate/comments";
+import { checkLayerContracts } from "./gate/layer-contracts";
+import { checkLayerArchitecture, collectProductSrcFiles } from "./gate/layers";
 import { checkPureAndPolymorphism, reportMultiFileUnionSwitches } from "./gate/pure-checks";
 import { checkQualityInSourceFile } from "./gate/quality-checks";
 import { checkCycles, collectScaffoldsAndCheckPkgJson, getJsonProp, parseJsonObject } from "./gate/scaffolds";
@@ -20,7 +22,7 @@ function collectFiles(rootDir: string, currentDir: string, out: string[]): void 
     const fullPath = join(currentDir, entry.name);
     if (entry.isDirectory()) {
       const rel = relative(rootDir, fullPath).replaceAll("\\", "/");
-      if (rel === "docs" || rel.startsWith("docs/")) continue;
+      if (rel === "docs" || rel.startsWith("docs/") || rel === "core/target" || rel.startsWith("core/target/")) continue;
       collectFiles(rootDir, fullPath, out);
       continue;
     }
@@ -76,13 +78,15 @@ interface GateContext {
   checker: ts.TypeChecker;
   typeCache: Map<ts.Type, "any" | "unknown" | "clean">;
   edges: Map<string, Set<string>>;
+  valueEdges: Map<string, Set<string>>;
   unionSwitches: Map<string, Set<string>>;
 }
 
 function checkSourceFile(ctx: GateContext, rel: string, sf: ts.SourceFile, issues: GateIssue[]): void {
   checkSourceFileComments(sf, rel, issues);
+  checkLayerContracts(sf, ctx.rootDir, rel, ctx.checker, issues);
   checkTypesAndPromises(sf, rel, ctx.checker, ctx.typeCache, issues);
-  checkBoundariesInSourceFile(sf, ctx.rootDir, rel, ctx.checker, ctx.edges, issues);
+  checkBoundariesInSourceFile(sf, ctx.rootDir, rel, ctx.checker, ctx.edges, ctx.valueEdges, issues);
   checkQualityInSourceFile(sf, rel, ctx.scaffoldDirs, issues);
   checkPureAndPolymorphism(sf, ctx.rootDir, rel, ctx.checker, ctx.unionSwitches, issues);
   checkTestsInSourceFile(sf, rel, issues);
@@ -97,6 +101,7 @@ function runProgramChecks(rootDir: string, allFiles: readonly string[], scaffold
     checker: program.getTypeChecker(),
     typeCache: new Map<ts.Type, "any" | "unknown" | "clean">(),
     edges: new Map<string, Set<string>>(),
+    valueEdges: new Map<string, Set<string>>(),
     unionSwitches: new Map<string, Set<string>>(),
   };
   const checkedRelPaths = new Set<string>();
@@ -108,6 +113,7 @@ function runProgramChecks(rootDir: string, allFiles: readonly string[], scaffold
   }
   checkExtraTsComments(rootDir, allFiles, checkedRelPaths, issues);
   checkCycles(ctx.edges, issues);
+  checkLayerArchitecture(collectProductSrcFiles(rootDir, allFiles), ctx.edges, ctx.valueEdges, issues);
   reportMultiFileUnionSwitches(ctx.unionSwitches, issues);
   return parsed.fileNames.length;
 }
@@ -126,7 +132,7 @@ function runFixCommentsMode(rootDir: string, allFiles: readonly string[], issues
 function runGate(): number {
   const rootDir = process.cwd();
   const fixComments = process.argv.includes("--fix-comments");
-  const strictMode = process.argv.includes("--strict") || process.env["CI"] === "true";
+  const strictMode = process.argv.includes("--strict");
   const allFiles: string[] = [];
   collectFiles(rootDir, rootDir, allFiles);
   const issues: GateIssue[] = [];

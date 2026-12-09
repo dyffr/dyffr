@@ -1,0 +1,14 @@
+{
+  "name": "dyffr-example-shop",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "dyffrScaffold": true,
+  "dependencies": {
+    "@dyffr/cli": "workspace:*",
+    "@dyffr/contracts": "workspace:*",
+    "@dyffr/mcp": "workspace:*",
+    "@dyffr/sdk": "workspace:*",
+    "zod": "^4.6.7"
+  }
+}

@@ -184,8 +184,10 @@ function checkThrowObservability(sf: ts.SourceFile, relPath: string, node: ts.No
   if (!ts.isThrowStatement(node) || !ts.isNewExpression(node.expression) || !ts.isIdentifier(node.expression.expression)) return;
   const errName = node.expression.expression.text;
   if (errName === "Error") addNodeIssue(sf, relPath, node, "observability-error", "throw typed domain error instead of raw Error", issues);
-  if (!inScaffold && errName === "UnimplementedError")
-    addNodeIssue(sf, relPath, node, "no-stubs", "UnimplementedError forbidden outside scaffold", issues);
+  if (errName === "UnimplementedError" && (!inScaffold || !relPath.endsWith(".core.ts"))) {
+    const msg = inScaffold ? "UnimplementedError only allowed in *.core.ts" : "UnimplementedError forbidden outside scaffold";
+    addNodeIssue(sf, relPath, node, "no-stubs", msg, issues);
+  }
 }
 
 function checkStubMarkers(sf: ts.SourceFile, relPath: string, node: ts.Node, inScaffold: boolean, issues: GateIssue[]): void {
@@ -193,8 +195,12 @@ function checkStubMarkers(sf: ts.SourceFile, relPath: string, node: ts.Node, inS
   if (!inScaffold && isLiteral && STUB_PATTERN.test(node.text)) {
     addNodeIssue(sf, relPath, node, "no-stubs", "stub marker literal forbidden", issues);
   }
-  if (ts.isStringLiteral(node) && node.text === "DYFR" && !relPath.startsWith("packages/store/src/")) {
-    addNodeIssue(sf, relPath, node, "ssot-magic", "'DYFR' magic literal belongs solely in @dyffr/store", issues);
+  if (
+    ts.isStringLiteral(node) &&
+    (node.text === "DYFR" || node.text === "DYFI") &&
+    !relPath.startsWith("packages/contracts/src/store.types.ts")
+  ) {
+    addNodeIssue(sf, relPath, node, "ssot-magic", "'DYFR'/'DYFI' magic literal belongs solely in @dyffr/contracts", issues);
   }
 }
 

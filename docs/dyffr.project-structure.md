@@ -33,69 +33,93 @@ dyffr/
 │   ├── dyffr.architecture.md         # Canonical v1 protocol & kernel spec
 │   ├── dyffr.project-structure.md    # Monorepo layout & DAG spec
 │   └── dyffr.demo.md                 # E2E shop CLI + MCP reference walkthrough
+├── spec/                             # Language-neutral protocol IR & conformance suite (polyglot SDK contract)
+│   └── v1/
+│       ├── policy.schema.json        # EntityPolicyIr JSON Schema
+│       └── vectors/                  # Golden CBOR, .bin, ViewSig, Merkle, diff, CEL, Redis/S3 fixtures
+├── core/                             # Shared Rust pure-core workspace (dyffr-core + dyffr-ffi C-ABI/WASM for Python/Rust/Go)
 │
 ├── packages/
+│   ├── contracts/                    # @dyffr/contracts — Zero-dep canonical contracts, IRs, constants, errors
+│   │   ├── package.json
+│   │   └── src/
+│   │       ├── index.ts              # Public contract exports
+│   │       ├── common.types.ts       # ProtocolVersion, JsonValue/JsonObject, EntityRecord, EntitySnapshot, CryptoProvider
+│   │       ├── errors.types.ts       # UnimplementedError, DyffrDomainError, ViewSigError
+│   │       ├── schema.types.ts       # FieldClass, EntityPolicyConfig/Ir, JsonSchemaObject, StandardSchemaLike
+│   │       ├── frame.types.ts        # DiffOp, FrameKind, FramePayload, ViewSig, ParsedToken, ScopeMetadata, BaselineCache
+│   │       ├── store.types.ts        # BaselineStore, IntentStore, StoreBundle, StoreError, DYFR/DYFI magic
+│   │       └── transport.types.ts    # TransportApp, TransportCapabilities, AxisFlags, ExitCode, OUTCOME_TO_EXIT_CODE
+│   │
 │   ├── codec/                        # @dyffr/codec — Pure 0-I/O projections, CBOR, diff, framer
 │   │   ├── package.json
 │   │   ├── src/
-│   │   │   ├── index.ts              # createCodec() (hashState/tryFrameUnchanged/frame), computeScope(), BaselineCache, MemoryBaselineRing, TokenData/ViewSigData DTOs
+│   │   │   ├── index.ts              # createCodec() (hashState/tryFrameUnchanged/frame/framePlan/slice), computeScope(), MemoryBaselineRing
+│   │   │   ├── errors.types.ts       # CodecError, CodecErrorCode
 │   │   │   ├── cache/
-│   │   │   │   └── ring.ts           # BaselineCache interface + MemoryBaselineRing
+│   │   │   │   └── ring.{types,core,wire}.ts         # MemoryBaselineRing implementation
 │   │   │   ├── schema/
-│   │   │   │   ├── policy.ts         # Sparse FieldClass overlay, wildcards, keyedMaps
-│   │   │   │   ├── standard.ts       # @standard-schema/spec & Zod adapter + JSON Schema gen
-│   │   │   │   ├── projections.ts    # π_sync, π_pred, π_cas, π_render extractors
-│   │   │   │   └── crypto.ts         # CryptoProvider interface (HMAC/versionId injection)
+│   │   │   │   ├── policy.{core,wire}.ts             # Sparse FieldClass overlay, wildcards, keyedMaps
+│   │   │   │   ├── standard.{core,wire}.ts           # JSON Schema Draft 2020-12 + @standard-schema/spec adapter
+│   │   │   │   └── projections.{core,wire}.ts        # π_sync, π_pred, π_cas, π_render extractors
 │   │   │   ├── codec/
-│   │   │   │   ├── cbor.ts           # Deterministic CBOR (RFC 8949 §4.2)
-│   │   │   │   ├── hash.ts           # BLAKE3-128 + 8-char Base64url prefix + Scope/State (sorted CBOR) + % escape
-│   │   │   │   └── diff.ts           # RFC 6901 JSON-Pointer diff + prefix collapse (>=16)
+│   │   │   │   ├── cbor.{core,wire}.ts               # Deterministic CBOR (RFC 8949 §4.2)
+│   │   │   │   ├── hash.{core,wire}.ts               # BLAKE3-128 + 8-char Base64url prefix + Scope/State (sorted CBOR)
+│   │   │   │   └── diff.{core,wire}.ts               # RFC 6901 JSON-Pointer diff + prefix collapse (>=16)
 │   │   │   └── frame/
-│   │   │       ├── framer.ts         # View slicer (priority/key, --budget, sigils >,<,...,!big)
-│   │   │       └── json.ts           # Discriminated FrameResult.json envelope
+│   │   │       ├── framer.{types,core,wire}.ts       # View slicer (priority/key, --budget, sigils >,<,...,!big)
+│   │   │       └── json.{core,wire}.ts               # Discriminated FrameResult.json envelope
 │   │   └── tests/
 │   │       ├── codec.test.ts         # CBOR (-0.0, NaN, NFC), % escape, pure 0-I/O boundary check
 │   │       └── sync.test.ts          # Truncation reveal/hide, field widening, 0.7 cap, drift re-anchor
 │   │
-│   ├── viewsig/                      # @dyffr/viewsig — Pure 0-I/O ViewSig & OCC visibility guard
+│   ├── viewsig/                      # @dyffr/viewsig — Pure 0-I/O token/ViewSig codec & OCC visibility guard
 │   │   ├── package.json
 │   │   ├── src/
-│   │   │   ├── index.ts              # parseToken(), formatViewSig(), assertVisible(), ViewSigError, FieldsRegistry
-│   │   │   ├── token.ts              # Full + bare Delta parser; POSIX-safe f/d/a/c/h comma tags
-│   │   │   ├── occ.ts                # ScopeMetadata check + (AfterKey, CutKey] window visibility
-│   │   │   └── transport.ts          # Pure TransportApp & TransportOutcome contracts + capability flags
+│   │   │   ├── index.ts              # parseToken(), formatViewSig(), assertVisible(), matchesDigestPrefix()
+│   │   │   ├── token.{types,core,wire}.ts            # Full + bare Delta parser; POSIX-safe f/d/a/c/h tags; % escape; prefix resolution
+│   │   │   └── occ.{types,core,wire}.ts              # ScopeMetadata check + (AfterKey, CutKey] window visibility
 │   │   └── tests/
 │   │       └── viewsig.test.ts       # Bare Delta resolution, --after bounds, shell-safe round-trip
 │   │
 │   ├── merkle/                       # @dyffr/merkle — Optional pure Radix-16 trie + --have/--repair
 │   │   ├── package.json
 │   │   ├── src/
-│   │   │   └── index.ts              # Trie builder, --have slice root attestation, --repair prefix slicer
+│   │   │   ├── index.ts              # Public re-exports
+│   │   │   └── merkle.{types,core,wire}.ts           # Trie builder, --have slice root attestation, --repair prefix slicer
 │   │   └── tests/
 │   │       └── merkle.test.ts        # Compaction self-heal & unknown d<Fields4> Snapshot fallback
 │   │
 │   ├── store/                        # @dyffr/store — Optional BaselineStore polyfill + default CryptoProvider
 │   │   ├── package.json
 │   │   ├── src/
-│   │   │   ├── index.ts              # Store interface, .bin ("DYFR" v1), scope.json (known_fields)
-│   │   │   ├── fs.ts                 # Local FS (0700/0600, O_EXCL+rename, verify-on-read)
-│   │   │   ├── secrets.ts            # Local 0600 $XDG_STATE_HOME CryptoProvider fallback
-│   │   │   ├── lock.ts               # POSIX flock via bun:ffi (OS-branched libc suffix)
-│   │   │   └── memory.ts             # Ephemeral store for deterministic unit tests
+│   │   │   ├── index.ts              # Public store exports
+│   │   │   ├── store.types.ts        # FS / memory / flock store implementation option types
+│   │   │   ├── store.wire.ts         # Store facade wiring
+│   │   │   ├── bin.core.ts           # .bin ("DYFR" v1) codec + verify-on-read
+│   │   │   ├── intent.core.ts        # .bin ("DYFI" v1) intent record codec
+│   │   │   ├── fs.core.ts            # Local FS (0700/0600, O_EXCL+rename, verify-on-read)
+│   │   │   ├── secrets.core.ts       # Local 0600 $XDG_STATE_HOME CryptoProvider + formatSecretHmac
+│   │   │   ├── lock.core.ts          # POSIX flock via bun:ffi (OS-branched libc suffix)
+│   │   │   └── memory.{core,wire}.ts # Ephemeral store for deterministic unit tests
 │   │   └── tests/
 │   │       └── store.test.ts         # O_EXCL atomicity, verify-on-read purge, flock eviction
 │   │
 │   ├── wal/                          # @dyffr/wal — Optional Intent WAL polyfill (--op-id)
 │   │   ├── package.json
 │   │   ├── src/
-│   │   │   └── index.ts              # PENDING/COMMITTED/ABORTED/EXPIRED_AMBIGUOUS + LeaseTTL
+│   │   │   ├── index.ts              # Public WAL exports
+│   │   │   └── wal.{types,core,wire}.ts              # PENDING/COMMITTED/ABORTED/EXPIRED_AMBIGUOUS + LeaseTTL
 │   │   └── tests/
 │   │       └── occ-wal.test.ts       # Multi-process race tests, exit 4 & exit 6 LeaseTTL recovery
 │   │
 │   ├── gate/                         # @dyffr/gate — Optional CEL --until poller
 │   │   ├── package.json
 │   │   ├── src/
-│   │   │   └── index.ts              # Bounded CEL evaluator, jitter backoff, waiter slots
+│   │   │   ├── index.ts              # Public gate exports
+│   │   │   ├── gate.{types,wire}.ts  # GateError, GateConfig, CEL AST, wait contracts
+│   │   │   ├── cel.core.ts           # Bounded CEL subset parser & evaluator
+│   │   │   └── waiter.core.ts        # Jitter backoff & waiter slot loop
 │   │   └── tests/
 │   │       └── gate.test.ts          # CEL fuel exhaustion, timeout, flock MaxConcurrentWaiters
 │   │
@@ -103,8 +127,10 @@ dyffr/
 │   │   ├── package.json
 │   │   ├── src/
 │   │   │   ├── index.ts              # Public API: dyffr.app(), dyffr.bind(), Store.auto()
-│   │   │   ├── driver.ts             # DyffrDriver (resolveAuthz, fetch, fetchBaseline?, assertVisibility?, resolveScopeMeta?, mutate?, reconcile?)
-│   │   │   └── pipeline.ts           # Capability-gated (View, Baseline, Intent, Gate) runner
+│   │   │   ├── sdk.types.ts          # DriverReadHooks, AppBuilderConfig, query/mutate handler defs
+│   │   │   ├── app.{core,wire}.ts    # Fluent dyffr.app() / dyffr.bind() builder
+│   │   │   ├── pipeline.{core,wire}.ts               # Capability-gated (View, Baseline, Intent, Gate) runner
+│   │   │   └── store.{core,wire}.ts  # Lazy Store.auto / fs / memory factory
 │   │   └── tests/
 │   │       └── sdk.test.ts           # Full facade integration + ifNoneMatchCas fast path
 │   │
@@ -112,9 +138,10 @@ dyffr/
 │   │   ├── package.json
 │   │   ├── src/
 │   │   │   ├── index.ts              # serveCli(app) entrypoint
-│   │   │   ├── flags.ts              # Capability-gated 4-axis flag parser + Standard Schema arg binder
-│   │   │   ├── render-human.ts       # isatty(stdout) ANSI table renderer from TransportResult.renderEntities
-│   │   │   └── channel.ts            # Single stdout/stderr/exit (0,1,4,5,6) writer, --progress-fd, OTel TRACEPARENT
+│   │   │   ├── cli.{types,core,wire}.ts              # serveCli entrypoint & options
+│   │   │   ├── flags.core.ts         # Capability-gated 4-axis flag parser + Standard Schema arg binder
+│   │   │   ├── render.core.ts        # isatty(stdout) ANSI table renderer from TransportResult.renderEntities
+│   │   │   └── channel.core.ts       # Single stdout/stderr/exit (0,1,4,5,6) writer, --progress-fd, OTel TRACEPARENT
 │   │   └── tests/
 │   │       └── cli.e2e.test.ts       # Subprocess Bun.spawn TTY vs piped stdio contract tests
 │   │
@@ -122,69 +149,77 @@ dyffr/
 │   │   ├── package.json
 │   │   ├── src/
 │   │   │   ├── index.ts              # serveMcp(app) router (stdio vs Streamable HTTP)
-│   │   │   ├── schema.ts             # Injects _sync into Zod/StandardSchema tool inputSchema
-│   │   │   ├── stdio.ts              # Line-delimited JSON-RPC over Bun.stdin/stdout
-│   │   │   ├── http.ts               # Stateless Streamable HTTP via Bun.serve()
-│   │   │   ├── mapper.ts             # Outcome lattice -> isError/_meta.outcome (GATE_TIMEOUT) + progress
-│   │   │   └── client-proxy.ts       # Optional MCP proxy maintaining local map for _sync.have
+│   │   │   ├── mcp.{types,core,wire}.ts              # serveMcp router & MCP types
+│   │   │   ├── schema.core.ts        # Injects _sync into Zod/StandardSchema tool inputSchema
+│   │   │   ├── stdio.core.ts         # Line-delimited JSON-RPC over Bun.stdin/stdout
+│   │   │   ├── http.core.ts          # Stateless Streamable HTTP via Bun.serve()
+│   │   │   ├── mapper.core.ts        # Outcome lattice -> isError/_meta.outcome (GATE_TIMEOUT) + progress
+│   │   │   └── client-proxy.core.ts  # Optional MCP proxy maintaining local map for _sync.have
 │   │   └── tests/
 │   │       └── mcp.e2e.test.ts       # JSON-RPC tools/call, notifications/progress, stateless failover
 │   │
 │   ├── store-redis/                  # @dyffr/store-redis — Fleet cache via native Bun.redis
 │   │   ├── package.json
-│   │   └── src/index.ts              # Distributed BaselineStore & IntentStore adapter via Bun.redis
+│   │   └── src/
+│   │       ├── index.ts              # Public exports
+│   │       └── redis.{types,core,wire}.ts            # Distributed BaselineStore & IntentStore adapter via Bun.redis
 │   │
 │   └── store-s3/                     # @dyffr/store-s3 — Shared object store via native Bun.s3
 │       ├── package.json
-│       └── src/index.ts              # Distributed BaselineStore adapter via Bun.s3
+│       └── src/
+│           ├── index.ts              # Public exports
+│           └── s3.{types,core,wire}.ts               # Distributed BaselineStore adapter via Bun.s3
 │
 └── examples/
     ├── shop/                         # Stateless external API binary (@dyffr/sdk + cli/mcp)
     │   ├── package.json
     │   └── src/
-    │       ├── index.ts              # Schema overlay, Zod args, serveCli / serveMcp
-    │       └── store-api.ts          # Simulated backend with ETag CAS, ifNoneMatchCas & op_id index
+    │       ├── index.ts              # Dual-mode CLI / MCP entrypoint
+    │       ├── shop.wire.ts          # Schema overlay, Zod args, app wiring
+    │       └── store-api.{types,core}.ts             # Simulated backend with ETag CAS, ifNoneMatchCas & op_id index
     └── stateful-sqlite/              # Zero-polyfill stateful engine (@dyffr/codec + @dyffr/viewsig)
         ├── package.json
-        └── src/index.ts              # Native bun:sqlite epoch snapshots + ViewSig OCC
+        └── src/
+            ├── index.ts              # Dual-mode CLI / MCP entrypoint
+            └── sqlite.{types,core,wire}.ts           # Native bun:sqlite epoch snapshots + ViewSig OCC
 ```
 
 ---
 
 ## 2. Dependency DAG
 
-Strict acyclic graph. `@dyffr/codec` and `@dyffr/viewsig` are decoupled pure core roots. Transports (`@dyffr/cli`, `@dyffr/mcp`) bind strictly to `TransportApp` in `@dyffr/viewsig` with zero imports from `@dyffr/codec` or polyfills; stateful ACID engines embed only the pure core + transports.
+Strict acyclic graph. `@dyffr/contracts` is the single zero-dependency root. `@dyffr/viewsig` owns token/ViewSig/OCC with zero dependency on `@dyffr/codec`. Transports (`@dyffr/cli`, `@dyffr/mcp`) and `@dyffr/wal` bind strictly to `@dyffr/contracts` with zero transitive dependency on `@dyffr/codec`, `@dyffr/viewsig`, or polyfills; stateful ACID engines embed only pure core + transports.
 
 ```text
-┌───────────────────┐               ┌───────────────────┐
-│   @dyffr/viewsig  │               │    @dyffr/codec   │
-└─▲───────▲───────▲─┘               └──▲──────▲───────▲─┘
-  │       │       │                    │      │       │
-┌─┴─────┐ │       └─────────┬──────────┘      │       │
-│@dyffr/│ │                 │                 │       │
-│cli,mcp│ │           ┌─────┴───────┐   ┌─────┴───────┴─┐
-└─▲─────┘ │           │@dyffr/merkle│   │  @dyffr/store │
-  │       │           └─────▲───────┘   └──▲────▲─────▲─┘
-  │       │                 │              │    │     │
-  │       │     ┌───────────┴──────────────┴──┐ │   ┌─┴────────────┐
-  │       │     │    @dyffr/wal, @dyffr/gate  │ │   │@dyffr/store- │
-  │       │     └───────────▲─────────────────┘ │   │redis, s3     │
-  │       │                 │                   │   └──────────────┘
-  │       └───────────┬─────┴───────────────────┘
-  │                   │
-  │             ┌─────┴───────┐
-  │             │  @dyffr/sdk │
-  │             └─────▲───────┘
-  │                   │
-┌─┴───────────────┐ ┌─┴─────────────┐
-│examples/        │ │examples/shop  │
-│stateful-sqlite  │ └───────────────┘
-└─────────────────┘
-(@dyffr/cli, @dyffr/mcp ──▶ @dyffr/viewsig; @dyffr/merkle ──▶ @dyffr/codec;
- @dyffr/store ──▶ @dyffr/viewsig, @dyffr/codec;
- @dyffr/wal, @dyffr/gate ──▶ @dyffr/store, @dyffr/viewsig, @dyffr/codec;
- @dyffr/store-s3, @dyffr/store-redis ──▶ @dyffr/store, @dyffr/codec, @dyffr/viewsig;
- examples/stateful-sqlite ──▶ @dyffr/codec, @dyffr/viewsig, @dyffr/cli, @dyffr/mcp)
+                        ┌─────────────────────┐
+                        │   @dyffr/contracts  │
+                        └─▲───────▲─────────▲─┘
+                          │       │         │
+        ┌─────────────────┤       │         ├─────────────────┐
+        │                 │       │         │                 │
+┌───────┴───────┐   ┌─────┴───────┴─┐   ┌───┴──────────┐  ┌───┴──────┐
+│ @dyffr/cli,   │   │ @dyffr/viewsig│   │ @dyffr/wal   │  │          │
+│ @dyffr/mcp    │   └───▲───────▲───┘   └───▲──────────┘  │          │
+└───────▲───────┘       │       │           │             │          │
+        │         ┌─────┴───────┴─┐         │             │          │
+        │         │ @dyffr/codec  │         │             │          │
+        │         └───▲───────▲───┘         │             │          │
+        │             │       │             │             │          │
+        │     ┌───────┴──┐  ┌─┴─────────────┴─┐   ┌───────┴────────┐ │
+        │     │@dyffr/   │  │  @dyffr/store   ├──▶│@dyffr/store-   │ │
+        │     │merkle    │  └──▲───────────▲──┘   │redis, s3       │ │
+        │     └───────▲──┘     │           │      └────────────────┘ │
+        │             │     ┌──┴───────────┴──┐                      │
+        │             │     │  @dyffr/gate    │                      │
+        │             │     └────────▲────────┘                      │
+        │             └──────┬───────┴─────────┬─────────────────────┘
+        │                    │  @dyffr/sdk     │
+        │                    └───────▲─────────┘
+        ├────────────────────────────┼───────────────────────────────┐
+┌───────┴─────────────┐      ┌───────┴───────┐
+│examples/            │      │examples/shop  │
+│stateful-sqlite      │      └───────────────┘
+└─────────────────────┘
 ```
 
 ---

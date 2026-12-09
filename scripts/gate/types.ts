@@ -17,10 +17,12 @@ export interface PackageContext {
 
 export const PURE_PACKAGE_DIRS: ReadonlySet<string> = new Set(["codec", "viewsig", "merkle"]);
 
+export const CODE_EXTS: ReadonlySet<string> = new Set([".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs"]);
+
 export const TRANSPORT_CONSOLE_ALLOW: ReadonlySet<string> = new Set([
-  "packages/cli/src/channel.ts",
-  "packages/mcp/src/stdio.ts",
-  "packages/mcp/src/http.ts",
+  "packages/cli/src/channel.core.ts",
+  "packages/mcp/src/stdio.core.ts",
+  "packages/mcp/src/http.core.ts",
 ]);
 
 export const FORBIDDEN_PURE_GLOBALS: ReadonlySet<string> = new Set([
@@ -140,19 +142,20 @@ export const MOCK_TEST_IMPORTS: ReadonlySet<string> = new Set(["mock", "spyOn"])
 export const SKIP_TEST_PROPS: ReadonlySet<string> = new Set(["skip", "todo", "only"]);
 
 export const ALLOWED_WORKSPACE_DEPS: Record<string, readonly string[]> = {
-  "@dyffr/codec": [],
-  "@dyffr/viewsig": ["@dyffr/codec"],
-  "@dyffr/merkle": ["@dyffr/codec", "@dyffr/viewsig"],
-  "@dyffr/store": ["@dyffr/codec", "@dyffr/viewsig"],
-  "@dyffr/store-redis": ["@dyffr/store", "@dyffr/codec", "@dyffr/viewsig"],
-  "@dyffr/store-s3": ["@dyffr/store", "@dyffr/codec", "@dyffr/viewsig"],
-  "@dyffr/wal": ["@dyffr/store", "@dyffr/codec", "@dyffr/viewsig"],
-  "@dyffr/gate": ["@dyffr/store", "@dyffr/codec", "@dyffr/viewsig"],
-  "@dyffr/cli": ["@dyffr/viewsig"],
-  "@dyffr/mcp": ["@dyffr/viewsig"],
-  "@dyffr/sdk": ["@dyffr/codec", "@dyffr/viewsig", "@dyffr/merkle", "@dyffr/store", "@dyffr/wal", "@dyffr/gate"],
-  "examples/shop": ["@dyffr/sdk", "@dyffr/cli", "@dyffr/mcp"],
-  "examples/stateful-sqlite": ["@dyffr/codec", "@dyffr/viewsig", "@dyffr/cli", "@dyffr/mcp"],
+  "@dyffr/contracts": [],
+  "@dyffr/viewsig": ["@dyffr/contracts"],
+  "@dyffr/codec": ["@dyffr/contracts", "@dyffr/viewsig"],
+  "@dyffr/merkle": ["@dyffr/contracts", "@dyffr/codec"],
+  "@dyffr/store": ["@dyffr/contracts"],
+  "@dyffr/store-redis": ["@dyffr/contracts", "@dyffr/store"],
+  "@dyffr/store-s3": ["@dyffr/contracts", "@dyffr/store"],
+  "@dyffr/wal": ["@dyffr/contracts"],
+  "@dyffr/gate": ["@dyffr/contracts", "@dyffr/store"],
+  "@dyffr/cli": ["@dyffr/contracts"],
+  "@dyffr/mcp": ["@dyffr/contracts"],
+  "@dyffr/sdk": ["@dyffr/codec", "@dyffr/contracts", "@dyffr/gate", "@dyffr/merkle", "@dyffr/store", "@dyffr/wal"],
+  "examples/shop": ["@dyffr/contracts", "@dyffr/sdk", "@dyffr/cli", "@dyffr/mcp"],
+  "examples/stateful-sqlite": ["@dyffr/contracts", "@dyffr/codec", "@dyffr/viewsig", "@dyffr/cli", "@dyffr/mcp"],
 };
 
 export function isProductSrc(relPath: string): boolean {
