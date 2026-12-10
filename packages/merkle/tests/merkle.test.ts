@@ -1,5 +1,8 @@
 import { describe, expect, test } from "bun:test";
+import { createHmac } from "node:crypto";
+import { bindEntityPolicy, projectSync } from "@dyffr/codec";
 import { PROTOCOL_VERSION } from "@dyffr/contracts";
+import { type CryptoProvider, type EntityRecord, type JsonObject, encodeBase64Url, encodeUtf8 } from "@dyffr/contracts";
 import { assertDomainErrorCode, assertMetamorphic, assertProperty } from "../../../scripts/test-invariants";
 import {
   type MerkleAttestation,
@@ -9,6 +12,85 @@ import {
   parseHaveAttestation,
   verifyHaveAttestation,
 } from "../src/index";
+
+function makeMerkleCrypto(): CryptoProvider {
+  const key = encodeUtf8("merkle-test-key-32-bytes-0123456");
+  return {
+    hmac: (val: string, fieldPath = ""): string => {
+      const mac = new Uint8Array(
+        createHmac("sha256", key)
+          .update(encodeUtf8(`dyffr:v1:${fieldPath}\0${val}`))
+          .digest(),
+      );
+      return `hmac:${encodeBase64Url(mac.subarray(0, 16))}`;
+    },
+  };
+}
+
+describe("MERKLE-TRIE-ATTESTATION-REPAIR", () => {
+  test("[MERKLE-001] Radix-16 Merkle trie root and count are permutation-invariant over pi_sync slices", async () => {
+    const crypto = makeMerkleCrypto();
+    const policy = bindEntityPolicy("order", { key: "id", volatile: ["etaMin"], noise: ["reqId"] }, ["id", "status", "etaMin", "reqId"]);
+    const rawEntities: readonly EntityRecord[] = [
+      { id: "ord-001", status: "open", etaMin: 25, reqId: "r1" },
+      { id: "ord-002", status: "packed", etaMin: 18, reqId: "r2" },
+      { id: "ord-003", status: "shipped", etaMin: 5, reqId: "r3" },
+      { id: "alt-001", status: "open", etaMin: 30, reqId: "r4" },
+    ];
+    const sliceA: readonly JsonObject[] = [
+      projectSync(policy, rawEntities[0] ?? {}, crypto),
+      projectSync(policy, rawEntities[1] ?? {}, crypto),
+    ];
+    const sliceB: readonly JsonObject[] = [
+      projectSync(policy, rawEntities[1] ?? {}, crypto),
+      projectSync(policy, rawEntities[0] ?? {}, crypto),
+    ];
+
+    const trieA = buildMerkleTrie(PROTOCOL_VERSION, sliceA, "id");
+    const trieB = buildMerkleTrie(PROTOCOL_VERSION, sliceB, "id");
+    expect(trieA.root).toBe(trieB.root);
+    expect(trieA.count).toBe(2);
+    expect(trieB.count).toBe(2);
+
+    const attA = computeAttestation(PROTOCOL_VERSION, sliceA, "id");
+    expect(attA).toStrictEqual({ root: trieA.root, count: 2 });
+    const parsedHave = parseHaveAttestation(`${attA.root}:${attA.count}`);
+    expect(verifyHaveAttestation(attA, parsedHave)).toBe(true);
+    expect(verifyHaveAttestation(attA, { root: attA.root, count: 1 })).toBe(false);
+
+    const volDriftedSlice: readonly JsonObject[] = [
+      projectSync(policy, { id: "ord-001", status: "open", etaMin: 99, reqId: "r9" }, crypto),
+      projectSync(policy, { id: "ord-002", status: "packed", etaMin: 1, reqId: "r8" }, crypto),
+    ];
+    const attVolDrift = computeAttestation(PROTOCOL_VERSION, volDriftedSlice, "id");
+    expect(attVolDrift).toStrictEqual(attA);
+
+    const semChangedSlice: readonly JsonObject[] = [
+      projectSync(policy, { id: "ord-001", status: "canceled", etaMin: 25, reqId: "r1" }, crypto),
+      projectSync(policy, { id: "ord-002", status: "packed", etaMin: 18, reqId: "r2" }, crypto),
+    ];
+    const attSemChanged = computeAttestation(PROTOCOL_VERSION, semChangedSlice, "id");
+    expect(attSemChanged.root).not.toBe(attA.root);
+
+    const fullSync = rawEntities.map((e) => projectSync(policy, e, crypto));
+    const fullTrie = buildMerkleTrie(PROTOCOL_VERSION, fullSync, "id");
+    const repaired = extractRepairSubtree(fullTrie, "ord-001");
+    expect(repaired.entities.map((e) => e["id"])).toStrictEqual(["ord-001"]);
+    expect(buildMerkleTrie(PROTOCOL_VERSION, [], "id").root).toBe("00000000");
+
+    await assertProperty(
+      "merkle-permutation-invariance",
+      3301,
+      100,
+      (rng) => rng.shuffle(fullSync),
+      (shuffled) => {
+        const permTrie = buildMerkleTrie(PROTOCOL_VERSION, shuffled, "id");
+        expect(permTrie.root).toBe(fullTrie.root);
+        expect(permTrie.count).toBe(fullTrie.count);
+      },
+    );
+  });
+});
 
 describe("@dyffr/merkle", () => {
   test("handles short prefix keys cleanly and extracts repair subtree", () => {
@@ -56,7 +138,7 @@ describe("@dyffr/merkle", () => {
         const full = buildMerkleTrie(PROTOCOL_VERSION, entities, "id");
         const repaired = extractRepairSubtree(full, prefix);
         const expectedIds = entities
-          .map((e) => e.id)
+          .map((e) => e["id"])
           .filter((id) => id.startsWith(prefix))
           .toSorted();
         expect(repaired.entities.map((e) => e["id"])).toStrictEqual(expectedIds);
