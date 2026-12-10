@@ -1,0 +1,112 @@
+import { describe, expect, test } from "bun:test";
+import { bindEntityPolicy } from "@dyffr/codec";
+import {
+  type AuthzIdentity,
+  type DriverFetchResult,
+  type EntityRecord,
+  type JsonObject,
+  type JsonSchemaSpec,
+  PROTOCOL_VERSION,
+  type StandardSchemaResult,
+  type TransportApp,
+} from "@dyffr/contracts";
+import { dyffr } from "../src/index";
+
+const TaskPolicy = bindEntityPolicy<EntityRecord>("Task", { key: "id", volatile: ["updatedAt"] }, ["id", "etaMin", "status", "updatedAt"]);
+
+const TASK_PENDING: readonly EntityRecord[] = [{ id: "t-1", etaMin: 20, status: "pending", updatedAt: "u1" }];
+
+const TASK_ETA_MOVED: readonly EntityRecord[] = [{ id: "t-1", etaMin: 12, status: "pending", updatedAt: "u1" }];
+
+const IDENTITY: AuthzIdentity = { principal: "p-gate", scope: "gate-scope" };
+
+const TasksFilterSchema: JsonSchemaSpec<EntityRecord> = {
+  type: "object",
+  properties: {},
+  decode: (v: JsonObject): StandardSchemaResult<EntityRecord> => ({ value: v }),
+};
+
+const TaskArgsSchema: JsonSchemaSpec<EntityRecord> = {
+  type: "object",
+  properties: { id: { type: "string" } },
+  required: ["id"],
+  decode: (v: JsonObject): StandardSchemaResult<EntityRecord> =>
+    typeof v["id"] === "string" ? { value: { id: v["id"] } } : { issues: [{ message: "id required", path: ["id"] }] },
+};
+
+function buildGateApp(): {
+  readonly app: TransportApp;
+  setLive(next: DriverFetchResult<EntityRecord>): void;
+  commitCount(): number;
+} {
+  let live: DriverFetchResult<EntityRecord> = { entities: TASK_PENDING, cas: "v3" };
+  let commits = 0;
+  const app = dyffr
+    .app({ name: "gate-app", version: PROTOCOL_VERSION })
+    .authz(async () => IDENTITY)
+    .entity(TaskPolicy)
+    .query("tasks", {
+      filters: TasksFilterSchema,
+      fetch: async () => live,
+    })
+    .mutate("bumpTask", {
+      args: TaskArgsSchema,
+      readScope: "tasks",
+      writeScope: () => ({}),
+      targetKey: (a: EntityRecord) => String(a["id"]),
+      run: async ({ cas }) => {
+        if (cas !== "v4") {
+          return { kind: "cas_conflict", actualCas: "v4", entities: TASK_ETA_MOVED };
+        }
+        commits += 1;
+        return { kind: "committed", cas: "v5", entities: [] };
+      },
+    });
+  return {
+    app,
+    setLive: (next) => {
+      live = next;
+    },
+    commitCount: () => commits,
+  };
+}
+
+describe("sdk gate-then-intent composition", () => {
+  test("[GATE-004] satisfied --until re-verifies stale --if-state cas and aborts the mutation pre-commit", async () => {
+    const gate = buildGateApp();
+    const base = await gate.app.invoke({ command: "tasks", args: {}, sync: { format: "compact" }, traceId: "gate-base" });
+    expect(base.exitCode).toBe(0);
+    const tok = base.frame?.token ?? "";
+    expect(tok.split(":")[1]).toContain("v3");
+    gate.setLive({ entities: TASK_ETA_MOVED, cas: "v4" });
+    const raced = await gate.app.invoke({
+      command: "bumpTask",
+      args: { id: "t-1" },
+      sync: { until: "etaMin <= 15", timeoutMs: 400, ifState: tok, opId: "op-gate-race", format: "compact" },
+      traceId: "gate-race",
+    });
+    expect(raced.outcome).toBe("CONFLICT");
+    expect(raced.exitCode).toBe(4);
+    expect(raced.error?.code).toBe("CAS_CONFLICT");
+    expect(raced.error?.expected).toBe("v3");
+    expect(raced.error?.actual).toBe("v4");
+    expect(raced.frame?.text ?? "").toContain("t-1");
+    expect(raced.frame?.text).toContain("etaMin=12");
+    expect(gate.commitCount()).toBe(0);
+  });
+
+  test("[GATE-004] gate timeout still wins when --until never converges", async () => {
+    const gate = buildGateApp();
+    const base = await gate.app.invoke({ command: "tasks", args: {}, sync: { format: "compact" }, traceId: "gate-to-base" });
+    const tok = base.frame?.token ?? "";
+    const timedOut = await gate.app.invoke({
+      command: "bumpTask",
+      args: { id: "t-1" },
+      sync: { until: "etaMin <= 5", timeoutMs: 30, ifState: tok, opId: "op-gate-to" },
+      traceId: "gate-to",
+    });
+    expect(timedOut.outcome).toBe("GATE_TIMEOUT");
+    expect(timedOut.exitCode).toBe(5);
+    expect(gate.commitCount()).toBe(0);
+  });
+});
