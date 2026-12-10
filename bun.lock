@@ -125,7 +125,6 @@
       "version": "1.0.0",
       "dependencies": {
         "@dyffr/contracts": "workspace:*",
-        "@dyffr/store": "workspace:*",
       },
     },
   },

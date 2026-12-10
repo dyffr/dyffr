@@ -31,7 +31,7 @@
           "steps": [
             "Verify @dyffr/contracts has zero internal or external runtime dependencies",
             "Verify @dyffr/viewsig depends only on @dyffr/contracts (never @dyffr/codec)",
-            "Verify @dyffr/wal depends only on @dyffr/contracts plus the injected IntentStore boundary peer @dyffr/store (zero codec/viewsig/gate deps and zero direct @dyffr/store source imports)",
+            "Verify @dyffr/wal depends only on @dyffr/contracts (zero @dyffr/store manifest dep and zero direct @dyffr/store source imports; the IntentStore boundary is injected)",
             "Verify @dyffr/cli and @dyffr/mcp have zero direct or transitive imports from codec, viewsig, merkle, store, wal, gate, or sdk",
             "Verify examples/stateful-sqlite has zero imports from store, wal, gate, or sdk"
           ],

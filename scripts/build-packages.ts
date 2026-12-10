@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { extname, join, resolve } from "node:path";
 import ts from "typescript";
 import { loadBaseTsConfig } from "./shared";

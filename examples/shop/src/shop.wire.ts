@@ -67,7 +67,7 @@ const OrderPolicy = dyffr.bind<Order>(
   ["id", "customer", "tier", "status", "ship", "items", "etaMin", "updatedAt", "cardToken", "reqId"],
 );
 
-export function createShopApp(storeOptions?: StoreAutoOptions): TransportApp {
+function createShopApp(storeOptions?: StoreAutoOptions): TransportApp {
   const storeApi = createStoreApi();
   return dyffr
     .app({ name: "shop", version: 1, store: Store.auto("shop", storeOptions) })
