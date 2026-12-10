@@ -1,0 +1,1250 @@
+{
+  "plan": "dyffr-v1-full-coverage-test-plan",
+  "protocol_version": 1,
+  "total_suites": 18,
+  "total_cases": 65,
+  "suites": [
+    {
+      "suite_id": "DAG-AND-BUILD-GATES",
+      "description": "Static dependency graph, zero-I/O pure-core isolation, isolatedDeclarations, and CI quality gates",
+      "cases": [
+        {
+          "id": "GATE-001",
+          "area": "pure-core-isolation",
+          "title": "Zero I/O, timer, or FFI imports in pure core packages",
+          "type": "static",
+          "target": "packages/{contracts,viewsig,codec,merkle}/src/**/*.ts",
+          "preconditions": ["Monorepo AST / import graph scanner available"],
+          "steps": [
+            "Parse all imports and global identifiers across contracts, viewsig, codec, and merkle src trees",
+            "Check against forbidden list: node:*, Bun.*, fetch, WebSocket, bun:ffi, setTimeout, setInterval, setImmediate, process.env, process.cwd"
+          ],
+          "expected": [
+            "Zero forbidden imports or runtime global I/O references in any pure-core package"
+          ]
+        },
+        {
+          "id": "GATE-002",
+          "area": "dependency-dag",
+          "title": "Strict acyclic workspace dependency graph",
+          "type": "static",
+          "target": "packages/*/package.json + imports",
+          "preconditions": ["Workspace manifests and TS imports parsed"],
+          "steps": [
+            "Verify @dyffr/contracts has zero internal or external runtime dependencies",
+            "Verify @dyffr/viewsig depends only on @dyffr/contracts (never @dyffr/codec)",
+            "Verify @dyffr/wal depends only on @dyffr/contracts (zero codec/viewsig/store/gate deps)",
+            "Verify @dyffr/cli and @dyffr/mcp have zero direct or transitive imports from codec, viewsig, merkle, store, wal, gate, or sdk",
+            "Verify examples/stateful-sqlite has zero imports from store, wal, gate, or sdk"
+          ],
+          "expected": [
+            "DAG checks pass with zero cycles and zero boundary violations"
+          ]
+        },
+        {
+          "id": "GATE-003",
+          "area": "isolated-declarations",
+          "title": "TypeScript isolatedDeclarations and workspace build",
+          "type": "static",
+          "target": "tsconfig.base.json, scripts/build-packages.ts",
+          "preconditions": ["Bun >= 1.4.0-canary"],
+          "steps": [
+            "Run isolated .d.ts + ESM dist emitter across all workspace packages",
+            "Verify exported APIs (dyffr.app, dyffr.bind, createCodec, serveCli, serveMcp, parseToken, assertVisible) emit clean .d.ts"
+          ],
+          "expected": [
+            "Zero TS9007/TS9010 isolatedDeclarations errors; dist/*.js and dist/*.d.ts match package.json exports"
+          ]
+        },
+        {
+          "id": "GATE-004",
+          "area": "toolchain-gates",
+          "title": "Lint, dead-code, duplication, AST gates, coverage, and test-preload leak checks",
+          "type": "static",
+          "target": "biome.json, knip.json, .jscpd.json, scripts/gate.ts, scripts/test-preload.ts, bunfig.toml",
+          "preconditions": ["Full repo workspace"],
+          "steps": [
+            "Execute biome check, knip dead export/file/dep check, jscpd duplication gate, and scripts/gate.ts AST checks",
+            "Verify scripts/test-preload.ts enforces TZ=UTC and fails tests mutating cwd, process.env, or leaking tmp files",
+            "Verify bunfig.toml enforces >=90% line/branch coverage threshold across workspaces"
+          ],
+          "expected": [
+            "All static gates exit 0; leak detector trips on intentional test pollution in harness self-test"
+          ]
+        }
+      ]
+    },
+    {
+      "suite_id": "SYSTEM-AXIOMS-AND-ORTHOGONALITY",
+      "description": "Cross-axis protocol invariants and ProtocolVer=1 isolation rules",
+      "cases": [
+        {
+          "id": "AXIOM-001",
+          "area": "zero-session-state",
+          "title": "Stateless invocation across cold process restarts",
+          "type": "integration",
+          "target": "sdk / cli / mcp",
+          "preconditions": ["Shared BaselineStore / IntentStore mounted on disk or Redis"],
+          "steps": [
+            "Execute Turn 1 read in Process A; terminate Process A",
+            "Execute Turn 2 --since poll in fresh Process B with zero shared memory",
+            "Execute Turn 3 mutation with --if-state and --op-id in fresh Process C"
+          ],
+          "expected": [
+            "Process B resolves Scope and baseline from store and emits Delta/Unchanged",
+            "Process C enforces CAS/ViewSig and WAL without any in-RAM session table"
+          ]
+        },
+        {
+          "id": "AXIOM-002",
+          "area": "orthogonality-presentation-identity",
+          "title": "Presentation flags never alter Scope, State, CAS, or cache entries",
+          "type": "property",
+          "target": "packages/codec, packages/sdk",
+          "preconditions": ["Fixed entity dataset, authz, command, and filters"],
+          "steps": [
+            "Invoke query across combinations of --fields, --budget, --after, and --format (compact|json|human)",
+            "Extract emitted Scope, State, CAS, and inspect stored BaselineStore keys/payloads"
+          ],
+          "expected": [
+            "Scope, State, and CAS prefixes remain byte-identical across all presentation combinations",
+            "BaselineStore persists full unmasked/untruncated pi_sync entities under (1, Scope, StateDigest), never sliced views"
+          ]
+        },
+        {
+          "id": "AXIOM-003",
+          "area": "orthogonality-baseline-side-effects",
+          "title": "Baseline flags never mutate backend state or write intent WAL",
+          "type": "integration",
+          "target": "packages/sdk, packages/wal, packages/merkle",
+          "preconditions": ["Backend driver call spy + IntentStore inspection"],
+          "steps": [
+            "Invoke queries with --since, --have, and --repair <prefix> (including forced mismatches and missing baselines)"
+          ],
+          "expected": [
+            "Zero calls to driver.run()",
+            "Zero records created or modified in intents/<ProtocolVer>/<Scope>/"
+          ]
+        },
+        {
+          "id": "AXIOM-004",
+          "area": "orthogonality-intent-read-path",
+          "title": "Intent flags never alter read-only query semantics or write intents",
+          "type": "integration",
+          "target": "packages/sdk, packages/cli, packages/mcp",
+          "preconditions": ["Read query defined without mutation handler"],
+          "steps": [
+            "Execute read query with/without --if-state, --op-id, --plan, --allow-racy-cas"
+          ],
+          "expected": [
+            "Read-only query never invokes mutation/WAL paths; unsupported intent axes on pure reads either no-op cleanly or reject per transport schema without altering returned Scope/State/entities"
+          ]
+        },
+        {
+          "id": "AXIOM-005",
+          "area": "protocol-version-knob",
+          "title": "ProtocolVer=1 path isolation and cross-version Snapshot degradation",
+          "type": "integration",
+          "target": "packages/codec, packages/viewsig, packages/store",
+          "preconditions": ["Store contains baselines under states/0/<Scope>/ or tokens generated with ProtocolVer != 1"],
+          "steps": [
+            "Compute Scope and State with ProtocolVer=1 vs synthetic ProtocolVer=2 over identical inputs",
+            "Pass a v0/v2 token into v1 --since query"
+          ],
+          "expected": [
+            "v1 reads/writes exclusively under states/1/ and intents/1/",
+            "Cross-version --since degrades cleanly to Snapshot (d=0) with exit 0 and never reads v0/v2 .bin files"
+          ]
+        },
+        {
+          "id": "AXIOM-006",
+          "area": "lossy-caller-memory",
+          "title": "Truncated or forgotten caller context recovers cleanly via cold or attested read",
+          "type": "integration",
+          "target": "packages/codec, packages/merkle",
+          "preconditions": ["Prior state stored"],
+          "steps": [
+            "Drop --since completely (cold read) after context compaction",
+            "Retry --since with stale/wiped caller trie --have 0000dead:0"
+          ],
+          "expected": [
+            "Cold read emits full Snapshot without error",
+            "Wiped --have triggers immediate Snapshot self-heal"
+          ]
+        }
+      ]
+    },
+    {
+      "suite_id": "CONTRACTS-IR-AND-MAPPINGS",
+      "description": "@dyffr/contracts canonical constants, error hierarchies, exit lattice, and store magic",
+      "cases": [
+        {
+          "id": "CONTRACT-001",
+          "area": "exit-lattice",
+          "title": "OUTCOME_TO_EXIT_CODE canonical mapping",
+          "type": "unit",
+          "target": "packages/contracts/src/transport.types.ts",
+          "preconditions": [],
+          "steps": [
+            "Assert mapping for OK, ERROR, CONFLICT, GATE_TIMEOUT, AMBIGUOUS_COMMIT"
+          ],
+          "expected": [
+            "OK -> 0, ERROR -> 1, CONFLICT -> 4, GATE_TIMEOUT -> 5, AMBIGUOUS_COMMIT -> 6",
+            "No exit codes 2 or 3 mapped in protocol lattice"
+          ]
+        },
+        {
+          "id": "CONTRACT-002",
+          "area": "domain-errors",
+          "title": "DyffrDomainError, ViewSigError, StoreError, and UnimplementedError semantics",
+          "type": "unit",
+          "target": "packages/contracts/src/{errors,store}.types.ts",
+          "preconditions": [],
+          "steps": [
+            "Instantiate ViewSigError with HIDDEN_TARGET, FIELD_MASKED, SCOPE_MISMATCH, CAS_CONFLICT, STALE_BASELINE",
+            "Check instanceof DyffrDomainError / Error, name, code, and structured metadata serialization",
+            "Verify UnimplementedError and StoreError carry typed codes"
+          ],
+          "expected": [
+            "All errors inherit Error cleanly, expose deterministic code strings, and contain zero transport-specific exit numbers inside pure contracts"
+          ]
+        },
+        {
+          "id": "CONTRACT-003",
+          "area": "binary-magic-constants",
+          "title": "DYFR / DYFI magic and ProtocolVersion=1 constants",
+          "type": "unit",
+          "target": "packages/contracts/src/{common,store}.types.ts",
+          "preconditions": [],
+          "steps": [
+            "Assert ProtocolVersion constant === 1",
+            "Assert baseline binary magic === 'DYFR' (4 bytes) and intent magic === 'DYFI' (4 bytes)"
+          ],
+          "expected": [
+            "Exact byte/constant match against Architecture P3 spec"
+          ]
+        },
+        {
+          "id": "CONTRACT-004",
+          "area": "spec-ir-schema-validation",
+          "title": "EntityPolicyIr conforms to spec/v1/policy.schema.json",
+          "type": "unit",
+          "target": "spec/v1/policy.schema.json, packages/contracts/src/schema.types.ts",
+          "preconditions": ["JSON Schema validator loaded"],
+          "steps": [
+            "Validate valid EntityPolicyIr documents (with key, identity, volatile, writableVolatile, secret, noise, keyedMaps, knownPaths, priorityRanks, wildcards) against policy.schema.json",
+            "Validate invalid IRs (missing key, unknown field class, array index path '/items/0') fail schema check"
+          ],
+          "expected": [
+            "Valid IRs pass; invalid IRs fail validation deterministically"
+          ]
+        }
+      ]
+    },
+    {
+      "suite_id": "VIEWSIG-TOKEN-CODEC",
+      "description": "Token parsing, formatting, percent-escaping, bare deltas, digest prefix matching, and shell safety",
+      "cases": [
+        {
+          "id": "VSIG-001",
+          "area": "token-parsing",
+          "title": "Parse full Snapshot token and bare Delta token with and without ViewSig",
+          "type": "unit",
+          "target": "packages/viewsig/src/token.core.ts",
+          "preconditions": [],
+          "steps": [
+            "Parse 'k7m2p9x1/m3b8x2v9:v1~f4a8,cord-002'",
+            "Parse 'n8c4q2z0:v2~f9c2,aord-001,cord-004,h1'",
+            "Parse 'q9x1z4m8:v5' (bare delta, no ViewSig)",
+            "Parse full 22-char Base64url digests 'AAAAAAAAAAAAAAAAAAAAAA/BBBBBBBBBBBBBBBBBBBBBB:cas1'"
+          ],
+          "expected": [
+            "Snapshot yields non-null scope, state, cas, and parsed viewSig fields/afterKey/cutKey/hop",
+            "Bare delta yields scope: null, state, cas, and parsed viewSig",
+            "Un-trailered token yields viewSig: null (or default empty ViewSig with no f/d/a/c/h tags)"
+          ]
+        },
+        {
+          "id": "VSIG-002",
+          "area": "percent-encoding",
+          "title": "Invertible percent-encoding for CAS, AfterKey, and CutKey reserved characters",
+          "type": "property",
+          "target": "packages/viewsig/src/token.core.ts",
+          "preconditions": [],
+          "steps": [
+            "Format and re-parse tokens with opaque CAS, AfterKey, and CutKey containing '%', ':', '/', '~', ',', ' ', '%25', and UTF-8 multi-byte chars",
+            "Run property generator across 500 randomized strings mixing all 6 reserved characters plus literal '%2F' and '%25'"
+          ],
+          "expected": [
+            "'%25' encodes first so literal '%2F' never double-decodes to '/'",
+            "Encoded wire segment contains zero literal ':', '/', '~', ',', or ' ' characters",
+            "Round-trip parseToken(formatToken(...)) recovers byte-identical CAS, AfterKey, and CutKey",
+            "Tokens contain zero POSIX shell word-split chars or unescaped whitespace"
+          ]
+        },
+        {
+          "id": "VSIG-003",
+          "area": "token-malformed-rejection",
+          "title": "Fail closed on malformed tokens, invalid escapes, and illegal ViewSig trailers",
+          "type": "unit",
+          "target": "packages/viewsig/src/token.core.ts",
+          "preconditions": [],
+          "steps": [
+            "Attempt parseToken on: '', 'abc', 'a/b/c:1', 'scope/:1', '/state:1', 'state:', 'k7m2p9x1/m3b8x2v9:v1~', 'k7m2p9x1/m3b8x2v9:v1~,cord-002', 'k7m2p9x1/m3b8x2v9:v1~f4a8,d9b1', 'k7m2p9x1/m3b8x2v9:v1~h-1', 'k7m2p9x1/m3b8x2v9:v1~h1,h2', 'k7m2p9x1/m3b8x2v9:v1~x99', 'state:bad%ZZcas', 'state:bad%2'"
+          ],
+          "expected": [
+            "Every invalid token throws typed ViewSigError with deterministic invalid-token error code",
+            "Never silently truncates or ignores trailing unknown ViewSig tags"
+          ]
+        },
+        {
+          "id": "VSIG-004",
+          "area": "viewsig-canonical-formatting",
+          "title": "formatViewSig omits unused tags, leading commas, and hop zero",
+          "type": "unit",
+          "target": "packages/viewsig/src/token.core.ts",
+          "preconditions": [],
+          "steps": [
+            "Format ViewSig with all fields empty / unmasked / after=null / cut=null / hop=0",
+            "Format ViewSig with only hop=2",
+            "Format ViewSig with fieldsBitset + cutKey + hop=0",
+            "Format ViewSig with afterKey + cutKey + hop=3"
+          ],
+          "expected": [
+            "Empty ViewSig formats to '' (no '~' appended to token)",
+            "hop=2 formats to 'h2' (no leading ',')",
+            "cutKey + fields with hop=0 formats to 'f<...>,c<...>' (omits 'h0')",
+            "Tag order strictly follows '[f|d][,a][,c][,h]'"
+          ]
+        },
+        {
+          "id": "VSIG-005",
+          "area": "digest-prefix-matching",
+          "title": "matchesDigestPrefix supports 8-char wire prefixes and 22-char Base64url digests",
+          "type": "unit",
+          "target": "packages/viewsig/src/token.core.ts",
+          "preconditions": [],
+          "steps": [
+            "Compare 22-char digest 'k7m2p9x1ABCDEF12345678' against 8-char prefix 'k7m2p9x1'",
+            "Compare symmetric arg order ('k7m2p9x1', 'k7m2p9x1ABCDEF12345678')",
+            "Compare two identical 22-char digests, two distinct 22-char digests sharing 8-char prefix, and truncated 7-char string 'k7m2p9x'"
+          ],
+          "expected": [
+            "8-char vs matching 22-char returns true in both arg orders",
+            "22-char vs 22-char sharing 8-char prefix but differing in tail returns false",
+            "Strings shorter than 8 chars or non-Base64url strings return false"
+          ]
+        }
+      ]
+    },
+    {
+      "suite_id": "VIEWSIG-BITSET-AND-DIGEST",
+      "description": "Stateless f<Fields> bitset vs open/wide d<Fields4> digest discrimination and inversion",
+      "cases": [
+        {
+          "id": "VSIG-006",
+          "area": "field-bitset-64bit",
+          "title": "f<Fields> Base64url bitset handles up to 64 attributes without 32-bit bitwise overflow",
+          "type": "unit",
+          "target": "packages/viewsig/src/token.core.ts",
+          "preconditions": ["Closed schema with exactly 64 canonical attribute paths"],
+          "steps": [
+            "Encode attribute subset containing index 0, index 31, index 32, and index 63",
+            "Decode f<Fields> statelessly using only canonical sorted path list (no scope.json or registry)"
+          ],
+          "expected": [
+            "Bit positions 31, 32, and 63 remain exact with zero signed 32-bit wraparound",
+            "Decoding recovers exact requested attribute paths in UTF-8 NFC sorted order"
+          ]
+        },
+        {
+          "id": "VSIG-007",
+          "area": "field-digest-fallback",
+          "title": "Open schemas and >64-attribute schemas emit d<Fields4> and distinguish statelessly",
+          "type": "unit",
+          "target": "packages/viewsig/src/token.core.ts",
+          "preconditions": [
+            "Schema A: closed with 65 attributes",
+            "Schema B: open schema (additional/unknown paths allowed) with 5 attributes"
+          ],
+          "steps": [
+            "Encode field subset for Schema A and Schema B",
+            "Call parseToken() with zero schema argument on both 'f...' and 'd...' tokens",
+            "Invert d<Fields4> using FieldsRegistry / ScopeMetadata.known_fields, then test missing entry"
+          ],
+          "expected": [
+            "Schema A (>64 attrs) and Schema B (open) emit 'd<4-char>' tags, never 'f<...>'",
+            "parseToken() discriminates bitset vs digest mode purely from 'f' vs 'd' prefix",
+            "Missing d<Fields4> entry in FieldsRegistry fails resolution deterministically"
+          ]
+        }
+      ]
+    },
+    {
+      "suite_id": "VIEWSIG-OCC-VISIBILITY",
+      "description": "Pre-flight Scope validation, FIELD_MASKED, HIDDEN_TARGET window bounds, and cache-miss fallback",
+      "cases": [
+        {
+          "id": "VSIG-008",
+          "area": "scope-resolution",
+          "title": "--if-state resolves Scope across explicit prefix, ReadScope default, and ScopeMetadata",
+          "type": "unit",
+          "target": "packages/viewsig/src/occ.core.ts",
+          "preconditions": [
+            "Write command bound to ReadScope='orders' with writeScope={ status: 'canceled' }"
+          ],
+          "steps": [
+            "Validate --if-state with matching explicit <Scope>/ prefix",
+            "Validate bare delta --if-state (no <Scope>/) resolving against ReadScope default hash",
+            "Validate non-default filtered Scope present in ScopeMetadata whose canonical filters include writeScope",
+            "Validate mismatched explicit Scope, filtered Scope excluding writeScope (e.g. filters={status:'shipped'} vs writeScope={status:'canceled'}), and non-default bare Scope with missing ScopeMetadata"
+          ],
+          "expected": [
+            "Valid explicit, default, and contained filtered scopes pass",
+            "Mismatch, excluded filter, or unverifiable non-default scope throws ViewSigError('SCOPE_MISMATCH')"
+          ]
+        },
+        {
+          "id": "VSIG-009",
+          "area": "field-masked-guard",
+          "title": "assertVisible rejects mutations when ViewSig masks required fields",
+          "type": "unit",
+          "target": "packages/viewsig/src/occ.core.ts",
+          "preconditions": ["Policy with closed <=64 attributes; caller ViewSig has f<Fields> excluding 'ship'"],
+          "steps": [
+            "Call assertVisible(policy, viewSig, { targetKey: 'ord-001', requiredFields: ['status', 'ship'] })",
+            "Call assertVisible(policy, viewSig, { targetKey: 'ord-001', requiredFields: ['status'] })",
+            "Call assertVisible with unmasked viewSig (null / no f or d tag) and unknown d<Fields4>"
+          ],
+          "expected": [
+            "Missing 'ship' throws ViewSigError('FIELD_MASKED')",
+            "Covered ['status'] and unmasked ViewSig pass",
+            "Uninvertible d<Fields4> fails closed (throws ViewSigError)"
+          ]
+        },
+        {
+          "id": "VSIG-010",
+          "area": "window-bounds-priority",
+          "title": "assertVisible enforces half-open (afterKey, cutKey] bounds in (priority, key) order",
+          "type": "unit",
+          "target": "packages/viewsig/src/occ.core.ts",
+          "preconditions": [
+            "Order ranking: (0,'ord-001'), (0,'ord-004'), (1,'ord-002'), (1,'ord-003')"
+          ],
+          "steps": [
+            "With a='ord-001', c='ord-002': check target 'ord-001' (equal to afterKey), 'ord-004' (strictly inside), 'ord-002' (equal to cutKey), and 'ord-003' (past cutKey)",
+            "With only c='ord-004' (page 1): check 'ord-001', 'ord-004', and 'ord-002'",
+            "With only a='ord-004' (last page): check 'ord-004' and 'ord-002'"
+          ],
+          "expected": [
+            "target == afterKey throws ViewSigError('HIDDEN_TARGET') (exclusive lower bound)",
+            "target == cutKey passes (inclusive upper bound)",
+            "Priority rank overrides lexical key order so (0,'ord-004') passes before (1,'ord-002')",
+            "'ord-003' past cutKey throws ViewSigError('HIDDEN_TARGET')"
+          ]
+        },
+        {
+          "id": "VSIG-011",
+          "area": "occ-cache-miss-fallback",
+          "title": "Cache-miss targeted fetch verifies CAS and all declared bound keys fail-closed",
+          "type": "integration",
+          "target": "packages/viewsig/src/occ.core.ts, packages/sdk/src/pipeline.core.ts",
+          "preconditions": [
+            "BaselineStore miss for StateDigest; token carries CAS='v3', a='ord-001', c='ord-004', target='ord-002'"
+          ],
+          "steps": [
+            "Invoke write guard when driver.fetch({ filters, keys: ['ord-002','ord-001','ord-004'] }) returns CAS='v4'",
+            "Invoke write guard when CAS matches 'v3' but 'ord-004' (cutKey) is missing from backend response",
+            "Invoke write guard when CAS matches 'v3', all 3 keys present, and target sits out of (afterKey, cutKey] due to priority flip",
+            "Invoke write guard when CAS matches 'v3', all 3 keys present, and target is within bounds"
+          ],
+          "expected": [
+            "CAS mismatch aborts with CAS_CONFLICT",
+            "Missing bound key (afterKey/cutKey/targetKey) fails closed with HIDDEN_TARGET / CAS_CONFLICT",
+            "Priority shift putting target outside bounds throws HIDDEN_TARGET",
+            "Valid CAS + present in-bounds keys passes write guard"
+          ]
+        }
+      ]
+    },
+    {
+      "suite_id": "CODEC-SCHEMA-AND-PROJECTIONS",
+      "description": "EntityPolicy overlay, zero heuristic stripping, JSON/Standard Schema normalization, pi_sync/pi_pred/pi_cas/pi_render, and CryptoProvider HMAC",
+      "cases": [
+        {
+          "id": "CODEC-001",
+          "area": "policy-classification",
+          "title": "Sparse policy defaults unlisted fields to semantic with zero heuristic stripping",
+          "type": "unit",
+          "target": "packages/codec/src/schema/policy.core.ts",
+          "preconditions": [],
+          "steps": [
+            "Bind schema with fields id, createdAt, updatedTime, etaMin, cardToken, reqId, status, items",
+            "Classify only id (key), etaMin (volatile), cardToken (secret), reqId (noise), and wildcard items.*.reservedAt (volatile)",
+            "Attempt invalid policy with array index path '/items/0' or missing key"
+          ],
+          "expected": [
+            "createdAt, updatedTime, and status remain semantic (no auto-stripping of *At/*Time)",
+            "items.*.reservedAt wildcard resolves dynamically across nested sub-objects",
+            "Array index path '/items/0' and missing primary key fail policy compilation deterministically"
+          ]
+        },
+        {
+          "id": "CODEC-002",
+          "area": "projections",
+          "title": "Four derived projections (pi_sync, pi_pred, pi_cas, pi_render) enforce field isolation",
+          "type": "unit",
+          "target": "packages/codec/src/schema/projections.core.ts",
+          "preconditions": [
+            "Policy with key, identity, semantic, volatile (read-only + writableVolatile), secret, and noise"
+          ],
+          "steps": [
+            "Project sample entity through pi_sync, pi_pred, pi_cas, and pi_render"
+          ],
+          "expected": [
+            "pi_sync strips volatile and noise; HMACs secret",
+            "pi_pred retains volatile; strips noise; HMACs secret",
+            "pi_cas includes writableVolatile only; excludes read-only volatile and noise; HMACs/VerIDs secret",
+            "pi_render retains volatile and noise; masks plaintext secret"
+          ]
+        },
+        {
+          "id": "CODEC-003",
+          "area": "crypto-provider-hmac",
+          "title": "Secret fields are domain-separated HMAC-SHA256 digests and never leak plaintext",
+          "type": "unit",
+          "target": "packages/codec/src/schema/projections.core.ts, packages/store/src/secrets.core.ts",
+          "preconditions": ["CryptoProvider implementing dyffr:v1:<fieldPath>\\0<value_utf8> Base64url_16"],
+          "steps": [
+            "Hash entity containing secret value 'tok_secret_123' at cardToken vs backupCardToken",
+            "Inspect hashState, frame.text, frame.json, slice(), and MemoryBaselineRing entries"
+          ],
+          "expected": [
+            "Format matches 'hmac:' + 22-char Base64url_16 (16-byte prefix)",
+            "Different fieldPath values yield distinct HMACs for identical secret strings",
+            "Substring 'tok_secret_123' appears zero times across all outputs and cached entities"
+          ]
+        },
+        {
+          "id": "CODEC-004",
+          "area": "standard-schema-adapter",
+          "title": "Compile Zod / @standard-schema/spec inputs to JSON Schema Draft 2020-12",
+          "type": "unit",
+          "target": "packages/codec/src/schema/standard.core.ts",
+          "preconditions": [],
+          "steps": [
+            "Normalize Zod args schema (strings, enums, optionals, ints, nested objects) and raw StandardSchemaLike fixture"
+          ],
+          "expected": [
+            "Emits valid JSON Schema Draft 2020-12 usable identically by CLI flags and MCP tool.inputSchema"
+          ]
+        }
+      ]
+    },
+    {
+      "suite_id": "CODEC-CBOR-AND-HASHING",
+      "description": "RFC 8949 §4.2 deterministic CBOR, UTF-8 NFC byte sorting, BLAKE3-128 Scope/State digests, and MemoryBaselineRing",
+      "cases": [
+        {
+          "id": "CODEC-005",
+          "area": "canonical-cbor",
+          "title": "RFC 8949 §4.2 rejects NaN/Inf, normalizes -0.0, and sorts keys by UTF-8 NFC bytes",
+          "type": "property",
+          "target": "packages/codec/src/codec/cbor.core.ts",
+          "preconditions": [],
+          "steps": [
+            "Encode -0.0 and verify identical bytes to integer 0",
+            "Attempt encode of NaN, Infinity, -Infinity",
+            "Encode maps with keys '\\uFF01' (UTF-8 EF BC 81) vs '\\uD83D\\uDE00' (UTF-8 F0 9F 98 80) where UTF-16 order != UTF-8 byte order",
+            "Encode shuffled map insertion orders and NFD ('e\\u0301') vs NFC ('\\u00e9') keys/strings"
+          ],
+          "expected": [
+            "-0.0 normalizes strictly to 0; NaN and +/-Inf throw CodecError",
+            "Strict UTF-8 NFC byte ordering places '\\uFF01' before '\\uD83D\\uDE00'",
+            "Insertion-order shuffles and NFD/NFC equivalents produce byte-identical CBOR"
+          ]
+        },
+        {
+          "id": "CODEC-006",
+          "area": "scope-and-state-hashing",
+          "title": "computeScope and hashState stability, SchemaHash evolution, and Spec v1 golden vectors",
+          "type": "unit",
+          "target": "packages/codec/src/codec/hash.core.ts, spec/v1/vectors/",
+          "preconditions": ["Golden vector fixtures loaded from spec/v1/vectors/"],
+          "steps": [
+            "Compute Scope across identical cmd/filters/authz with bumped SchemaHash (field changed semantic -> volatile)",
+            "Verify AuthzIdentity ignores rotating ephemeral STS/JWT values",
+            "Compute hashState on scrambled entity array ordering and mutated volatile/noise attributes",
+            "Compare CBOR, Scope, and State outputs against spec/v1/vectors/ golden bytes and custom Blake3Hasher hook"
+          ],
+          "expected": [
+            "Schema evolution shifts Scope cleanly",
+            "hashState output is 22-char Base64url invariant to entity ordering, volatile ticks, and noise mutations",
+            "Matches spec/v1/vectors/ byte-for-byte"
+          ]
+        },
+        {
+          "id": "CODEC-007",
+          "area": "memory-baseline-ring",
+          "title": "MemoryBaselineRing keys strictly by (ProtocolVer, Scope, StateDigest) with bounded eviction",
+          "type": "unit",
+          "target": "packages/codec/src/cache/ring.core.ts",
+          "preconditions": ["Ring initialized with maxEntriesPerScope=4"],
+          "steps": [
+            "Insert 6 sequential states for Scope S1; query State 1, State 2, State 3..6 by 22-char and 8-char prefix",
+            "Put identical State under ProtocolVer=2 vs ProtocolVer=1; check isolation",
+            "Insert two synthetic states sharing identical 8-char prefix under one scope; lookup by 8-char prefix"
+          ],
+          "expected": [
+            "States 1 and 2 evicted FIFO/LRU; States 3..6 retrieved cleanly",
+            "Cross-version lookup returns null",
+            "Ambiguous 8-char prefix returns null (degrades safely to Snapshot)"
+          ]
+        }
+      ]
+    },
+    {
+      "suite_id": "CODEC-DIFF-AND-FRAMER",
+      "description": "RFC 6901 JSON-Pointer diffs, bulk collapse, tryFrameUnchanged, volatile slice check, priority/budget slicing, and self-heal thresholds",
+      "cases": [
+        {
+          "id": "CODEC-008",
+          "area": "transition-diff-and-collapse",
+          "title": "RFC 6901 keyed diffs, atomic unkeyed arrays, and >=16 zero-survivor bulk tombstone collapse",
+          "type": "unit",
+          "target": "packages/codec/src/codec/diff.core.ts",
+          "preconditions": ["Policy with keyedMaps:{items:'sku'} and unkeyed list 'tags'"],
+          "steps": [
+            "Diff scalar update, nested add/delete, keyed sub-collection item add/modify/remove, JSON-pointer '/' and '~' key escaping (~1, ~0), and unkeyed list modification",
+            "Delete 15 'spam-XX' entities (0 survivors)",
+            "Delete 16 'spam-XX' entities with 0 survivors in target state",
+            "Delete 16 'spam-XX' entities while 'spam-17' survives in target state"
+          ],
+          "expected": [
+            "Keyed maps diff by sub-key (/items/sku-7); unkeyed 'tags' diffs atomically",
+            "N=15 emits 15 individual '- spam-XX' lines",
+            "N=16 with 0 survivors collapses to '- spam-* (16)'",
+            "N=16 with 1 survivor emits 16 individual '- spam-XX' lines (collapse suppressed)"
+          ]
+        },
+        {
+          "id": "CODEC-009",
+          "area": "unchanged-fast-path-and-volatile-cas",
+          "title": "tryFrameUnchanged O(1) fast path and loaded-baseline volatile slice fallback",
+          "type": "unit",
+          "target": "packages/codec/src/frame/framer.core.ts",
+          "preconditions": ["Baseline state S1 (CAS v1) with volatile etaMin=25 and updatedAt=100"],
+          "steps": [
+            "Call tryFrameUnchanged when State==S1, CAS==v1, unmasked/untruncated",
+            "Bump updatedAt=200 (CAS -> v2), keep --fields without volatile, call tryFrameUnchanged",
+            "Request --fields status,etaMin --budget 75 when updatedAt bumps CAS -> v3 and etaMin remains 25",
+            "Same --fields status,etaMin when etaMin actually changes 25 -> 18"
+          ],
+          "expected": [
+            "Unchanged fast path returns '=' (same CAS) or '=:v2' (rotated CAS) without loading baseline entities and without incrementing hop",
+            "When view.fields includes volatile ('etaMin') or cutKey/budget != null, tryFrameUnchanged returns null",
+            "Loaded-baseline frame() detects etaMin unchanged -> emits '=:v3' and freezes hop; detects etaMin change -> emits delta"
+          ]
+        },
+        {
+          "id": "CODEC-010",
+          "area": "windowing-priority-budget-and-big",
+          "title": "Deterministic (priority, key) windowing, > reveal, < displacement, off-window suppression, !big rule, and upstreamTruncated '+'",
+          "type": "unit",
+          "target": "packages/codec/src/frame/framer.core.ts",
+          "preconditions": [
+            "20 orders: ord-001 (vip), ord-002..004 (std), spam-01..16 (std); priority via policy.priorityRanks and fn"
+          ],
+          "steps": [
+            "Frame with --budget 75 -> verifies cut at ord-002",
+            "Mutate: purge spam-01..16 off-window, upgrade ord-004 to vip, widen --fields to include etaMin; frame with --since prior cut",
+            "Frame off-window-only semantic mutation (State rotates while in-window entities stay identical)",
+            "Frame with --budget 10 (smaller than Header + 1 entity)",
+            "Frame with curr.upstreamTruncated=true and --budget 75"
+          ],
+          "expected": [
+            "Off-window spam-* deletes emit zero '-' ops; boundary updates cleanly to '2/4'",
+            "ord-004 emits '>' (reveal, never '+'); displaced ord-002 emits '< 1' (never '-'); ord-001 emits '+/etaMin'",
+            "Off-window-only State rotation emits header-only delta '@<NewState>:<NewCAS>[~<ViewSig>]' (+ boundary if truncated)",
+            "--budget 10 emits '!big ord-001 ...' and '... 1/20 >ord-001'",
+            "upstreamTruncated=true emits '... 2/20+ >ord-002' and JSON boundary.has_more=true"
+          ]
+        },
+        {
+          "id": "CODEC-011",
+          "area": "self-heal-compaction-thresholds",
+          "title": "Snapshot promotion at MaxDepth=5, touched>=0.30, DeltaTokens>=0.7*SnapshotTokens, and uninvertible d<Fields4>",
+          "type": "unit",
+          "target": "packages/codec/src/frame/framer.core.ts",
+          "preconditions": ["100-entity dataset; MaxDepth=5"],
+          "steps": [
+            "Step sequential deltas h1..h4 (stays delta), then h5 (reaches MaxDepth=5)",
+            "Mutate 29/100 entities (0.29) vs 30/100 entities (0.30)",
+            "Construct wide/heavy delta where ceil(delta_utf8_bytes/4) >= 0.7 * ceil(snapshot_utf8_bytes/4)",
+            "Supply --since carrying unknown d<Fields4> digest not in registry",
+            "Verify priority(entity) fails/ignores volatile or noise field access"
+          ],
+          "expected": [
+            "h4 emits delta; h5 promotes to Snapshot (resets hop to 0)",
+            "0.29 stays delta; 0.30 promotes to Snapshot",
+            "Delta exceeding 0.7x Snapshot token estimate promotes to Snapshot",
+            "Unknown d<Fields4> falls back to Snapshot cleanly"
+          ]
+        },
+        {
+          "id": "CODEC-012",
+          "area": "plan-and-json-envelope",
+          "title": "framePlan and --format json envelope contracts",
+          "type": "unit",
+          "target": "packages/codec/src/frame/{framer,json}.core.ts",
+          "preconditions": [],
+          "steps": [
+            "Call framePlan under precond='ok', 'stale', and 'unverified' with and without CAS",
+            "Inspect frame.json across snapshot, delta, unchanged, and plan kinds"
+          ],
+          "expected": [
+            "Plan emits '? plan precond=<ok|stale|unverified> cas=<CAS|none>' with token: null and zero cache write",
+            "JSON matches discriminated contract: snapshot has entities, delta/plan have ops, boundary carries {shown, total, has_more?, after}"
+          ]
+        }
+      ]
+    },
+    {
+      "suite_id": "MERKLE-TRIE-ATTESTATION-REPAIR",
+      "description": "Radix-16 Merkle trie over rendered pi_sync slices, --have attestation, and --repair subtree recovery",
+      "cases": [
+        {
+          "id": "MERKLE-001",
+          "area": "radix16-trie",
+          "title": "Radix-16 Merkle trie root & count determinism over key-ordered pi_sync slice",
+          "type": "unit",
+          "target": "packages/merkle/src/merkle.core.ts",
+          "preconditions": [],
+          "steps": [
+            "Build trie over sliced entities [ord-001, ord-002] vs scrambled input order [ord-002, ord-001]",
+            "Change 1 semantic field vs 1 volatile field excluded from slice"
+          ],
+          "expected": [
+            "Input order produces identical (root, count)",
+            "Semantic change alters root; unrendered volatile change leaves slice root unchanged"
+          ]
+        },
+        {
+          "id": "MERKLE-002",
+          "area": "have-compaction-recovery",
+          "title": "--have mismatch forces Snapshot self-heal while matching --have allows Delta",
+          "type": "integration",
+          "target": "packages/merkle/src/merkle.core.ts, packages/sdk/src/pipeline.core.ts",
+          "preconditions": ["Baseline cached for State S1 with slice root R1 and count=2"],
+          "steps": [
+            "Query --since S1 with matching --have R1:2",
+            "Query --since S1 with wiped/stale --have dead0000:0",
+            "Query --since S1 with right count but corrupted root badroot0:2"
+          ],
+          "expected": [
+            "Matching --have emits Delta (or '=')",
+            "Mismatched root or count forces full Snapshot self-heal (never Delta)"
+          ]
+        },
+        {
+          "id": "MERKLE-003",
+          "area": "subtree-repair",
+          "title": "--repair <prefix> emits scoped subtree snapshot without setting full-slice anchor",
+          "type": "integration",
+          "target": "packages/merkle/src/merkle.core.ts, packages/sdk/src/pipeline.core.ts",
+          "preconditions": ["Dataset with ord-001..ord-004 and alt-001"],
+          "steps": [
+            "Invoke query with --repair ord-001",
+            "Inspect emitted header, entity lines, and subsequent --since + --have check with incomplete local map"
+          ],
+          "expected": [
+            "Emits full <Scope>/<State>:<CAS> header followed only by matching 'ord-001' subtree entities",
+            "Does not mutate backend or intent WAL",
+            "Does not set full-slice attestation anchor so stale caller slice still triggers Snapshot on --have mismatch"
+          ]
+        }
+      ]
+    },
+    {
+      "suite_id": "STORE-LOCAL-FS-AND-BIN-CODEC",
+      "description": "DYFR/DYFI binary formats, scope.json, 0700/0600 permissions, O_EXCL+fsync+rename, verify-on-read purge, flock eviction, and local secret.key",
+      "cases": [
+        {
+          "id": "STORE-001",
+          "area": "bin-header-codec",
+          "title": "DYFR and DYFI .bin exact header layout and malformed header rejection",
+          "type": "unit",
+          "target": "packages/store/src/{bin,intent}.core.ts",
+          "preconditions": [],
+          "steps": [
+            "Encode baseline .bin: verify bytes [0..3]='DYFR', [4..5]=u16 BE 1, [6..21]=16B StateDigest, [22..25]=u32 BE CASLen, [26..26+CASLen]=CAS UTF-8, remainder=Canonical CBOR",
+            "Encode intent .bin: verify magic 'DYFI' and ProtocolVer u16 BE 1",
+            "Decode inputs with bad magic ('XXXX'), ver=2, truncated header, or CASLen > buffer"
+          ],
+          "expected": [
+            "Exact byte layout matches Architecture P3",
+            "Malformed buffers fail safely with StoreError / null degrade"
+          ]
+        },
+        {
+          "id": "STORE-002",
+          "area": "fs-atomicity-and-permissions",
+          "title": "FS store enforces 0700 dirs, 0600 files, O_EXCL temp writes, fsync, and atomic rename",
+          "type": "integration",
+          "target": "packages/store/src/fs.core.ts",
+          "preconditions": ["Isolated temp $XDG_CACHE_HOME directory on POSIX FS"],
+          "steps": [
+            "Write scope.json and State .bin under states/1/<Scope>/ and intent under intents/1/<Scope>/",
+            "Inspect POSIX file modes on states/, 1/, <Scope>/, scope.json, and <State>.bin",
+            "Inject pre-existing .tmp.<pid>.<rand> collision and crash mid-temp write"
+          ],
+          "expected": [
+            "Directories have mode 0700; files have mode 0600",
+            "O_EXCL rejects temp file clobber; mid-write crash leaves zero partial <State>.bin visible to readers"
+          ]
+        },
+        {
+          "id": "STORE-003",
+          "area": "verify-on-read-and-prefix",
+          "title": "Verify-on-read purges corrupted .bin and 8-char prefix collisions degrade to Snapshot",
+          "type": "integration",
+          "target": "packages/store/src/fs.core.ts",
+          "preconditions": ["Valid .bin persisted for State S1"],
+          "steps": [
+            "Flip 1 byte in CBOR payload on disk; call BaselineStore.get(1, scope8, state8)",
+            "Write two synthetic states sharing identical 8-char Base64url prefix under one scope; read via 8-char prefix",
+            "Persist ScopeMetadata with known_fields for d<Fields4> and test retrieval"
+          ],
+          "expected": [
+            "Corrupted .bin fails BLAKE3-128 verification, immediately unlinks corrupted .bin file from disk, and returns null",
+            "Ambiguous 8-char prefix returns null (safe Snapshot degradation)",
+            "ScopeMetadata round-trips known_fields cleanly"
+          ]
+        },
+        {
+          "id": "STORE-004",
+          "area": "flock-and-eviction",
+          "title": "Explicit mtime touch on read and bun:ffi flock open-before-unlink eviction sweep",
+          "type": "concurrency",
+          "target": "packages/store/src/{fs,lock}.core.ts",
+          "preconditions": ["Store cap configured to 3 entries; 4 entries inserted sequentially"],
+          "steps": [
+            "Read oldest entry (triggers explicit mtime touch), then insert 4th entry and run eviction sweep",
+            "Verify eviction acquires flock via bun:ffi libc (libc.so.6 on Linux / libSystem.B.dylib on macOS) and opens before unlinking while concurrent reader holds entry"
+          ],
+          "expected": [
+            "Least-recently-touched entry (not entry read with updated mtime) is evicted",
+            "Zero ENOENT panics or torn reads during concurrent read + eviction sweep"
+          ]
+        },
+        {
+          "id": "STORE-005",
+          "area": "local-secret-key",
+          "title": "secrets.core generates 0600 256-bit key in $XDG_STATE_HOME/<bin>/secret.key and honors KMS override",
+          "type": "unit",
+          "target": "packages/store/src/secrets.core.ts",
+          "preconditions": ["Temp $XDG_STATE_HOME"],
+          "steps": [
+            "Initialize default CryptoProvider twice against same dir; inspect secret.key mode and byte length",
+            "Compare HMAC output vs KMS-derived injected key"
+          ],
+          "expected": [
+            "secret.key created once with 32 random bytes and 0600 permissions; reused across restarts",
+            "KMS key overrides local file without writing secret.key"
+          ]
+        }
+      ]
+    },
+    {
+      "suite_id": "DISTRIBUTED-STORES-REDIS-S3",
+      "description": "Fleet BaselineStore / IntentStore adapters over Bun.redis and Bun.s3",
+      "cases": [
+        {
+          "id": "DIST-001",
+          "area": "store-redis",
+          "title": "@dyffr/store-redis parity for ScopeMetadata, BaselineStore, IntentStore, and 8-char prefix lookup",
+          "type": "integration",
+          "target": "packages/store-redis/src/redis.core.ts",
+          "preconditions": ["Live Redis test server or Bun.redis mock harness"],
+          "steps": [
+            "Put/Get Baseline + ScopeMetadata under (1, scope22, state22) from Client A; read via 8-char prefix from Client B",
+            "Test IntentStore PENDING -> COMMITTED and verify-on-read purge on corrupted Redis payload"
+          ],
+          "expected": [
+            "Client B sees Client A baselines immediately with zero local FS state",
+            "Corrupted Redis value deletes key and returns null"
+          ]
+        },
+        {
+          "id": "DIST-002",
+          "area": "store-s3",
+          "title": "@dyffr/store-s3 parity for BaselineStore objects, scope.json, prefix listing, and verify-on-read",
+          "type": "integration",
+          "target": "packages/store-s3/src/s3.core.ts",
+          "preconditions": ["S3-compatible endpoint / Bun.s3 test harness"],
+          "steps": [
+            "Put states/1/<Scope>/<State>.bin and scope.json via S3 adapter",
+            "Read via 8-char prefix, inject bit-flip object corruption, and test ambiguous prefix listing"
+          ],
+          "expected": [
+            "Matches DYFR .bin integrity and degrades safely to null/Snapshot on corruption or prefix collision"
+          ]
+        }
+      ]
+    },
+    {
+      "suite_id": "WAL-IDEMPOTENCY-AND-CONCURRENCY",
+      "description": "Intent WAL state machine, LeaseTTL expiration, reconcile(opId), and 16-process Bun.spawn OCC race",
+      "cases": [
+        {
+          "id": "WAL-001",
+          "area": "intent-lifecycle-and-retries",
+          "title": "COMMITTED and ABORTED --op-id retries return cached results without re-running mutation",
+          "type": "integration",
+          "target": "packages/wal/src/wal.core.ts",
+          "preconditions": ["Mutation with requireOpId=true"],
+          "steps": [
+            "Invoke mutation omitting --op-id",
+            "Execute op-id-1 -> driver.run returns committed; retry identical op-id-1",
+            "Execute op-id-2 -> driver.run returns cas_conflict (Exit 4); retry identical op-id-2"
+          ],
+          "expected": [
+            "Missing --op-id rejects pre-flight before driver.run",
+            "Retry of op-id-1 returns cached Exit 0 post-state frame with driver.run call count === 1",
+            "Retry of op-id-2 returns cached Exit 4 failure with driver.run call count === 1"
+          ]
+        },
+        {
+          "id": "WAL-002",
+          "area": "ambiguous-commit-and-lease-ttl",
+          "title": "Network crash leaves PENDING -> Exit 6 (?! op_id); LeaseTTL expires to EXPIRED_AMBIGUOUS; retry reconciles",
+          "type": "integration",
+          "target": "packages/wal/src/wal.core.ts",
+          "preconditions": ["LeaseTTL configured to 200ms in test harness"],
+          "steps": [
+            "Invoke op-12 where driver.run returns ambiguous (or socket drops during post-fetch)",
+            "Retry op-12 immediately while PENDING with reconcile('op-12') returning null",
+            "Advance past LeaseTTL (200ms), verify record transitions to EXPIRED_AMBIGUOUS",
+            "Retry op-12 with reconcile('op-12') returning committed snapshot"
+          ],
+          "expected": [
+            "Ambiguous failure keeps PENDING, emits '?! op-12' with ZERO token and Exit 6",
+            "Unresolved reconcile fails closed with Exit 6 and ZERO duplicate driver.run calls",
+            "Successful reconcile promotes PENDING/EXPIRED_AMBIGUOUS -> COMMITTED and emits post-state frame (Exit 0)"
+          ]
+        },
+        {
+          "id": "WAL-003",
+          "area": "multi-process-spawn-stress",
+          "title": "16 concurrent Bun.spawn processes race on shared FS store for idempotency and CAS exclusion",
+          "type": "concurrency",
+          "target": "packages/wal/tests/occ-wal.test.ts",
+          "preconditions": ["Shared FS store directory + simulated atomic CAS backend"],
+          "steps": [
+            "Spawn 16 concurrent child processes executing distinct --op-id mutations against identical --if-state CAS",
+            "Spawn 16 concurrent child processes executing identical --op-id against same store"
+          ],
+          "expected": [
+            "Distinct --op-id race: exactly 1 process commits (Exit 0); 15 fail cleanly with CAS_CONFLICT (Exit 4) + divergence frame",
+            "Identical --op-id race: backend mutation fires at most once; zero store corruption"
+          ]
+        }
+      ]
+    },
+    {
+      "suite_id": "GATE-CEL-AND-WAITER",
+      "description": "Fuel-bounded CEL subset over pi_pred, jittered backoff, MaxConcurrentWaiters flock slots, and pre-Intent CAS check",
+      "cases": [
+        {
+          "id": "GATE-001",
+          "area": "cel-subset-and-fuel",
+          "title": "CEL evaluates pi_pred (including volatile, excluding noise) and aborts on fuel exhaustion / forbidden syntax",
+          "type": "unit",
+          "target": "packages/gate/src/cel.core.ts",
+          "preconditions": ["Entity with semantic status='pending', volatile etaMin=12, noise reqId='r1', secret cardToken"],
+          "steps": [
+            "Evaluate \"etaMin <= 15 && status == 'pending'\" over pi_pred",
+            "Attempt expression referencing noise field reqId or plaintext secret",
+            "Attempt unbounded/forbidden constructs (backtracking regex / deep AST exceeding fuel budget)"
+          ],
+          "expected": [
+            "Valid predicate over semantic + volatile evaluates true",
+            "noise and plaintext secret are inaccessible",
+            "Forbidden syntax or fuel exhaustion returns typed GateError deterministically without hanging"
+          ]
+        },
+        {
+          "id": "GATE-002",
+          "area": "waiter-timeout-and-backoff",
+          "title": "--until polls with 250ms-5s jittered backoff and emits latest frame on GATE_TIMEOUT (Exit 5)",
+          "type": "integration",
+          "target": "packages/gate/src/waiter.core.ts",
+          "preconditions": ["Backend flips etaMin from 20 -> 14 on 3rd poll for pass case; stays 20 for timeout case"],
+          "steps": [
+            "Run --until 'etaMin <= 15' --timeout 5s on converging backend; inspect poll intervals and progress callbacks",
+            "Run --until 'etaMin <= 15' --timeout 600ms on non-converging backend"
+          ],
+          "expected": [
+            "Intervals grow exponentially bounded within [250ms, 5s] with jitter; progress events fire per poll",
+            "Timeout returns GATE_TIMEOUT (Exit 5) emitting the latest observed state frame ('@...' or '=') on primary channel"
+          ]
+        },
+        {
+          "id": "GATE-003",
+          "area": "max-concurrent-waiters-flock",
+          "title": "Non-blocking flock caps concurrent waiters at MaxConcurrentWaiters=8 per UID/scope",
+          "type": "concurrency",
+          "target": "packages/gate/src/waiter.core.ts",
+          "preconditions": ["Shared lock directory; MaxConcurrentWaiters=8"],
+          "steps": [
+            "Start 8 active --until waiters holding flock slots for same scope",
+            "Launch 9th concurrent --until waiter for same scope",
+            "Close 1 waiter slot and retry 9th waiter"
+          ],
+          "expected": [
+            "Waiters 1..8 acquire slots cleanly",
+            "9th waiter fails fast immediately (Exit 1, retryable: true) without blocking",
+            "After 1 slot releases, retry acquires slot cleanly"
+          ]
+        },
+        {
+          "id": "GATE-004",
+          "area": "gate-then-intent-composition",
+          "title": "--until converges then immediately re-verifies --if-state CAS prior to mutation",
+          "type": "integration",
+          "target": "packages/sdk/src/pipeline.core.ts, packages/gate/src/waiter.core.ts",
+          "preconditions": ["Caller holds --if-state CAS='v3'; concurrent writer bumps CAS='v4' while flipping etaMin=12"],
+          "steps": [
+            "Invoke mutation with --until 'etaMin <= 15' --if-state CAS='v3' --op-id op-gate-race"
+          ],
+          "expected": [
+            "Gate observes etaMin <= 15 (satisfied), THEN pre-commit OCC check detects CAS v3 != v4",
+            "Mutation does NOT execute; returns CONFLICT (Exit 4) with divergence frame"
+          ]
+        }
+      ]
+    },
+    {
+      "suite_id": "SDK-PIPELINE-AND-DRIVER-HOOKS",
+      "description": "@dyffr/sdk fluent builder, ifNoneMatchCas gating, engine override hooks, and --allow-racy-cas fallback",
+      "cases": [
+        {
+          "id": "SDK-001",
+          "area": "if-none-match-cas-invariant",
+          "title": "ifNoneMatchCas is passed ONLY when tryFrameUnchanged is eligible or BaselineCache holds baseline entities",
+          "type": "integration",
+          "target": "packages/sdk/src/pipeline.core.ts",
+          "preconditions": ["Spy driver.fetch recording ifNoneMatchCas argument"],
+          "steps": [
+            "Read with --since S1 (CAS v1) when BaselineCache is EMPTY and view is unmasked/untruncated",
+            "Read with --since S1 (CAS v1) when BaselineCache is EMPTY and view has --fields etaMin (volatile) or --budget 75",
+            "Read with --since S1 (CAS v1) when BaselineCache HOLDS S1 entities, driver returns { notModified: true }, and caller changes --fields / --budget"
+          ],
+          "expected": [
+            "Case 1 passes ifNoneMatchCas='v1' (tryFrameUnchanged eligible); NotModified yields '='",
+            "Case 2 passes ifNoneMatchCas=undefined (cache miss + tryFrameUnchanged ineligible) so live entities arrive for Snapshot",
+            "Case 3 passes ifNoneMatchCas='v1' and re-slices new fields/budget cleanly from BaselineCache without refetching"
+          ]
+        },
+        {
+          "id": "SDK-002",
+          "area": "engine-override-hooks",
+          "title": "Optional fetchBaseline?, assertVisibility?, and resolveScopeMeta? bypass dyffr-store cleanly",
+          "type": "integration",
+          "target": "packages/sdk/src/pipeline.core.ts",
+          "preconditions": ["App configured with custom hooks and spied Store"],
+          "steps": [
+            "Execute --since read and cross-command --if-state write with engine hooks returning synthetic baseline, visibility, and scope metadata"
+          ],
+          "expected": [
+            "Engine hooks supply baselines/visibility/scope metadata with zero reads to dyffr-store .bin or scope.json"
+          ]
+        },
+        {
+          "id": "SDK-003",
+          "area": "racy-cas-fallback",
+          "title": "Backends lacking native CAS abort by default and use pi_cas pre-flight check under --allow-racy-cas",
+          "type": "integration",
+          "target": "packages/sdk/src/pipeline.core.ts",
+          "preconditions": ["Driver marked without native atomic CAS; entity has read-only volatile + writableVolatile + noise"],
+          "steps": [
+            "Mutate with --if-state WITHOUT --allow-racy-cas",
+            "Mutate with --if-state WITH --allow-racy-cas when only noise/read-only volatile changed",
+            "Mutate with --if-state WITH --allow-racy-cas when semantic or writableVolatile changed"
+          ],
+          "expected": [
+            "Default rejects safely with CONFLICT (Exit 4)",
+            "--allow-racy-cas permits mutation when pi_cas matches despite read-only volatile/noise drift",
+            "--allow-racy-cas aborts with CONFLICT when semantic or writableVolatile drifted"
+          ]
+        }
+      ]
+    },
+    {
+      "suite_id": "CLI-TRANSPORT-AND-TTY",
+      "description": "@dyffr/cli strict channel isolation, TTY vs pipe auto-switch, --progress-fd, static capability gating, and compiled binary",
+      "cases": [
+        {
+          "id": "CLI-001",
+          "area": "strict-channel-isolation",
+          "title": "stdout emits ONLY frames; stderr receives JSON errors, TRACEPARENT, and progress",
+          "type": "e2e",
+          "target": "packages/cli/src/{channel,flags}.core.ts",
+          "preconditions": ["Compiled or spawned CLI binary with TRACEPARENT env set"],
+          "steps": [
+            "Run successful query piped (isatty == false)",
+            "Run failing write (HIDDEN_TARGET Exit 4, ERROR Exit 1, CAS_CONFLICT Exit 4, GATE_TIMEOUT Exit 5, AMBIGUOUS_COMMIT Exit 6)",
+            "Run --until with --progress-fd 3 redirecting FD 3"
+          ],
+          "expected": [
+            "Exit 0: stdout has exact compact frame; zero logs/ANSI on stdout",
+            "Exit 1 / pre-flight Exit 4: stdout is empty; stderr has valid JSON error with code, retryable, trace_id, hint",
+            "CAS_CONFLICT Exit 4: stdout has divergence frame; stderr has CAS_CONFLICT JSON",
+            "Exit 5: stdout has latest observed frame; stderr has GATE_TIMEOUT JSON",
+            "Exit 6: stdout has '?! <op_id>' with zero token; stderr has AMBIGUOUS_COMMIT JSON",
+            "--progress-fd 3 routes heartbeats exclusively to FD 3 without polluting stdout or stderr"
+          ]
+        },
+        {
+          "id": "CLI-002",
+          "area": "tty-vs-pipe-autoswitch",
+          "title": "isatty(stdout) renders ANSI pi_render table; piped stdout forces compact pi_sync",
+          "type": "e2e",
+          "target": "packages/cli/src/render.core.ts",
+          "preconditions": ["Real PTY wrapper via Bun.spawn vs raw stdout pipe"],
+          "steps": [
+            "Spawn CLI attached to real PTY with zero --format flag",
+            "Spawn identical command piped (cat) with zero --format flag"
+          ],
+          "expected": [
+            "PTY (isatty == true) outputs ANSI table containing volatile (etaMin) and noise (reqId) while masking cardToken",
+            "Pipe (isatty == false) outputs zero ANSI escapes and compact wire frame stripped of volatile/noise"
+          ]
+        },
+        {
+          "id": "CLI-003",
+          "area": "capability-flag-gating-and-compile",
+          "title": "Unsupported capability flags fail statically and bun build --compile runs cleanly",
+          "type": "e2e",
+          "target": "packages/cli/src/flags.core.ts, bun build --compile",
+          "preconditions": ["TransportApp with capabilities:{baseline:true,merkle:false,wal:false,gate:false}"],
+          "steps": [
+            "Invoke with --until, --timeout, --progress-fd, --op-id, --have, or --repair",
+            "Compile shop and stateful-sqlite via `bun build --compile` and execute standalone binaries"
+          ],
+          "expected": [
+            "Every disabled-axis flag fails at CLI validation (Exit 1) before app.invoke is called",
+            "Standalone compiled binaries pass query + mutation flows with zero workspace node_modules reliance"
+          ]
+        }
+      ]
+    },
+    {
+      "suite_id": "MCP-TRANSPORT-AND-FAILOVER",
+      "description": "@dyffr/mcp _sync schema injection, outcome mapping, progress notifications, HTTP stateless failover, and client proxy",
+      "cases": [
+        {
+          "id": "MCP-001",
+          "area": "schema-injection-and-stdio",
+          "title": "tools/list injects capability-filtered _sync schema; stdio tools/call maps Outcome Lattice",
+          "type": "e2e",
+          "target": "packages/mcp/src/{schema,stdio,mapper}.core.ts",
+          "preconditions": ["MCP stdio server for full-capability app vs zero-polyfill app"],
+          "steps": [
+            "Send JSON-RPC tools/list to both servers",
+            "Send tools/call returning OK (0), CONFLICT (4), GATE_TIMEOUT (5), ERROR (1), and AMBIGUOUS_COMMIT (6)",
+            "Include _meta.progressToken during --until polling"
+          ],
+          "expected": [
+            "Full-capability app includes all _sync fields; zero-polyfill app omits op_id, until, timeout, have, repair",
+            "OK sets isError:false with compact frame text",
+            "CONFLICT / GATE_TIMEOUT set isError:true, _meta.outcome='CONFLICT'|'GATE_TIMEOUT', and frame in content",
+            "ERROR / AMBIGUOUS_COMMIT set isError:true, _meta.outcome='ERROR'|'AMBIGUOUS_COMMIT', JSON error, zero token",
+            "notifications/progress emitted with matching progressToken while polling"
+          ]
+        },
+        {
+          "id": "MCP-002",
+          "area": "stateless-http-failover",
+          "title": "Two independent Streamable HTTP serveMcp instances share Store with zero in-RAM state",
+          "type": "e2e",
+          "target": "packages/mcp/src/http.core.ts, packages/mcp/tests/mcp.e2e.test.ts",
+          "preconditions": ["Instance A (:port1) and Instance B (:port2) pointing to shared Store"],
+          "steps": [
+            "tools/call Read on Instance A -> receive Snapshot token T1",
+            "tools/call Mutate with _sync.if_state=T1 on Instance B -> commits T2",
+            "tools/call Mutate with stale _sync.if_state=T1 on Instance A",
+            "Verify --since T1 on Instance B emits Delta without cold Snapshot"
+          ],
+          "expected": [
+            "Instance A detects Instance B mutation -> isError:true, _meta.outcome='CONFLICT' with exact divergence diff",
+            "Instance B serves Delta from Instance A baseline cleanly across process boundary"
+          ]
+        },
+        {
+          "id": "MCP-003",
+          "area": "client-proxy-compaction-heal",
+          "title": "MCP client proxy auto-injects _sync.have and recovers transparently after simulated compaction",
+          "type": "integration",
+          "target": "packages/mcp/src/client-proxy.core.ts",
+          "preconditions": ["Client proxy wrapping stateful tools/call"],
+          "steps": [
+            "Execute read -> proxy records entity map and computes slice Merkle root",
+            "Execute subsequent read -> proxy injects _sync.have automatically; verify Delta response",
+            "Wipe proxy local entity map (simulate LLM transcript compaction), execute read -> proxy sends wiped _sync.have"
+          ],
+          "expected": [
+            "Normal turn uses Delta seamlessly with auto-injected _sync.have",
+            "Post-wipe call receives Snapshot self-heal automatically and rebuilds proxy local entity map"
+          ]
+        }
+      ]
+    },
+    {
+      "suite_id": "E2E-REFERENCE-EXAMPLES",
+      "description": "Full end-to-end verification of examples/shop (Turns 1-7) and examples/stateful-sqlite (zero polyfills)",
+      "cases": [
+        {
+          "id": "E2E-SHOP-001",
+          "area": "shop-full-walkthrough",
+          "title": "examples/shop executes Turns 1-7 walkthrough across TTY, pipe, CLI, and MCP",
+          "type": "e2e",
+          "target": "examples/shop/src/{index,shop.wire,store-api.core}.ts",
+          "preconditions": ["Seeded 20 orders (ord-001..004 + spam-01..16); isolated temp store"],
+          "steps": [
+            "Turn 1: TTY table vs piped --fields status,ship,items --budget 75 ('... 2/20 >ord-002') vs --budget 10 ('!big ord-001')",
+            "Turn 2: Purge spam-01..16 off-window, promote ord-004 to vip, poll --since with widened +etaMin ('~ ord-001 +/etaMin 25', '> ord-004', '< 1', '... 2/4 >ord-004')",
+            "Turn 3: Bump updatedAt only (CAS v2 -> v3), poll with etaMin in --fields -> '=:v3' (hop frozen)",
+            "Turn 4: Mutate out-of-window ord-003 (Exit 4 HIDDEN_TARGET), widen to full baseline (~h2), run --plan ('? plan precond=ok cas=v3'), collide concurrent tablet update -> Exit 4 divergence",
+            "Turn 5: Gate --until 'etaMin <= 15' + inject post-commit drop -> Exit 6 '?! op-12' -> retry identical --op-id op-12 -> Exit 0 reconciled with zero duplicate SKU",
+            "Turn 6: --have dead0000:0 forces Snapshot; --repair ord-001 subtree; --format json envelope; unwindowed 16x spam-* purge -> '- spam-* (16)'",
+            "Turn 7: shop mcp tools/call with _sync + _meta.progressToken + notifications/progress + concurrent CONFLICT"
+          ],
+          "expected": [
+            "Every wire token, delta op, boundary count, JSON envelope, exit code, and MCP notification matches Specification & Demo Turns 1-7"
+          ]
+        },
+        {
+          "id": "E2E-SQLITE-001",
+          "area": "stateful-sqlite-zero-polyfill",
+          "title": "examples/stateful-sqlite frames ACIDS snapshots + ViewSig OCC with zero .bin cache, WAL, or poller",
+          "type": "e2e",
+          "target": "examples/stateful-sqlite/src/{index,sqlite.core,sqlite.wire}.ts",
+          "preconditions": ["Temp SQLite DB + isolated empty $XDG_CACHE_HOME and $XDG_STATE_HOME"],
+          "steps": [
+            "Execute tasks (cold Snapshot), tasks --since (emits '='), bump SQLite volatile updatedAt + scope_revs ('=:vN'), and filtered tasks --state open",
+            "Execute tasks --budget ... truncated window, then completeTask targeting hidden task-2 with --if-state (Exit 4 HIDDEN_TARGET)",
+            "Execute completeTask with masked --fields id,title token (Exit 4 FIELD_MASKED), mismatched scope (Exit 4 SCOPE_MISMATCH), stale CAS (Exit 4 CAS_CONFLICT divergence), and valid --if-state (Exit 0 commit)",
+            "Attempt --op-id, --until, --have, --repair via CLI and inspect MCP tools/list",
+            "Inspect $XDG_CACHE_HOME and $XDG_STATE_HOME directories on disk"
+          ],
+          "expected": [
+            "All framing, '=' fast path, volatile CAS rotation, and ViewSig OCC guards work via MemoryBaselineRing + bun:sqlite",
+            "Unsupported flags (--op-id, --until, --have, --repair) fail statically; MCP omits them from _sync schema",
+            "Zero .bin files, zero intents/, zero secret.key written to XDG cache/state dirs (HMAC key lives solely inside SQLite meta table)"
+          ]
+        }
+      ]
+    }
+  ]
+}
