@@ -1,6 +1,17 @@
 import { describe, expect, it } from "bun:test";
 import { createHmac } from "node:crypto";
 import {
+  type CryptoProvider,
+  type EntityRecord,
+  type JsonObject,
+  type JsonSchemaObject,
+  type StandardSchemaLike,
+  encodeBase64Url,
+  encodeUtf8,
+  isJsonObject,
+} from "@dyffr/contracts";
+import { assertDomainErrorCode, assertIdempotent, assertNoSecretLeak } from "../../../scripts/test-invariants";
+import {
   bindEntityPolicy,
   classifyPath,
   createCodec,
@@ -14,18 +25,7 @@ import {
   projectRender,
   projectSync,
   validateWithSchema,
-} from "@dyffr/codec";
-import {
-  type CryptoProvider,
-  type EntityRecord,
-  type JsonObject,
-  type JsonSchemaObject,
-  type StandardSchemaLike,
-  encodeBase64Url,
-  encodeUtf8,
-  isJsonObject,
-} from "@dyffr/contracts";
-import { assertDomainErrorCode, assertIdempotent, assertNoSecretLeak } from "../../../scripts/test-invariants";
+} from "../src/index";
 
 function createTestCrypto(secretKeyBytes: Uint8Array): CryptoProvider {
   return {

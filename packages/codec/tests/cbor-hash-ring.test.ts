@@ -3,16 +3,6 @@ import { createHmac } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
-  bindEntityPolicy,
-  computeSchemaHash,
-  computeScope,
-  computeStateDigest,
-  createCodec,
-  createMemoryBaselineRing,
-  decodeCanonicalCbor,
-  encodeCanonicalCbor,
-} from "@dyffr/codec";
-import {
   type AuthzIdentity,
   type Blake3Hasher,
   type CryptoProvider,
@@ -37,6 +27,16 @@ import {
   assertProperty,
   assertRoundTrip,
 } from "../../../scripts/test-invariants";
+import {
+  bindEntityPolicy,
+  computeSchemaHash,
+  computeScope,
+  computeStateDigest,
+  createCodec,
+  createMemoryBaselineRing,
+  decodeCanonicalCbor,
+  encodeCanonicalCbor,
+} from "../src/index";
 
 function makeTestCrypto(): CryptoProvider {
   const key = encodeUtf8("cbor-hash-ring-test-key-32-bytes");
@@ -99,8 +99,7 @@ describe("CODEC-CBOR-AND-HASHING", () => {
       200,
       (rng) => {
         const keys = rng.shuffle(["alpha", "beta", "gamma", "\uFF01", "\uD83D\uDE00", "z"]);
-        const pairs: readonly (readonly [string, JsonValue])[] = keys.map((k, idx) => [k, idx - 2]);
-        return pairs;
+        return keys.map((k, idx): readonly [string, JsonValue] => [k, idx - 2]);
       },
       (pairs) => {
         const objA: Record<string, JsonValue> = {};
