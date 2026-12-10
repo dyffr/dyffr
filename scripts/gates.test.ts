@@ -21,16 +21,22 @@ const ALLOWED_DEPS: Readonly<Record<string, readonly string[]>> = {
 const UI_BANNED_DEPS: ReadonlySet<string> = new Set(["codec", "viewsig", "merkle", "store", "wal", "gate", "sdk"]);
 const EXAMPLE_BANNED_DEPS: ReadonlySet<string> = new Set(["store", "wal", "gate", "sdk"]);
 
-let lastQueued: Promise<unknown> = Promise.resolve();
+const taskTails: Promise<unknown>[] = [Promise.resolve()];
+
+function lastTaskTail(): Promise<unknown> {
+  return taskTails[taskTails.length - 1] ?? Promise.resolve();
+}
 
 function serialized(task: () => Promise<void> | void): Promise<void> {
-  const run = lastQueued.then(
+  const run = lastTaskTail().then(
     () => task(),
     () => task(),
   );
-  lastQueued = run.then(
-    () => undefined,
-    () => undefined,
+  taskTails.push(
+    run.then(
+      () => undefined,
+      () => undefined,
+    ),
   );
   return run;
 }
