@@ -47,6 +47,7 @@ interface FsStoreDeps {
   readonly encodeIntent: (record: IntentRecord) => Uint8Array;
   readonly decodeIntent: (bytes: Uint8Array) => IntentRecord;
   readonly createCrypto: (binName: string, stateHome?: string) => StoreBundle["crypto"];
+  readonly acquireLock: (lockPath: string) => FileLockHandle;
   readonly tryLock: (lockPath: string) => FileLockHandle | null;
   readonly unlock: (handle: FileLockHandle) => void;
 }
@@ -210,7 +211,10 @@ function createBaselinesStore(root: string, options: FsStoreOptions, deps: FsSto
     putBaseline: async (entry) => {
       const scope = assertSafeId(entry.scope, "scope");
       const state = assertSafeId(entry.stateDigest, "stateDigest");
-      writeAtomic(join(statesDir, String(entry.protocolVer), scope, `${state}.bin`), deps.encodeBin(entry));
+      writeAtomic(
+        join(statesDir, String(entry.protocolVer), scope, `${state}.bin`),
+        deps.encodeBin({ ...entry, createdAtMs: entry.createdAtMs ?? Date.now() }),
+      );
       if (options.maxBytes !== undefined || options.ttlMs !== undefined) {
         runSweep(options.maxBytes ?? Number.MAX_SAFE_INTEGER, options.ttlMs ?? 0);
       }
@@ -236,25 +240,21 @@ function createIntentsStore(root: string, deps: FsStoreDeps): IntentStore {
     getIntent: async (ver, scope, opId) => {
       const target = intentPath(ver, scope, opId);
       if (!existsSync(target)) return null;
-      try {
-        return deps.decodeIntent(readFileSync(target));
-      } catch {
-        try {
-          unlinkSync(target);
-        } catch {
-          return null;
-        }
-        return null;
-      }
+      return deps.decodeIntent(readFileSync(target));
     },
     putIntentPending: async (record) =>
       writeExclusive(intentPath(record.protocolVer, record.scope, record.opId), deps.encodeIntent(record)),
     finalizeIntent: async (ver, scope, opId, update: IntentFinalizeUpdate) => {
       const target = intentPath(ver, scope, opId);
       if (!existsSync(target)) return;
-      const current = deps.decodeIntent(readFileSync(target));
-      const updated: IntentRecord = { ...current, ...update };
-      writeAtomic(target, deps.encodeIntent(updated));
+      const lock = deps.acquireLock(`${target}.lock`);
+      try {
+        const current = deps.decodeIntent(readFileSync(target));
+        const updated: IntentRecord = { ...current, ...update };
+        writeAtomic(target, deps.encodeIntent(updated));
+      } finally {
+        deps.unlock(lock);
+      }
     },
   };
 }

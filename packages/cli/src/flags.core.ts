@@ -5,8 +5,10 @@ import {
   type JsonValue,
   type TransportApp,
   type TransportCommandSpec,
+  isJsonObject,
   jsonValuesEqual,
   parseDurationMs,
+  parseJsonValue,
   validateAxisRequest,
 } from "@dyffr/contracts";
 import { CliFlagError, type ParsedCliInvocation } from "./cli.types";
@@ -57,6 +59,12 @@ function readNextValue(
   return { val: next, step: 1 };
 }
 
+function parseObjectFlagValue(raw: string, flagName: string): JsonValue {
+  const parsed = parseJsonValue(raw);
+  if (parsed === null || !isJsonObject(parsed)) throw new CliFlagError("INVALID_FLAG", `Flag "${flagName}" expects JSON object`);
+  return parsed;
+}
+
 function coerceSchemaArg(prop: JsonSchemaProperty, raw: string, flagName: string): JsonValue {
   let value: JsonValue = raw;
   switch (prop.type) {
@@ -81,6 +89,10 @@ function coerceSchemaArg(prop: JsonSchemaProperty, raw: string, flagName: string
       value = raw.length === 0 ? [] : raw.split(",");
       break;
     }
+    case "object": {
+      value = parseObjectFlagValue(raw, flagName);
+      break;
+    }
   }
   if (prop.enum !== undefined && !prop.enum.some((opt) => jsonValuesEqual(opt, value))) {
     throw new CliFlagError("INVALID_FLAG", `Flag "${flagName}" must be one of: ${prop.enum.map(String).join(", ")}`);
@@ -93,13 +105,16 @@ const AXIS_FLAG_HANDLERS: Readonly<Record<string, AxisFlagHandler>> = {
     sync.since = val;
   },
   have: (val, sync) => {
+    if (!/^[^:\s]+:(0|[1-9][0-9]*)$/.test(val)) throw new CliFlagError("INVALID_FLAG", `Invalid --have attestation "${val}"`);
     sync.have = val;
   },
   repair: (val, sync) => {
     sync.repair = val;
   },
   fields: (val, sync) => {
-    sync.fields = val.split(",").filter((s) => s.length > 0);
+    const list = val.split(",").filter((s) => s.length > 0);
+    if (list.length === 0) throw new CliFlagError("INVALID_FLAG", "--fields requires at least one field");
+    sync.fields = list;
   },
   budget: (val, sync) => {
     sync.budget = parsePositiveInt(val, "--budget");
@@ -183,6 +198,32 @@ function consumeFlagToken(
 export function formatCliHelpCore(app: TransportApp): string {
   const cmds = app.commands.map((c) => `  ${c.name} (${c.kind})  ${c.argKeys.map((k) => `--${toKebabCase(k)}`).join(" ")}`);
   return [`Usage: ${app.name} <command> [flags]`, "", "Commands:", ...cmds].join("\n");
+}
+
+function flagConsumesNextToken(command: TransportCommandSpec | undefined, name: string, nextTok: string | undefined): boolean {
+  if (command === undefined) return false;
+  const argKey = findArgKey(command, name);
+  if (argKey === null) return false;
+  const isBoolArg = command.inputSchema.properties[argKey]?.type === "boolean";
+  return isBoolArg && (nextTok === undefined || nextTok.startsWith("--"));
+}
+
+export function isHelpRequestedCore(app: TransportApp, argv: readonly string[]): boolean {
+  const first = argv[0];
+  if (first === "--help" || first === "-h") return true;
+  if (first === undefined) return false;
+  const command = app.commands.find((c) => c.name === first);
+  for (let i = 1; i < argv.length; i++) {
+    const tok = argv[i];
+    if (tok === undefined) continue;
+    if (tok === "--help" || tok === "-h") return true;
+    if (!tok.startsWith("--") || tok.includes("=")) continue;
+    const name = tok.slice(2);
+    if (name === "plan" || name === "allow-racy-cas") continue;
+    if (flagConsumesNextToken(command, name, argv[i + 1])) continue;
+    i++;
+  }
+  return false;
 }
 
 export function parseCliArgsCore(app: TransportApp, argv: readonly string[], isTty: boolean): ParsedCliInvocation {

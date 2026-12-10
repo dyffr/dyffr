@@ -5,6 +5,7 @@ import {
   type JsonObject,
   type JsonValue,
   type PrecondStatus,
+  compareUtf8,
   encodeUtf8,
   isJsonArray,
 } from "@dyffr/contracts";
@@ -23,13 +24,15 @@ function formatAttrValueCore(value: JsonValue): string {
   if (typeof value === "string") return JSON.stringify(value);
   if (value === null || typeof value === "number" || typeof value === "boolean") return String(value);
   if (isJsonArray(value)) return `[${value.map(formatAttrValueCore).join(",")}]`;
-  const parts = Object.entries(value).map(([k, v]) => `${formatMapKey(k)}=${formatAttrValueCore(v)}`);
+  const parts = Object.entries(value)
+    .toSorted(([a], [b]) => compareUtf8(a, b))
+    .map(([k, v]) => `${formatMapKey(k)}=${formatAttrValueCore(v)}`);
   return `{${parts.join(",")}}`;
 }
 
 function formatEntityAttrsCore(entity: JsonObject, keyField: string): string {
   const parts: string[] = [];
-  for (const [k, v] of Object.entries(entity)) {
+  for (const [k, v] of Object.entries(entity).toSorted(([a], [b]) => compareUtf8(a, b))) {
     if (k !== keyField) parts.push(`${formatMapKey(k)}=${formatAttrValueCore(v)}`);
   }
   return parts.join(" ");

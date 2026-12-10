@@ -150,12 +150,17 @@ export async function checkVisibilityAndCas<TEntity extends EntityRecord>(
       });
       if (status === "missing_bound") throw new ViewSigError("HIDDEN_TARGET", `Window bound missing for ${targetKey}`);
       inWindow = status === "in";
-    } else {
+    } else if (ifTok.viewSig.afterKey !== undefined || ifTok.viewSig.cutKey !== undefined) {
       const keys = [targetKey, ifTok.viewSig.afterKey, ifTok.viewSig.cutKey].filter((k): k is string => k !== undefined);
       const live = await queryAcc.fetch(filters, keys);
       if (!isNotModified(live)) {
         if (live.cas !== ifTok.cas) return divergenceConflict(ctx, codec, scope, ifTok.cas, live.cas, live.entities, input);
-        const status = codec.checkWindow({ entities: live.entities, viewSig: ifTok.viewSig, priority: queryAcc.priority, targetKey });
+        const status = codec.checkWindow({
+          entities: live.entities,
+          viewSig: ifTok.viewSig,
+          priority: queryAcc.priority,
+          targetKey,
+        });
         if (status === "missing_bound") return divergenceConflict(ctx, codec, scope, ifTok.cas, live.cas, live.entities, input);
         inWindow = status === "in";
       }

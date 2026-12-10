@@ -1,4 +1,4 @@
-import type { CryptoProvider, ProtocolVersion } from "@dyffr/contracts";
+import type { CryptoProvider } from "@dyffr/contracts";
 
 export interface RedisClientAdapter {
   get(key: string): Promise<string | null>;
@@ -7,14 +7,15 @@ export interface RedisClientAdapter {
   del(key: string): Promise<number>;
   expire(key: string, seconds: number): Promise<number>;
   sadd(key: string, member: string): Promise<number>;
+  srem(key: string, member: string): Promise<number>;
   smembers(key: string): Promise<readonly string[]>;
+  eval?(script: string, keys: readonly string[], args: readonly string[]): Promise<string | null>;
 }
 
 export interface RedisStoreOptions {
   readonly url?: string | undefined;
   readonly keyPrefix?: string | undefined;
   readonly ttlSeconds?: number | undefined;
-  readonly protocolVer?: ProtocolVersion | undefined;
-  readonly crypto?: CryptoProvider | undefined;
+  readonly crypto: CryptoProvider;
   readonly client?: RedisClientAdapter | undefined;
 }

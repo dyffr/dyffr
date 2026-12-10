@@ -1,5 +1,3 @@
-import type { ProtocolVersion } from "@dyffr/contracts";
-
 export interface S3ClientAdapter {
   getBytes(key: string): Promise<Uint8Array | null>;
   getText(key: string): Promise<string | null>;
@@ -13,6 +11,5 @@ export interface S3StoreOptions {
   readonly prefix?: string | undefined;
   readonly endpoint?: string | undefined;
   readonly region?: string | undefined;
-  readonly protocolVer?: ProtocolVersion | undefined;
   readonly client?: S3ClientAdapter | undefined;
 }

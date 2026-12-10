@@ -1,7 +1,9 @@
-import { type CodecInstance, type FramePrevInput, classifyPath, createCodec, encodeCanonicalCbor } from "@dyffr/codec";
+import { type CodecInstance, type FramePrevInput, type ViewOptions, createCodec, encodeCanonicalCbor, projectSync } from "@dyffr/codec";
 import {
   type AuthzIdentity,
   type BaselineEntry,
+  type Blake3Hasher,
+  type CompiledEntityPolicy,
   type CryptoProvider,
   type EntityRecord,
   type JsonObject,
@@ -19,8 +21,9 @@ import {
   parseJsonValue,
   validateAxisRequest,
 } from "@dyffr/contracts";
+import { type MerkleAttestation, buildMerkleTrie, extractRepairSubtree, parseHaveAttestation } from "@dyffr/merkle";
 import { createDefaultCryptoProvider } from "@dyffr/store";
-import { encodeFieldsTag, parseToken } from "@dyffr/viewsig";
+import { parseToken } from "@dyffr/viewsig";
 import type { DriverNotModified, DriverReadHooks, MutateStep, PipelineContext, QueryHandlerDef } from "./sdk.types";
 
 export function validateAxisCapabilities(
@@ -55,23 +58,15 @@ export function isNotModified(res: { readonly notModified: true } | object): res
 }
 
 export function tryFastUnchangedEligible<TEntity extends EntityRecord>(
-  ctx: PipelineContext<TEntity>,
-  input: TransportInvocationInput,
+  codec: CodecInstance<TEntity>,
+  scope: string,
   since: ParsedToken | null,
   sameScope: boolean,
+  input: TransportInvocationInput,
+  view: ViewOptions<TEntity>,
 ): boolean {
-  if (!sameScope || since === null || input.sync.have !== undefined || input.sync.repair !== undefined) return false;
-  if (input.sync.budget !== undefined || since.viewSig?.cutKey !== undefined) return false;
-  if ((input.sync.after ?? undefined) !== since.viewSig?.afterKey) return false;
-  for (const f of input.sync.fields ?? []) {
-    if (classifyPath(ctx.policy, f) === "volatile") return false;
-  }
-  const fieldsTag =
-    input.sync.fields !== undefined && input.sync.fields.length > 0
-      ? encodeFieldsTag(ctx.policy.knownPaths, input.sync.fields, ctx.policy.isClosedSchema, ctx.config.codec?.hasher)
-      : undefined;
-  if (fieldsTag !== since.viewSig?.fieldsTag) return false;
-  return true;
+  if (!sameScope || since === null || input.sync.have !== undefined) return false;
+  return codec.canTryUnchanged({ scope, since, view });
 }
 
 export async function loadPrevEntry<TEntity extends EntityRecord, TFilters extends EntityRecord>(
@@ -96,6 +91,15 @@ export function parseSinceToken(input: TransportInvocationInput): MutateStep<Par
     return { value: parseToken(input.sync.since) };
   } catch (err) {
     return { error: failResult(err instanceof ViewSigError ? err.code : "INVALID_TOKEN", "Invalid --since token", input.traceId) };
+  }
+}
+
+export function parseHaveToken(input: TransportInvocationInput): MutateStep<MerkleAttestation | null> {
+  if (input.sync.have === undefined) return { value: null };
+  try {
+    return { value: parseHaveAttestation(input.sync.have) };
+  } catch {
+    return { error: failResult("INVALID_ATTESTATION", "Invalid --have attestation", input.traceId) };
   }
 }
 
@@ -129,4 +133,28 @@ export function createQueryCodec<TEntity extends EntityRecord>(
   crypto: CryptoProvider,
 ): CodecInstance<TEntity> {
   return createCodec(ctx.policy, { ...ctx.config.codec, crypto, protocolVer: ctx.config.version });
+}
+
+export function resolveRepairFrameEntities<TEntity extends EntityRecord>(
+  ver: ProtocolVersion,
+  policy: CompiledEntityPolicy<TEntity>,
+  entities: readonly TEntity[],
+  crypto: CryptoProvider,
+  hasher: Blake3Hasher | undefined,
+  repair: string | undefined,
+  merkleCapable: boolean,
+): readonly TEntity[] {
+  if (!merkleCapable || repair === undefined) return entities;
+  const trie = buildMerkleTrie(
+    ver,
+    entities.map((e) => projectSync(policy, e, crypto)),
+    policy.keyField,
+    hasher,
+  );
+  const sub = extractRepairSubtree(trie, repair, hasher);
+  const repairedKeys = new Set(sub.entities.map((e) => e[policy.keyField]).filter((k): k is string => typeof k === "string"));
+  return entities.filter((e) => {
+    const k = e[policy.keyField];
+    return typeof k === "string" && repairedKeys.has(k);
+  });
 }

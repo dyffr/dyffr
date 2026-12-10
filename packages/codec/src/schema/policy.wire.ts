@@ -1,5 +1,12 @@
 import type { CompiledEntityPolicy, EntityPolicyConfig, EntityPolicyIr, EntityRecord, FieldClass } from "@dyffr/contracts";
-import { bindEntityPolicyCore, classifyPathCore, exportPolicyIrCore, importPolicyIrCore, matchesFieldPatternCore } from "./policy.core";
+import {
+  bindEntityPolicyCore,
+  classifyPathCore,
+  exportPolicyIrCore,
+  importPolicyIrCore,
+  matchesFieldPatternCore,
+  pathTouchesVolatileCore,
+} from "./policy.core";
 
 export function bindEntityPolicy<TEntity extends EntityRecord>(
   name: string,
@@ -23,4 +30,8 @@ export function classifyPath<TEntity extends EntityRecord>(policy: CompiledEntit
 
 export function matchesFieldPattern(pattern: string, normPath: string): boolean {
   return matchesFieldPatternCore(pattern, normPath);
+}
+
+export function pathTouchesVolatile<TEntity extends EntityRecord>(policy: CompiledEntityPolicy<TEntity>, path: string): boolean {
+  return pathTouchesVolatileCore(policy, path);
 }

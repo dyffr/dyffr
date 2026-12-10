@@ -90,6 +90,13 @@ export function createShopApp(storeOptions?: StoreAutoOptions): TransportApp {
       readScope: "orders",
       writeScope: (a) => ({ status: a.status }),
       targetKey: (a) => a.id,
+      requiredFields: (a) => {
+        const req: string[] = [];
+        if (a.status !== undefined) req.push("status");
+        if (a.city !== undefined) req.push("ship.city");
+        if (a.addSku !== undefined) req.push("items");
+        return req;
+      },
       requireOpId: true,
       plan: ({ args }) => storeApi.previewPatchOrder(args.id, args),
       run: async ({ args, cas, opId }) => storeApi.patchOrder(args.id, args, { ifMatch: cas, idempotencyKey: opId }),

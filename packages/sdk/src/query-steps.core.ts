@@ -1,19 +1,28 @@
 import { type CodecInstance, type ViewOptions, createCodec, projectPred } from "@dyffr/codec";
 import type {
   BaselineEntry,
+  CompiledEntityPolicy,
   CryptoProvider,
   EntityRecord,
   FieldsLookup,
   JsonValue,
   ParsedToken,
   ScopeMetadata,
-  TransportInvocationInput,
   TransportInvocationResult,
 } from "@dyffr/contracts";
-import { computeAttestation, parseHaveAttestation, verifyHaveAttestation } from "@dyffr/merkle";
+import { type MerkleAttestation, computeAttestation, verifyHaveAttestation } from "@dyffr/merkle";
 import { decodeFieldsTag } from "@dyffr/viewsig";
 import { failResult, resolvePipelineCrypto } from "./query-pipeline.core";
 import type { PipelineContext } from "./sdk.types";
+
+function adaptPriority<TEntity extends EntityRecord>(
+  policy: CompiledEntityPolicy<TEntity>,
+  priority: ViewOptions<TEntity>["priority"],
+): ViewOptions<EntityRecord>["priority"] {
+  if (typeof priority !== "function") return priority;
+  const isEntity = (entity: EntityRecord): entity is TEntity => typeof entity[policy.keyField] === "string";
+  return (entity: EntityRecord): number => (isEntity(entity) ? priority(entity) : 0);
+}
 
 export function shouldForceSnapshot<TEntity extends EntityRecord>(
   ctx: PipelineContext<TEntity>,
@@ -21,7 +30,7 @@ export function shouldForceSnapshot<TEntity extends EntityRecord>(
   prevEntry: BaselineEntry | null,
   since: ParsedToken | null,
   sameScope: boolean,
-  input: TransportInvocationInput,
+  haveAttestation: MerkleAttestation | null,
   registry: FieldsLookup,
   priority: ViewOptions<TEntity>["priority"],
 ): boolean {
@@ -29,21 +38,17 @@ export function shouldForceSnapshot<TEntity extends EntityRecord>(
   if (since.viewSig?.fieldsTag !== undefined && decodeFieldsTag(ctx.policy.knownPaths, since.viewSig.fieldsTag, registry) === null) {
     return true;
   }
-  if (input.sync.have === undefined) return false;
+  if (haveAttestation === null) return false;
   if (prevEntry === null) return true;
-  try {
-    const slice = codec.slice({
-      entities: prevEntry.entities,
-      viewSig: since.viewSig,
-      priority,
-      fieldsRegistry: registry,
-      alreadyProjected: true,
-    });
-    const expected = computeAttestation(ctx.config.version, slice, ctx.policy.keyField, since.viewSig, ctx.config.codec?.hasher);
-    return !verifyHaveAttestation(expected, parseHaveAttestation(input.sync.have));
-  } catch {
-    return true;
-  }
+  const slice = codec.slice({
+    entities: prevEntry.entities,
+    viewSig: since.viewSig,
+    priority,
+    fieldsRegistry: registry,
+    alreadyProjected: true,
+  });
+  const expected = computeAttestation(ctx.config.version, slice, ctx.policy.keyField, ctx.config.codec?.hasher);
+  return !verifyHaveAttestation(expected, haveAttestation);
 }
 
 export async function handleNotModifiedQuery<TEntity extends EntityRecord>(
@@ -67,7 +72,7 @@ export async function handleNotModifiedQuery<TEntity extends EntityRecord>(
     crypto: resolvePipelineCrypto(ctx),
     protocolVer: ctx.config.version,
   });
-  const recView: ViewOptions<EntityRecord> = { ...view, priority: undefined };
+  const recView: ViewOptions<EntityRecord> = { ...view, priority: adaptPriority(ctx.policy, view.priority) };
   const framed = recCodec.frame({
     scope,
     prev: {

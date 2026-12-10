@@ -27,7 +27,7 @@ function diffJsonObject(key: string, basePointer: string, prevObj: JsonObject, c
     if (!keySet.has(k)) keySet.add(k);
   }
   const ops: DiffOp[] = [];
-  for (const prop of [...keySet].toSorted(compareUtf8)) {
+  for (const prop of [...keySet].toSorted((a, b) => compareUtf8(a.normalize("NFC"), b.normalize("NFC")))) {
     const pointer = `${basePointer}/${escapePointerSegment(prop)}`;
     ops.push(...diffChildValue(key, pointer, prevObj[prop], currObj[prop]));
   }
@@ -68,13 +68,19 @@ function normalizeKeyedMaps(entity: JsonObject, keyedMaps?: Readonly<Record<stri
   const entries: [string, JsonValue][] = [];
   for (const [k, v] of Object.entries(entity)) {
     const subKeyField = keyedMaps[k];
-    if (subKeyField !== undefined && isJsonArray(v)) {
+    if (subKeyField !== undefined && (isJsonArray(v) || isJsonObject(v))) {
       const mapEntries: [string, JsonValue][] = [];
-      for (const item of v) {
-        if (!isJsonObject(item)) continue;
-        const subKey = item[subKeyField];
-        if (typeof subKey !== "string" || subKey.length === 0) continue;
-        mapEntries.push([subKey, stripKeyAttr(item, subKeyField)]);
+      if (isJsonArray(v)) {
+        for (const item of v) {
+          if (!isJsonObject(item)) continue;
+          const subKey = item[subKeyField];
+          if (typeof subKey !== "string" || subKey.length === 0) continue;
+          mapEntries.push([subKey, stripKeyAttr(item, subKeyField)]);
+        }
+      } else {
+        for (const [subKey, item] of Object.entries(v)) {
+          mapEntries.push([subKey, isJsonObject(item) ? stripKeyAttr(item, subKeyField) : item]);
+        }
       }
       entries.push([k, Object.fromEntries(mapEntries)]);
       continue;

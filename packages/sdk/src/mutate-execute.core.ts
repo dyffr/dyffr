@@ -1,11 +1,13 @@
-import { projectPred } from "@dyffr/codec";
-import type {
-  EntityRecord,
-  FramePayload,
-  IntentStore,
-  MutateOutcome,
-  TransportInvocationInput,
-  TransportInvocationResult,
+import { type FrameResult, projectPred } from "@dyffr/codec";
+import {
+  DyffrDomainError,
+  type EntityRecord,
+  type FramePayload,
+  type IntentStore,
+  type JsonObject,
+  type MutateOutcome,
+  type TransportInvocationInput,
+  type TransportInvocationResult,
 } from "@dyffr/contracts";
 import { createIntentWal, formatAmbiguousFrame } from "@dyffr/wal";
 import { conflictResult } from "./mutate.types";
@@ -22,13 +24,13 @@ function ambiguousResult(input: TransportInvocationInput, opId: string, hint: st
 }
 
 type UnifiedOutcome =
-  | { readonly kind: "committed"; readonly frame: FramePayload }
+  | { readonly kind: "committed"; readonly frame: FramePayload; readonly renderEntities?: readonly JsonObject[] | undefined }
   | { readonly kind: "cas_conflict"; readonly frame: FramePayload; readonly actualCas?: string | undefined }
   | { readonly kind: "rejected"; readonly code: string; readonly message: string; readonly retryable: boolean }
   | { readonly kind: "ambiguous"; readonly opId: string; readonly hint: string };
 
 function mapOutcomeToResult(input: TransportInvocationInput, ifCas: string | undefined, res: UnifiedOutcome): TransportInvocationResult {
-  if (res.kind === "committed") return { outcome: "OK", exitCode: 0, frame: res.frame };
+  if (res.kind === "committed") return { outcome: "OK", exitCode: 0, frame: res.frame, renderEntities: res.renderEntities };
   if (res.kind === "cas_conflict") return conflictResult("CAS_CONFLICT", input.traceId, undefined, res.frame, ifCas, res.actualCas);
   if (res.kind === "rejected") return failResult(res.code, res.message, input.traceId, res.retryable);
   return ambiguousResult(input, res.opId, res.hint);
@@ -41,6 +43,7 @@ async function runWalMutate<TEntity extends EntityRecord, TArgs extends EntityRe
   executeMutate: () => Promise<MutateOutcome>,
   reconcileMutate: (opId: string) => Promise<MutateOutcome | null>,
   renderPost: (entities: readonly EntityRecord[] | undefined, cas: string) => Promise<FramePayload>,
+  getRenderEntities: () => readonly JsonObject[] | undefined,
 ): Promise<TransportInvocationResult> {
   const wal = createIntentWal({ protocolVer: env.ctx.config.version, leaseTtlMs: env.ctx.config.wal?.leaseTtlMs });
   const walRes = await wal.run({
@@ -53,7 +56,13 @@ async function runWalMutate<TEntity extends EntityRecord, TArgs extends EntityRe
     renderCommitted: (c) => renderPost(c.entities, c.cas),
     renderConflict: (c) => renderPost(c.entities, c.actualCas ?? ""),
   });
-  if (walRes.status === "committed") return mapOutcomeToResult(env.input, env.ifTok?.cas, { kind: "committed", frame: walRes.frame });
+  if (walRes.status === "committed") {
+    return mapOutcomeToResult(env.input, env.ifTok?.cas, {
+      kind: "committed",
+      frame: walRes.frame,
+      renderEntities: getRenderEntities(),
+    });
+  }
   if (walRes.status === "cas_conflict") {
     return conflictResult("CAS_CONFLICT", env.input.traceId, undefined, walRes.frame, env.ifTok?.cas, walRes.actualCas);
   }
@@ -64,13 +73,17 @@ async function runWalMutate<TEntity extends EntityRecord, TArgs extends EntityRe
 async function runDirectMutate<TEntity extends EntityRecord, TArgs extends EntityRecord>(
   env: MutateExecuteEnv<TEntity, TArgs>,
   executeMutate: () => Promise<MutateOutcome>,
-  renderPost: (entities: readonly EntityRecord[] | undefined, cas: string) => Promise<FramePayload>,
+  renderPost: (entities: readonly EntityRecord[] | undefined, cas: string) => Promise<FrameResult>,
 ): Promise<TransportInvocationResult> {
   const direct = await executeMutate();
   if (direct.kind === "committed") {
-    return mapOutcomeToResult(env.input, env.ifTok?.cas, { kind: "committed", frame: await renderPost(direct.entities, direct.cas) });
+    const rendered = await renderPost(direct.entities, direct.cas);
+    return mapOutcomeToResult(env.input, env.ifTok?.cas, { kind: "committed", frame: rendered, renderEntities: rendered.renderEntities });
   }
   if (direct.kind === "cas_conflict") {
+    if ((direct.actualCas ?? "").length === 0 && direct.entities === undefined) {
+      return conflictResult("CAS_CONFLICT", env.input.traceId, undefined, undefined, env.ifTok?.cas, direct.actualCas);
+    }
     const frame = await renderPost(direct.entities, direct.actualCas ?? "");
     return mapOutcomeToResult(env.input, env.ifTok?.cas, { kind: "cas_conflict", frame, actualCas: direct.actualCas });
   }
@@ -81,12 +94,20 @@ async function runDirectMutate<TEntity extends EntityRecord, TArgs extends Entit
 export async function executeCommittedMutate<TEntity extends EntityRecord, TArgs extends EntityRecord>(
   env: MutateExecuteEnv<TEntity, TArgs>,
 ): Promise<TransportInvocationResult> {
-  const renderPost = async (entities: readonly EntityRecord[] | undefined, cas: string): Promise<FramePayload> => {
+  let lastRenderEntities: readonly JsonObject[] | undefined;
+  const renderPost = async (entities: readonly EntityRecord[] | undefined, cas: string, persistBaseline: boolean): Promise<FrameResult> => {
     let finalEntities = entities;
+    let finalCas = cas;
     if (finalEntities === undefined) {
       const snap = await env.queryAcc.fetch(env.readFilters);
-      finalEntities = isNotModified(snap) ? [] : snap.entities;
+      if (isNotModified(snap)) {
+        finalEntities = [];
+      } else {
+        finalEntities = snap.entities;
+        if (finalCas.length === 0) finalCas = snap.cas;
+      }
     }
+    if (finalCas.length === 0) throw new DyffrDomainError("SdkPipelineError", "INVALID_STATE", "Missing CAS for post-mutation frame");
     const currState = env.codec.hashState(env.ctx.config.version, finalEntities);
     const prev =
       env.prevEntry !== null && env.ifTok !== null
@@ -101,18 +122,28 @@ export async function executeCommittedMutate<TEntity extends EntityRecord, TArgs
     const frame = env.codec.frame({
       scope: env.scope,
       prev,
-      curr: { state: currState, cas, entities: finalEntities },
+      curr: { state: currState, cas: finalCas, entities: finalEntities },
       view: { fields: env.input.sync.fields, budget: env.input.sync.budget, after: env.input.sync.after, format: env.input.sync.format },
     });
+    lastRenderEntities = frame.renderEntities;
     const store = env.ctx.config.store;
-    if (store !== undefined) {
+    if (persistBaseline && store !== undefined) {
       await store.baselines.putBaseline({
         protocolVer: env.ctx.config.version,
         scope: env.scope,
         stateDigest: currState,
-        cas,
+        cas: finalCas,
         entities: finalEntities.map((e) => projectPred(env.queryAcc.policy, e, env.crypto)),
       });
+      if (frame.fieldsEntry !== undefined) {
+        const existingMeta = await store.baselines.getScopeMeta(env.ctx.config.version, env.scope);
+        if (existingMeta !== null) {
+          await store.baselines.putScopeMeta(env.ctx.config.version, env.scope, {
+            ...existingMeta,
+            known_fields: { ...(existingMeta.known_fields ?? {}), [frame.fieldsEntry[0]]: frame.fieldsEntry[1] },
+          });
+        }
+      }
     }
     return frame;
   };
@@ -126,7 +157,15 @@ export async function executeCommittedMutate<TEntity extends EntityRecord, TArgs
   const intents = env.ctx.config.store?.intents ?? null;
   const opId = env.input.sync.opId;
   if (env.caps.wal && intents !== null && opId !== undefined) {
-    return runWalMutate(env, intents, opId, executeMutate, reconcileMutate, renderPost);
+    return runWalMutate(
+      env,
+      intents,
+      opId,
+      executeMutate,
+      reconcileMutate,
+      (entities, cas) => renderPost(entities, cas, cas.length > 0 && entities !== undefined),
+      () => lastRenderEntities,
+    );
   }
-  return runDirectMutate(env, executeMutate, renderPost);
+  return runDirectMutate(env, executeMutate, (entities, cas) => renderPost(entities, cas, true));
 }

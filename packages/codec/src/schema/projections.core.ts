@@ -54,24 +54,39 @@ function projectSecret<TEntity extends EntityRecord>(ctx: ProjectionCtx<TEntity>
   return ctx.crypto.hmac(raw, path);
 }
 
-function projectKeyedArray<TEntity extends EntityRecord>(
+function stripSubKey(item: JsonObject, subKeyField: string): EntityRecord {
+  const rest: [string, EntityValue][] = [];
+  for (const [k, v] of Object.entries(item)) {
+    if (k !== subKeyField) rest.push([k, v]);
+  }
+  return Object.fromEntries(rest);
+}
+
+function projectKeyedCollection<TEntity extends EntityRecord>(
   ctx: ProjectionCtx<TEntity>,
-  items: readonly JsonValue[],
+  items: readonly JsonValue[] | JsonObject,
   subKeyField: string,
   path: string,
 ): JsonObject {
   const entries: [string, JsonValue][] = [];
-  for (const item of items) {
-    if (!isJsonObject(item)) throw new CodecError("INVALID_ENTITY_KEY", `Keyed map "${path}" element must be object`);
-    const subKey = item[subKeyField];
-    if (typeof subKey !== "string" || subKey.length === 0) {
-      throw new CodecError("INVALID_ENTITY_KEY", `Keyed map "${path}" missing "${subKeyField}"`);
+  if (isJsonArray(items)) {
+    for (const item of items) {
+      if (!isJsonObject(item)) throw new CodecError("INVALID_ENTITY_KEY", `Keyed map "${path}" element must be object`);
+      const subKey = item[subKeyField];
+      if (typeof subKey !== "string" || subKey.length === 0) {
+        throw new CodecError("INVALID_ENTITY_KEY", `Keyed map "${path}" missing "${subKeyField}"`);
+      }
+      entries.push([subKey, projectObject(ctx, stripSubKey(item, subKeyField), `${path}.${subKey}`)]);
     }
-    const restEntries: [string, JsonValue][] = [];
-    for (const [k, v] of Object.entries(item)) {
-      if (k !== subKeyField) restEntries.push([k, v]);
+    return Object.fromEntries(entries);
+  }
+  for (const [subKey, item] of Object.entries(items)) {
+    if (!isJsonObject(item)) {
+      const projected = projectValue(ctx, item, `${path}.${subKey}`);
+      if (projected !== undefined) entries.push([subKey, projected]);
+      continue;
     }
-    entries.push([subKey, projectObject(ctx, Object.fromEntries(restEntries), `${path}.${subKey}`)]);
+    entries.push([subKey, projectObject(ctx, stripSubKey(item, subKeyField), `${path}.${subKey}`)]);
   }
   return Object.fromEntries(entries);
 }
@@ -84,7 +99,9 @@ function projectValue<TEntity extends EntityRecord>(ctx: ProjectionCtx<TEntity>,
   const fieldClass = ctx.deps.classifyPath(ctx.policy, path);
   if (fieldClass === "secret") return projectSecret(ctx, value, path);
   const subKeyField = ctx.policy.keyedMaps[path];
-  if (subKeyField !== undefined && isJsonArray(value)) return projectKeyedArray(ctx, value, subKeyField, path);
+  if (subKeyField !== undefined && (isJsonArray(value) || isJsonObject(value))) {
+    return projectKeyedCollection(ctx, value, subKeyField, path);
+  }
   if (isJsonArray(value)) return projectArray(ctx, value, path);
   if (isJsonObject(value)) return projectObject(ctx, value, path);
   return value;

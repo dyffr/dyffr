@@ -1,3 +1,4 @@
+import { chmodSync, mkdirSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { CompiledEntityPolicy, CryptoProvider, EntityRecord, JsonObject } from "@dyffr/contracts";
@@ -30,9 +31,19 @@ function buildPredContext<TEntity extends EntityRecord>(
   return { entities: projected };
 }
 
+function ensurePrivateLockDir(lockDir: string): void {
+  mkdirSync(lockDir, { recursive: true, mode: 0o700 });
+  const uid = process.getuid?.();
+  const st = statSync(lockDir);
+  if (uid !== undefined && st.uid !== uid) throw new GateError("WAITER_LIMIT_EXCEEDED", "Unsafe gate lock directory ownership");
+  chmodSync(lockDir, 0o700);
+}
+
 function acquireWaiterSlot(scope: string, config: GateConfig | undefined, deps: WaiterDeps): FileLockHandle {
   const maxWaiters = config?.maxConcurrentWaiters ?? 8;
-  const lockDir = config?.lockDir ?? join(tmpdir(), "dyffr-gate-locks");
+  const uidSuffix = String(process.getuid?.() ?? 0);
+  const lockDir = config?.lockDir ?? join(tmpdir(), `dyffr-gate-locks-${uidSuffix}`);
+  ensurePrivateLockDir(lockDir);
   const safeScope = scope.replace(/[^A-Za-z0-9_-]/g, "_");
   for (let slot = 0; slot < maxWaiters; slot++) {
     const handle = deps.tryLock(join(lockDir, `${safeScope}.slot-${String(slot)}.lock`));

@@ -27,7 +27,14 @@ async function handleTerminalOutcome(params: WalRunParams, ver: ProtocolVersion,
       }
     }
     case "cas_conflict": {
-      const frame = params.renderConflict ? await params.renderConflict(outcome) : undefined;
+      let frame: FramePayload | undefined;
+      if (params.renderConflict !== undefined) {
+        try {
+          frame = await params.renderConflict(outcome);
+        } catch {
+          frame = undefined;
+        }
+      }
       await params.store.finalizeIntent(ver, params.scope, params.opId, {
         status: "ABORTED",
         errorCode: "CAS_CONFLICT",
@@ -109,7 +116,12 @@ function abortedReplayResult(existing: IntentRecord): WalRunResult {
 }
 
 async function replayOrReconcile(params: WalRunParams, ver: ProtocolVersion): Promise<WalRunResult> {
-  const existing = await params.store.getIntent(ver, params.scope, params.opId);
+  let existing: IntentRecord | null;
+  try {
+    existing = await params.store.getIntent(ver, params.scope, params.opId);
+  } catch {
+    return { status: "ambiguous", opId: params.opId, message: "Corrupt intent record" };
+  }
   if (existing === null) return { status: "ambiguous", opId: params.opId, message: "Missing duplicate intent record" };
   if (existing.expectedCas !== params.expectedCas) {
     return {

@@ -22,6 +22,21 @@ interface SyncFlagValues {
   readonly timeoutMs: number | undefined;
 }
 
+const ALLOWED_SYNC_KEYS: ReadonlySet<string> = new Set([
+  "since",
+  "have",
+  "repair",
+  "fields",
+  "budget",
+  "after",
+  "if_state",
+  "op_id",
+  "plan",
+  "allow_racy_cas",
+  "until",
+  "timeout",
+]);
+
 function buildSyncSchemaProperty(caps: TransportCapabilities): JsonSchemaProperty {
   const props: Record<string, JsonSchemaProperty> = {
     fields: { type: "array", items: { type: "string" } },
@@ -94,16 +109,31 @@ function readSyncStringFields(rawSync: JsonObject): SyncFlagValues {
   };
 }
 
-function buildSyncFlags(rawSync: JsonObject, values: SyncFlagValues): AxisFlags {
+function readSyncFields(rawSync: JsonObject): readonly string[] | undefined {
   const rawFields = rawSync["fields"];
-  const fields =
-    rawFields !== undefined && isJsonArray(rawFields) ? rawFields.filter((f): f is string => typeof f === "string") : undefined;
+  if (rawFields === undefined) return undefined;
+  if (!isJsonArray(rawFields) || rawFields.length === 0 || !rawFields.every((f) => typeof f === "string" && f.length > 0)) {
+    throw new DyffrDomainError("McpProtocolError", "INVALID_SYNC_ARG", "_sync.fields must be non-empty string array");
+  }
+  return rawFields.filter((f): f is string => typeof f === "string");
+}
+
+function readSyncBudget(rawSync: JsonObject): number | undefined {
+  const rawBudget = rawSync["budget"];
+  if (rawBudget === undefined) return undefined;
+  if (typeof rawBudget !== "number" || !Number.isInteger(rawBudget) || rawBudget <= 0) {
+    throw new DyffrDomainError("McpProtocolError", "INVALID_SYNC_ARG", "_sync.budget must be positive integer");
+  }
+  return rawBudget;
+}
+
+function buildSyncFlags(rawSync: JsonObject, values: SyncFlagValues): AxisFlags {
   return {
     since: values.since,
     have: values.have,
     repair: values.repair,
-    fields,
-    budget: typeof rawSync["budget"] === "number" ? rawSync["budget"] : undefined,
+    fields: readSyncFields(rawSync),
+    budget: readSyncBudget(rawSync),
     after: readSyncString(rawSync, "after"),
     format: "compact",
     ifState: readSyncString(rawSync, "if_state"),
@@ -115,14 +145,21 @@ function buildSyncFlags(rawSync: JsonObject, values: SyncFlagValues): AxisFlags 
   };
 }
 
-export function extractSyncArgsCore(rawArgs: JsonObject, capabilities: TransportCapabilities): ExtractedMcpArgs {
+export function extractSyncArgsCore(
+  rawArgs: JsonObject,
+  capabilities: TransportCapabilities,
+  commandKind: "query" | "mutate" | null = null,
+): ExtractedMcpArgs {
   const args = stripSyncKey(rawArgs);
   const rawSync = rawArgs["_sync"];
   if (rawSync === undefined) return { args, sync: { format: "compact" } };
   if (!isJsonObject(rawSync)) throw new DyffrDomainError("McpProtocolError", "INVALID_SYNC_ARG", "_sync must be an object");
+  for (const key of Object.keys(rawSync)) {
+    if (!ALLOWED_SYNC_KEYS.has(key)) throw new DyffrDomainError("McpProtocolError", "INVALID_SYNC_ARG", `Unknown _sync key "${key}"`);
+  }
   const values = readSyncStringFields(rawSync);
   const sync = buildSyncFlags(rawSync, values);
-  const err = validateAxisRequest(capabilities, null, sync);
+  const err = validateAxisRequest(capabilities, commandKind, sync);
   if (err !== null) throw new DyffrDomainError("McpProtocolError", err.code, err.message);
   return { args, sync };
 }

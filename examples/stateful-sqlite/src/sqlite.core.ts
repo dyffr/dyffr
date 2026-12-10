@@ -2,6 +2,8 @@ import { Database } from "bun:sqlite";
 import { type CodecInstance, type FramePrevInput, computeScope } from "@dyffr/codec";
 import {
   type BaselineCache,
+  type CryptoProvider,
+  type JsonObject,
   PROTOCOL_VERSION,
   type ParsedToken,
   type TransportInvocationInput,
@@ -9,7 +11,11 @@ import {
   ViewSigError,
   encodeBase64Url,
   encodeUtf8,
+  fromHex,
+  isJsonObject,
   matchesDigestPrefix,
+  parseJsonValue,
+  toHex,
 } from "@dyffr/contracts";
 import { assertVisible, parseToken } from "@dyffr/viewsig";
 import type { SqliteTask } from "./sqlite.types";
@@ -22,25 +28,45 @@ interface TaskRow {
 }
 
 const SQLITE_AUTHZ = { principal: "local", scope: "sqlite" };
-const SQLITE_HMAC_KEY: Uint8Array = crypto.getRandomValues(new Uint8Array(32));
 
-export function sqliteHmac(value: string, fieldPath?: string): string {
-  const digest = new Bun.CryptoHasher("sha256", SQLITE_HMAC_KEY).update(encodeUtf8(`dyffr:v1:${fieldPath ?? ""}\0${value}`)).digest();
-  return `hmac:${encodeBase64Url(digest.subarray(0, 16))}`;
+export function createSqliteCrypto(db: Database): CryptoProvider {
+  const row = db.query<{ readonly v: string }, []>("SELECT v FROM meta WHERE k = 'hmac_key'").get();
+  let key = row !== null ? fromHex(row.v) : null;
+  if (key === null || key.length !== 32) {
+    key = crypto.getRandomValues(new Uint8Array(32));
+    db.run("INSERT OR REPLACE INTO meta (k, v) VALUES ('hmac_key', ?)", [toHex(key)]);
+  }
+  const stableKey = key;
+  return {
+    hmac: (value: string, fieldPath?: string): string => {
+      const digest = new Bun.CryptoHasher("sha256", stableKey).update(encodeUtf8(`dyffr:v1:${fieldPath ?? ""}\0${value}`)).digest();
+      return `hmac:${encodeBase64Url(digest.subarray(0, 16))}`;
+    },
+  };
 }
 
 export function openSqliteTasksDb(dbPath: string): Database {
   const db = new Database(dbPath);
-  db.run("CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v INTEGER NOT NULL)");
+  db.run("CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)");
+  db.run("CREATE TABLE IF NOT EXISTS scope_revs (scope TEXT PRIMARY KEY, rev INTEGER NOT NULL)");
+  db.run("CREATE TABLE IF NOT EXISTS scope_filters (scope TEXT PRIMARY KEY, filters TEXT NOT NULL)");
   db.run("CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, title TEXT NOT NULL, state TEXT NOT NULL, updatedAt TEXT NOT NULL)");
-  db.run("INSERT OR IGNORE INTO meta (k, v) VALUES ('tx_rev', 1)");
   db.run("INSERT OR IGNORE INTO tasks (id, title, state, updatedAt) VALUES ('task-1', 'index-cache', 'open', 't1')");
   db.run("INSERT OR IGNORE INTO tasks (id, title, state, updatedAt) VALUES ('task-2', 'ship-release', 'done', 't1')");
   return db;
 }
 
-function queryTasksFromDb(db: Database, stateFilter?: string): { readonly rev: number; readonly tasks: readonly SqliteTask[] } {
-  const meta = db.query<{ readonly v: number }, []>("SELECT v FROM meta WHERE k = 'tx_rev'").get();
+function getScopeRev(db: Database, scope: string): number {
+  const row = db.query<{ readonly rev: number }, [string]>("SELECT rev FROM scope_revs WHERE scope = ?").get(scope);
+  return row?.rev ?? 1;
+}
+
+function queryTasksFromDb(
+  db: Database,
+  scope: string,
+  stateFilter?: string,
+): { readonly rev: number; readonly tasks: readonly SqliteTask[] } {
+  const rev = getScopeRev(db, scope);
   const rows =
     stateFilter !== undefined
       ? db.query<TaskRow, [string]>("SELECT id, title, state, updatedAt FROM tasks WHERE state = ? ORDER BY id ASC").all(stateFilter)
@@ -51,7 +77,7 @@ function queryTasksFromDb(db: Database, stateFilter?: string): { readonly rev: n
     state: r.state === "done" ? "done" : "open",
     updatedAt: r.updatedAt,
   }));
-  return { rev: meta?.v ?? 1, tasks };
+  return { rev, tasks };
 }
 
 type ParsedSince = { readonly error: TransportInvocationResult } | { readonly error?: undefined; readonly token: ParsedToken | null };
@@ -85,6 +111,20 @@ function buildPrevInput(since: ParsedToken | null, entities: readonly SqliteTask
   return { state: since.state, cas: since.cas, entities, viewSig: since.viewSig };
 }
 
+function resolveStoredScopeFilter(
+  db: Database,
+  tokenScope: string | null,
+  defaultScope: string,
+): { readonly scope: string; readonly stateFilter?: string | undefined } {
+  if (tokenScope === null || matchesDigestPrefix(tokenScope, defaultScope)) return { scope: defaultScope };
+  const rows = db.query<{ readonly scope: string; readonly filters: string }, []>("SELECT scope, filters FROM scope_filters").all();
+  const hit = rows.find((r) => matchesDigestPrefix(tokenScope, r.scope));
+  if (hit === undefined) throw new ViewSigError("SCOPE_MISMATCH");
+  const parsed = parseJsonValue(hit.filters);
+  const obj: JsonObject = parsed !== null && isJsonObject(parsed) ? parsed : {};
+  return { scope: hit.scope, stateFilter: typeof obj["state"] === "string" ? obj["state"] : undefined };
+}
+
 async function frameTasksSnapshot(
   codec: CodecInstance<SqliteTask>,
   ring: BaselineCache<SqliteTask>,
@@ -94,7 +134,11 @@ async function frameTasksSnapshot(
   since: ParsedToken | null,
   stateFilter: string | undefined,
 ): Promise<TransportInvocationResult> {
-  const snap = queryTasksFromDb(conn, stateFilter);
+  conn.run("INSERT OR IGNORE INTO scope_filters (scope, filters) VALUES (?, ?)", [
+    scope,
+    JSON.stringify(stateFilter !== undefined ? { state: stateFilter } : {}),
+  ]);
+  const snap = queryTasksFromDb(conn, scope, stateFilter);
   const currState = codec.hashState(PROTOCOL_VERSION, snap.tasks);
   const cas = `v${String(snap.rev)}`;
   const view = { fields: input.sync.fields, budget: input.sync.budget, after: input.sync.after, format: input.sync.format };
@@ -121,16 +165,21 @@ function completeSqliteTask(
 ): TransportInvocationResult {
   const id = typeof input.args["id"] === "string" ? input.args["id"] : "";
   if (id.length === 0) return { outcome: "ERROR", exitCode: 1, error: { code: "INVALID_ARGS", retryable: false, trace_id: input.traceId } };
-  const expectedScope = computeScope(PROTOCOL_VERSION, "tasks", {}, SQLITE_AUTHZ, codec.schemaHash);
-  const snapBefore = queryTasksFromDb(conn);
-  const currCas = `v${String(snapBefore.rev)}`;
+  const defaultScope = computeScope(PROTOCOL_VERSION, "tasks", {}, SQLITE_AUTHZ, codec.schemaHash);
+  let targetScope = defaultScope;
+  let stateFilter: string | undefined;
+  let tok: ParsedToken | null = null;
   if (input.sync.ifState !== undefined) {
     try {
-      const tok = parseToken(input.sync.ifState);
-      if (tok.scope !== null && !matchesDigestPrefix(tok.scope, expectedScope)) throw new ViewSigError("SCOPE_MISMATCH");
+      tok = parseToken(input.sync.ifState);
+      const resolved = resolveStoredScopeFilter(conn, tok.scope, defaultScope);
+      targetScope = resolved.scope;
+      stateFilter = resolved.stateFilter;
+      const snapBefore = queryTasksFromDb(conn, targetScope, stateFilter);
+      const currCas = `v${String(snapBefore.rev)}`;
       if (tok.cas !== currCas) {
         const div = codec.frame({
-          scope: expectedScope,
+          scope: targetScope,
           prev: null,
           curr: { state: codec.hashState(PROTOCOL_VERSION, snapBefore.tasks), cas: currCas, entities: snapBefore.tasks },
           view: { format: input.sync.format },
@@ -143,9 +192,12 @@ function completeSqliteTask(
         };
       }
       if (tok.viewSig !== null) {
+        const win = codec.checkWindow({ entities: snapBefore.tasks, viewSig: tok.viewSig, targetKey: id });
+        if (win === "missing_bound") throw new ViewSigError("CAS_CONFLICT");
         assertVisible(codec.policy, tok.viewSig, {
           targetKey: id,
-          inWindow: codec.checkWindow({ entities: snapBefore.tasks, viewSig: tok.viewSig, targetKey: id }) === "in",
+          requiredFields: ["state"],
+          inWindow: win === "in",
         });
       }
     } catch (err) {
@@ -153,15 +205,16 @@ function completeSqliteTask(
       return { outcome: "CONFLICT", exitCode: 4, error: { code, retryable: code === "CAS_CONFLICT", trace_id: input.traceId } };
     }
   }
-  const nextRev = snapBefore.rev + 1;
+  const prevEntities = tok !== null ? ring.get(PROTOCOL_VERSION, targetScope, tok.state) : null;
+  const nextRev = getScopeRev(conn, targetScope) + 1;
   conn.run("UPDATE tasks SET state = 'done', updatedAt = ? WHERE id = ?", [`t${String(nextRev)}`, id]);
-  conn.run("UPDATE meta SET v = ? WHERE k = 'tx_rev'", [nextRev]);
-  const snapAfter = queryTasksFromDb(conn);
+  conn.run("INSERT OR REPLACE INTO scope_revs (scope, rev) VALUES (?, ?)", [targetScope, nextRev]);
+  const snapAfter = queryTasksFromDb(conn, targetScope, stateFilter);
   const currState = codec.hashState(PROTOCOL_VERSION, snapAfter.tasks);
-  ring.put(PROTOCOL_VERSION, expectedScope, currState, snapAfter.tasks);
+  ring.put(PROTOCOL_VERSION, targetScope, currState, snapAfter.tasks);
   const frame = codec.frame({
-    scope: expectedScope,
-    prev: null,
+    scope: targetScope,
+    prev: buildPrevInput(tok, prevEntities),
     curr: { state: currState, cas: `v${String(nextRev)}`, entities: snapAfter.tasks },
     view: { format: input.sync.format },
   });

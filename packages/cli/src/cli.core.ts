@@ -13,6 +13,7 @@ interface CliCoreDeps {
   readonly parseArgs: (app: TransportApp, argv: readonly string[], isTty: boolean) => ParsedCliInvocation;
   readonly isTty: () => boolean;
   readonly resolveProgressFd: (rawFd?: number) => number | null;
+  readonly isHelpRequested: (app: TransportApp, argv: readonly string[]) => boolean;
   readonly writePrimaryFrame: (text: string) => void;
   readonly writeStderrError: (payload: TransportErrorPayload) => void;
   readonly writeStderrTrace: (traceParent: string, command: string, traceId: string) => void;
@@ -29,7 +30,7 @@ function selectPrimaryOutput(
   deps: CliCoreDeps,
 ): string {
   if (format === "json") return frame.json;
-  if (format === "human" && frame.kind === "snapshot" && renderEntities !== undefined && renderEntities.length > 0) {
+  if (format === "human" && frame.kind === "snapshot" && renderEntities !== undefined) {
     const table = deps.renderHumanTable(renderEntities, fields);
     const lines = frame.text.split("\n");
     const boundary = lines[lines.length - 1];
@@ -40,7 +41,7 @@ function selectPrimaryOutput(
 
 export async function serveCliCore(app: TransportApp, options: ServeCliOptions | undefined, deps: CliCoreDeps): Promise<ExitCode> {
   const argv = options?.argv ?? process.argv.slice(2);
-  if (argv.includes("--help") || argv.includes("-h")) {
+  if (deps.isHelpRequested(app, argv)) {
     deps.writePrimaryFrame(deps.formatHelp(app));
     return 0;
   }

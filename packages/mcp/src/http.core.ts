@@ -58,8 +58,10 @@ export async function serveMcpHttpCore(
       const parsed = parseJsonValue(await req.text());
       if (parsed === null || !isJsonObject(parsed)) return rpcError(null, -32700, "Parse error", { status: 400 });
       const method = parsed["method"];
-      const id = parsed["id"] ?? null;
+      const hasId = Object.hasOwn(parsed, "id") && parsed["id"] !== undefined;
+      const id = hasId ? (parsed["id"] ?? null) : null;
       if (typeof method !== "string") return rpcError(id, -32600, "Invalid Request");
+      if (!hasId) return new Response(null, { status: 202 });
       const staticRes = handleStaticRpcCore(app, method, "2024-11-05", deps);
       if (staticRes !== null) return Response.json(rpcOkPayload(id, staticRes));
       if (method !== "tools/call") return rpcError(id, -32601, `Method not found: ${method}`);

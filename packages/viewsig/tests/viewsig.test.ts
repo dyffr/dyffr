@@ -2,7 +2,15 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { ViewSigError } from "@dyffr/contracts";
-import { assertVisible, createFieldsRegistry, decodeFieldsTag, encodeFieldsTag, formatToken, parseToken } from "../src/index";
+import {
+  assertScopeCompatible,
+  assertVisible,
+  createFieldsRegistry,
+  decodeFieldsTag,
+  encodeFieldsTag,
+  formatToken,
+  parseToken,
+} from "../src/index";
 
 describe("@dyffr/viewsig", () => {
   test("core-v1 token, percent-escape, and bitset vectors", () => {
@@ -32,7 +40,7 @@ describe("@dyffr/viewsig", () => {
     expect(encodeFieldsTag(["ship.city", "status"], ["/ship/city"], true)).toBe("fAQ");
   });
 
-  test("custom hasher registry & UTF-8 visibility bounds", () => {
+  test("custom hasher registry, UTF-8 visibility bounds, and ReadScope ⊇ WriteScope containment", async () => {
     const reg = createFieldsRegistry();
     const customHasher = (d: Uint8Array): Uint8Array => new Uint8Array(16).fill((d[0] ?? 1) + 7);
     const tag = encodeFieldsTag([], ["b", "a"], false, customHasher);
@@ -57,5 +65,29 @@ describe("@dyffr/viewsig", () => {
         { targetKey: "ord-004" },
       ),
     ).toThrow(ViewSigError);
+
+    await expect(
+      assertScopeCompatible({
+        tokenScope: "vipscope",
+        defaultReadScope: "defaultscope",
+        expectedWriteScopeFilters: { status: "packed" },
+        resolveScopeMeta: () => ({
+          scope: "vipscope",
+          command: "orders",
+          canonical_filters: { tier: "vip" },
+          authz_identity: "a",
+          schema_hash: "s",
+        }),
+      }),
+    ).rejects.toThrow(ViewSigError);
+
+    await expect(
+      assertScopeCompatible({
+        tokenScope: "allscope",
+        defaultReadScope: "defaultscope",
+        expectedWriteScopeFilters: { status: "packed" },
+        resolveScopeMeta: () => ({ scope: "allscope", command: "orders", canonical_filters: {}, authz_identity: "a", schema_hash: "s" }),
+      }),
+    ).resolves.toBeUndefined();
   });
 });

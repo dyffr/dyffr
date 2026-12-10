@@ -140,7 +140,7 @@ function buildWindowDeltaOps<TEntity extends EntityRecord>(
   for (const item of currShown) {
     const prevItem = prevShownMap.get(item.key);
     if (prevItem !== undefined) {
-      const rawOps = deps.computeEntityDiffs([prevItem.selected], [item.selected], deps.policy.keyField);
+      const rawOps = deps.computeEntityDiffs([prevItem.selected], [item.selected], deps.policy.keyField, deps.policy.keyedMaps);
       const entityOps = rawOps.filter((op) => op.kind !== "delete" || !isDeleteHiddenByView(deps, op.pointer, viewFields));
       if (entityOps.length > 0) touched++;
       ops.push(...entityOps);
@@ -212,7 +212,9 @@ export function emitDeltaFrameCore<TEntity extends EntityRecord>(
   const prevKeys = new Set(prevOrdered.map((p) => p.key));
   const currKeys = new Set(currOrdered.map((c) => c.key));
   const { ops, touchedCount } = buildWindowDeltaOps(deps, prevKeys, currKeys, prevShown, currShown, input.view.fields);
-  if (prevOrdered.length > 0 && touchedCount / prevOrdered.length >= (deps.options.maxDeltaFraction ?? 0.3)) return snapResult;
+  if (!input.hasAttestation && prevOrdered.length > 0 && touchedCount / prevOrdered.length >= (deps.options.maxDeltaFraction ?? 0.3)) {
+    return snapResult;
+  }
   const deltaSig: ViewSig = {
     fieldsTag,
     afterKey: input.view.after,

@@ -7,10 +7,10 @@ import {
   type StandardSchemaIssue,
   type StandardSchemaLike,
   type StandardSchemaResult,
+  isForbiddenKey,
   isJsonArray,
   isJsonObject,
   jsonValuesEqual,
-  parseJsonValue,
 } from "@dyffr/contracts";
 import { CodecError } from "../errors.types";
 
@@ -48,9 +48,43 @@ function parsePropertiesMap(raw: JsonObject): Readonly<Record<string, JsonSchema
   return Object.fromEntries(entries);
 }
 
+function isJsonShapedRecord(rawObj: object): rawObj is Record<string, JsonValue> {
+  for (const key of Object.keys(rawObj)) {
+    if (isForbiddenKey(key)) return false;
+  }
+  return true;
+}
+
+function sanitizeSchemaRecord(record: Record<string, JsonValue>): JsonObject | undefined {
+  const entries: [string, JsonValue][] = [];
+  for (const [k, v] of Object.entries(record)) {
+    if (typeof v === "undefined" || typeof v === "function" || typeof v === "symbol" || isForbiddenKey(k)) continue;
+    const conv = sanitizeSchemaValue(v);
+    if (conv === undefined) return undefined;
+    entries.push([k, conv]);
+  }
+  return Object.fromEntries(entries);
+}
+
+function sanitizeSchemaValue(val: JsonValue): JsonValue | undefined {
+  if (val === null || typeof val === "string" || typeof val === "boolean") return val;
+  if (typeof val === "number") return Number.isFinite(val) ? val : undefined;
+  if (isJsonArray(val)) {
+    const arr: JsonValue[] = [];
+    for (const item of val) {
+      const conv = sanitizeSchemaValue(item);
+      if (conv === undefined) return undefined;
+      arr.push(conv);
+    }
+    return arr;
+  }
+  if (typeof val === "object") return sanitizeSchemaRecord(val);
+  return undefined;
+}
+
 function parseRawSchemaObject(rawObj: object): JsonSchemaObject {
-  const parsed = parseJsonValue(JSON.stringify(rawObj));
-  if (parsed === null || !isJsonObject(parsed) || parsed["type"] !== "object") {
+  const parsed = isJsonShapedRecord(rawObj) ? sanitizeSchemaRecord(rawObj) : undefined;
+  if (parsed === undefined || !isJsonObject(parsed) || parsed["type"] !== "object") {
     throw new CodecError("INVALID_POLICY", "Schema must compile to a JSON Schema object");
   }
   const propsVal = parsed["properties"];
@@ -105,7 +139,15 @@ function validatePropertyValue(spec: JsonSchemaProperty, value: JsonValue, path:
     return itemIssues;
   }
   if (spec.properties !== undefined && isJsonObject(value)) {
-    return validateObjectProperties({ type: "object", properties: spec.properties, required: spec.required }, value);
+    return validateObjectProperties(
+      {
+        type: "object",
+        properties: spec.properties,
+        required: spec.required,
+        additionalProperties: typeof spec.additionalProperties === "boolean" ? spec.additionalProperties : undefined,
+      },
+      value,
+    );
   }
   return [];
 }

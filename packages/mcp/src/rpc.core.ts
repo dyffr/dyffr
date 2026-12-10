@@ -1,5 +1,4 @@
 import { DyffrDomainError, type JsonObject, type JsonValue, type TransportApp, isJsonObject } from "@dyffr/contracts";
-import { formatLogNotificationCore } from "./mapper.core";
 import type { McpTransportDeps } from "./mcp.types";
 
 export interface McpCallParams {
@@ -37,16 +36,15 @@ export async function executeToolCallRpcCore(
   onProgressEvent: (payload: object) => void,
 ): Promise<object> {
   try {
-    const { args, sync } = deps.extractSync(params.args, app.capabilities);
+    const cmdKind = app.commands.find((c) => c.name === params.name)?.kind ?? null;
+    const { args, sync } = deps.extractSync(params.args, app.capabilities, cmdKind);
     const res = await app.invoke({ command: params.name, args, sync, traceId: crypto.randomUUID(), authHeader, headers }, (ev) => {
       if (params.progressToken !== undefined) onProgressEvent({ jsonrpc: "2.0", ...deps.formatProgress(params.progressToken, ev) });
     });
     return deps.mapOutcome(res);
   } catch (err) {
     if (err instanceof DyffrDomainError) {
-      process.stderr.write(
-        `${JSON.stringify({ jsonrpc: "2.0", ...formatLogNotificationCore("error", `${err.code}: ${err.message}`, app.name) })}\n`,
-      );
+      process.stderr.write(`${JSON.stringify({ jsonrpc: "2.0", ...deps.formatLog("error", `${err.code}: ${err.message}`, app.name) })}\n`);
       return {
         isError: true,
         _meta: { outcome: "ERROR", retryable: err.retryable },
@@ -62,5 +60,6 @@ export function handleStaticRpcCore(app: TransportApp, method: string, protocolV
     return { protocolVersion, capabilities: { tools: {} }, serverInfo: { name: app.name, version: String(app.version) } };
   }
   if (method === "tools/list") return { tools: deps.buildTools(app) };
+  if (method === "ping") return {};
   return null;
 }

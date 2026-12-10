@@ -32,6 +32,7 @@ function transportDeps(): McpTransportDeps {
     extractSync: extractSyncArgsCore,
     mapOutcome: mapOutcomeToMcpCore,
     formatProgress: formatProgressNotificationCore,
+    formatLog: formatLogNotificationCore,
   };
 }
 
@@ -63,8 +64,12 @@ export function buildMcpTools(app: TransportApp): readonly McpToolDefinition[] {
   return buildMcpToolsCore(app);
 }
 
-export function extractSyncArgs(rawArgs: JsonObject, capabilities: TransportCapabilities): ExtractedMcpArgs {
-  return extractSyncArgsCore(rawArgs, capabilities);
+export function extractSyncArgs(
+  rawArgs: JsonObject,
+  capabilities: TransportCapabilities,
+  commandKind?: "query" | "mutate" | null,
+): ExtractedMcpArgs {
+  return extractSyncArgsCore(rawArgs, capabilities, commandKind);
 }
 
 export function serveMcpStdio(app: TransportApp, options?: McpStdioOptions): Promise<void> {

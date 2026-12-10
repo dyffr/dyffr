@@ -3,12 +3,7 @@ import { decodeBinRecordCore, decodeVerifiedBaselineCore, encodeBinRecordCore } 
 import { createFsStoreCore, parseScopeMetaTextCore, resolveCacheRootCore } from "./fs.core";
 import { decodeIntentRecordCore, encodeIntentRecordCore } from "./intent.core";
 import { acquireFlockCore, releaseFlockCore, tryAcquireFlockCore } from "./lock.core";
-import {
-  createDefaultCryptoProviderCore,
-  createEphemeralCryptoProviderCore,
-  formatSecretHmacCore,
-  resolveSecretKeyPathCore,
-} from "./secrets.core";
+import { createDefaultCryptoProviderCore, formatSecretHmacCore, resolveSecretKeyPathCore } from "./secrets.core";
 import type { FileLockHandle, FsStoreOptions } from "./store.types";
 
 export function encodeBinRecord(entry: BaselineEntry): Uint8Array {
@@ -48,6 +43,7 @@ export function createFsStore(options: FsStoreOptions): StoreBundle {
     encodeIntent: encodeIntentRecordCore,
     decodeIntent: decodeIntentRecordCore,
     createCrypto: createDefaultCryptoProviderCore,
+    acquireLock: acquireFlockCore,
     tryLock: tryAcquireFlockCore,
     unlock: releaseFlockCore,
   });
@@ -71,10 +67,6 @@ export function resolveSecretKeyPath(binName: string, stateHome?: string): strin
 
 export function formatSecretHmac(key: Uint8Array, value: string, fieldPath?: string): string {
   return formatSecretHmacCore(key, value, fieldPath);
-}
-
-export function createEphemeralCryptoProvider(): CryptoProvider {
-  return createEphemeralCryptoProviderCore();
 }
 
 export function createDefaultCryptoProvider(binName: string, stateHome?: string): CryptoProvider {

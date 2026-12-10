@@ -18,18 +18,22 @@ function collectColumns(entities: readonly JsonObject[], explicit?: readonly str
   return cols;
 }
 
-export function renderHumanTableCore(entities: readonly JsonObject[], columns?: readonly string[]): string {
+export function renderHumanTableCore(entities: readonly JsonObject[], columns?: readonly string[], terminalWidth?: number): string {
   if (entities.length === 0) return "(empty)";
   const cols = collectColumns(entities, columns);
+  const maxColWidth = Math.max(12, Math.floor(((terminalWidth ?? 100) - cols.length * 2) / cols.length));
+  const truncate = (s: string): string => (s.length > maxColWidth ? `${s.slice(0, maxColWidth - 1)}…` : s);
   const widths = cols.map((col) => {
     let maxW = col.length;
     for (const entity of entities) {
-      const len = formatCell(entity[col]).length;
+      const len = truncate(formatCell(entity[col])).length;
       if (len > maxW) maxW = len;
     }
     return maxW;
   });
   const header = ` ${cols.map((col, idx) => col.toUpperCase().padEnd(widths[idx] ?? col.length)).join("  ")}`;
-  const rows = entities.map((entity) => ` ${cols.map((col, idx) => formatCell(entity[col]).padEnd(widths[idx] ?? col.length)).join("  ")}`);
+  const rows = entities.map(
+    (entity) => ` ${cols.map((col, idx) => truncate(formatCell(entity[col])).padEnd(widths[idx] ?? col.length)).join("  ")}`,
+  );
   return [header, ...rows].join("\n");
 }

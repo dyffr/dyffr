@@ -1,7 +1,7 @@
 import type { CompiledEntityPolicy, EntityRecord } from "@dyffr/contracts";
 import { collapseTombstones, computeEntityDiffs } from "../codec/diff.wire";
 import { computeSchemaHash, computeStateDigest } from "../codec/hash.wire";
-import { classifyPath } from "../schema/policy.wire";
+import { classifyPath, pathTouchesVolatile } from "../schema/policy.wire";
 import { projectPred, projectRender, projectSync } from "../schema/projections.wire";
 import { type DeltaDeps, buildUnchangedFrame, emitDeltaFrame, emitSnapshotResult, resolvePrevFieldsTag } from "./delta.wire";
 import { createCodecCore } from "./framer.core";
@@ -46,6 +46,7 @@ export function createCodec<TEntity extends EntityRecord>(
     projectPred,
     projectRender,
     classifyPath,
+    pathTouchesVolatile,
     computeEntityDiffs,
     collapseTombstones,
     buildFrameJson,

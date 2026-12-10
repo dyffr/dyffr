@@ -12,7 +12,6 @@ import type {
   TransportInvocationResult,
   TransportProgressEvent,
 } from "@dyffr/contracts";
-import { normalizeCanonicalJson } from "./query-pipeline.core";
 import type {
   AppBuilderConfig,
   DyffrAppBuilder,
@@ -41,7 +40,6 @@ interface MutateRunner {
   readonly invoke: (
     config: AppBuilderConfig,
     authz: (ctx: RequestAuthContext) => Promise<AuthzIdentity>,
-    queries: ReadonlyMap<string, QueryRunner>,
     input: TransportInvocationInput,
     onProgress?: (event: TransportProgressEvent) => void,
   ) => Promise<TransportInvocationResult>;
@@ -50,6 +48,7 @@ interface MutateRunner {
 interface BuilderPipelines {
   readonly query: QueryPipelineFn;
   readonly mutate: MutatePipelineFn;
+  readonly normalizeFilters: (value: EntityRecord) => JsonObject;
 }
 
 interface BuilderState<TEntity extends EntityRecord> {
@@ -119,7 +118,7 @@ function createBuilder<TEntity extends EntityRecord>(state: BuilderState<TEntity
       const accessor: RegisteredQueryAccessor = {
         policy,
         priority: priorityFn ? (entity: EntityRecord): number => (isPolicyEntity(entity) ? priorityFn(entity) : 0) : undefined,
-        parseFilters: async (rawFilters) => normalizeCanonicalJson(await parseFilters(rawFilters)),
+        parseFilters: async (rawFilters) => state.pipelines.normalizeFilters(await parseFilters(rawFilters)),
         fetch: async (rawFilters, keys, ifNoneMatchCas) => {
           const parsed = await parseFilters(rawFilters);
           return def.fetch({ filters: parsed, keys, ifNoneMatchCas });
@@ -150,7 +149,7 @@ function createBuilder<TEntity extends EntityRecord>(state: BuilderState<TEntity
       const nextMutates = new Map(state.mutates);
       nextMutates.set(name, {
         spec: () => buildCommandSpec(name, "mutate", def.args, def.description, def.requireOpId ?? false),
-        invoke: (config, authz, _queries, input, onProgress) =>
+        invoke: (config, authz, input, onProgress) =>
           state.pipelines.mutate({ config, policy, authz }, def, state.queryAccessors, input, state.capabilities, onProgress),
       });
       return createBuilder({ ...state, mutates: nextMutates });
@@ -159,7 +158,7 @@ function createBuilder<TEntity extends EntityRecord>(state: BuilderState<TEntity
       const query = state.queries.get(input.command);
       if (query) return query.invoke(state.config, state.authzFn, input, onProgress);
       const mutate = state.mutates.get(input.command);
-      if (mutate) return mutate.invoke(state.config, state.authzFn, state.queries, input, onProgress);
+      if (mutate) return mutate.invoke(state.config, state.authzFn, input, onProgress);
       return Promise.resolve({
         outcome: "ERROR",
         exitCode: 1,

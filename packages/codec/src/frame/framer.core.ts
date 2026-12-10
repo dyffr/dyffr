@@ -44,6 +44,7 @@ interface FramerDeps<TEntity extends EntityRecord> extends FrameSharedDeps {
   ) => JsonObject;
   readonly projectRender: (policy: CompiledEntityPolicy<TEntity>, entity: EntityRecord) => JsonObject;
   readonly classifyPath: (policy: CompiledEntityPolicy<TEntity>, path: string) => FieldClass;
+  readonly pathTouchesVolatile: (policy: CompiledEntityPolicy<TEntity>, path: string) => boolean;
   readonly formatPlanLine: (precond: PrecondStatus, cas: string | null) => string;
   readonly selectFieldsOnEntity: (keyField: string, baseObj: JsonObject, fields: readonly string[] | undefined) => JsonObject;
   readonly resolvePriority: (
@@ -139,7 +140,7 @@ function computeFieldsTagInfo<TEntity extends EntityRecord>(
 
 function hasVolatileField<TEntity extends EntityRecord>(ctx: CodecCoreContext<TEntity>, fields: readonly string[] | undefined): boolean {
   for (const field of fields ?? []) {
-    if (ctx.deps.classifyPath(ctx.policy, field) === "volatile") return true;
+    if (ctx.deps.pathTouchesVolatile(ctx.policy, field)) return true;
   }
   return false;
 }
@@ -156,17 +157,24 @@ function hashCodecStateCore<TEntity extends EntityRecord>(
   );
 }
 
+function canTryUnchangedCore<TEntity extends EntityRecord>(
+  ctx: CodecCoreContext<TEntity>,
+  input: Pick<TryUnchangedInput<TEntity>, "scope" | "since" | "view">,
+): boolean {
+  if (input.since.scope !== null && !matchesDigestPrefix(input.since.scope, input.scope)) return false;
+  if (input.view.budget !== undefined || input.since.viewSig?.cutKey !== undefined || input.view.repairPrefix !== undefined) return false;
+  if ((input.view.after ?? undefined) !== input.since.viewSig?.afterKey) return false;
+  if (hasVolatileField(ctx, input.view.fields)) return false;
+  const { tag } = computeFieldsTagInfo(ctx, input.view.fields, input.view.fieldsRegistry ?? ctx.options.fieldsRegistry);
+  return tag === input.since.viewSig?.fieldsTag;
+}
+
 function tryFrameUnchangedCore<TEntity extends EntityRecord>(
   ctx: CodecCoreContext<TEntity>,
   input: TryUnchangedInput<TEntity>,
 ): FrameResult | null {
-  if (input.since.scope !== null && !matchesDigestPrefix(input.since.scope, input.scope)) return null;
+  if (!canTryUnchangedCore(ctx, input)) return null;
   if (!matchesDigestPrefix(input.since.state, input.currState)) return null;
-  if (input.view.budget !== undefined || input.since.viewSig?.cutKey !== undefined || input.view.repairPrefix !== undefined) return null;
-  if ((input.view.after ?? undefined) !== input.since.viewSig?.afterKey) return null;
-  if (hasVolatileField(ctx, input.view.fields)) return null;
-  const { tag } = computeFieldsTagInfo(ctx, input.view.fields, input.view.fieldsRegistry ?? ctx.options.fieldsRegistry);
-  if (tag !== input.since.viewSig?.fieldsTag) return null;
   return ctx.deps.emitUnchanged(input.currState, input.since.cas, input.currCas, input.since.viewSig, []);
 }
 
@@ -196,6 +204,7 @@ function framePlanEntitiesCore<TEntity extends EntityRecord>(ctx: CodecCoreConte
     prevOrdered.map((p) => p.selected),
     nextOrdered.map((n) => n.selected),
     ctx.policy.keyField,
+    ctx.policy.keyedMaps,
   );
   const ops = ctx.deps.collapseTombstones(
     rawOps,
@@ -247,6 +256,7 @@ export function createCodecCore<TEntity extends EntityRecord>(
     },
     policy,
     hashState: (protocolVer, entities) => hashCodecStateCore(ctx, protocolVer, entities),
+    canTryUnchanged: (input) => canTryUnchangedCore(ctx, input),
     tryFrameUnchanged: (input) => tryFrameUnchangedCore(ctx, input),
     frame: (input) => frameEntitiesCore(ctx, input),
     framePlan: (input) => framePlanEntitiesCore(ctx, input),

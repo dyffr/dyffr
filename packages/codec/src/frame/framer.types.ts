@@ -96,6 +96,7 @@ export interface CodecInstance<TEntity extends EntityRecord = EntityRecord> {
   readonly schemaHash: string;
   readonly policy: CompiledEntityPolicy<TEntity>;
   readonly hashState: (protocolVer: ProtocolVersion, entities: readonly TEntity[]) => string;
+  readonly canTryUnchanged: (input: Pick<TryUnchangedInput<TEntity>, "scope" | "since" | "view">) => boolean;
   readonly tryFrameUnchanged: (input: TryUnchangedInput<TEntity>) => FrameResult | null;
   readonly frame: (input: FrameInput<TEntity>) => FrameResult;
   readonly framePlan: (input: FramePlanInput<TEntity>) => FrameResult;
@@ -104,7 +105,12 @@ export interface CodecInstance<TEntity extends EntityRecord = EntityRecord> {
 }
 
 export interface FrameSharedDeps {
-  readonly computeEntityDiffs: (prev: readonly JsonObject[], curr: readonly JsonObject[], keyField: string) => readonly DiffOp[];
+  readonly computeEntityDiffs: (
+    prev: readonly JsonObject[],
+    curr: readonly JsonObject[],
+    keyField: string,
+    keyedMaps?: Readonly<Record<string, string>>,
+  ) => readonly DiffOp[];
   readonly collapseTombstones: (ops: readonly DiffOp[], survivingKeys: readonly string[]) => readonly DiffOp[];
   readonly buildFrameJson: (envelope: FrameJsonEnvelope) => string;
   readonly formatDiffOpLine: (op: DiffOp, keyField: string) => string;

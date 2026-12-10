@@ -174,3 +174,19 @@ export function classifyPathCore<TEntity extends EntityRecord>(policy: CompiledE
   }
   return "semantic";
 }
+
+export function pathTouchesVolatileCore<TEntity extends EntityRecord>(policy: CompiledEntityPolicy<TEntity>, path: string): boolean {
+  if (classifyPathCore(policy, path) === "volatile") return true;
+  const norm = normalizeDotPath(path);
+  const prefix = `${norm}.`;
+  const pathSegs = norm.split(".");
+  for (const [pattern, fieldClass] of Object.entries(policy.fieldClasses)) {
+    if (fieldClass !== "volatile") continue;
+    if (pattern.startsWith(prefix)) return true;
+    if (pattern.includes("*")) {
+      const patSegs = pattern.split(".");
+      if (patSegs.length > pathSegs.length && pathSegs.every((seg, i) => patSegs[i] === "*" || patSegs[i] === seg)) return true;
+    }
+  }
+  return false;
+}

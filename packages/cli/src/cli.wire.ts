@@ -5,10 +5,12 @@ import {
   type TransportApp,
   type TransportErrorPayload,
   type TransportProgressEvent,
+  ViewSigError,
 } from "@dyffr/contracts";
 import {
   isStdoutTtyCore,
   resolveProgressFdCore,
+  resolveTerminalWidthCore,
   writePrimaryFrameCore,
   writeProgressHeartbeatCore,
   writeStderrErrorCore,
@@ -16,7 +18,7 @@ import {
 } from "./channel.core";
 import { serveCliCore } from "./cli.core";
 import type { CliChannelOptions, ParsedCliInvocation, ServeCliOptions } from "./cli.types";
-import { formatCliHelpCore, parseCliArgsCore } from "./flags.core";
+import { formatCliHelpCore, isHelpRequestedCore, parseCliArgsCore } from "./flags.core";
 import { renderHumanTableCore } from "./render.core";
 
 export function resolveProgressFd(rawFd?: number): number | null {
@@ -49,11 +51,12 @@ export async function serveCli(app: TransportApp, options?: ServeCliOptions): Pr
       parseArgs: parseCliArgsCore,
       isTty: isStdoutTtyCore,
       resolveProgressFd: resolveProgressFdCore,
+      isHelpRequested: isHelpRequestedCore,
       writePrimaryFrame: writePrimaryFrameCore,
       writeStderrError: writeStderrErrorCore,
       writeStderrTrace: writeStderrTraceCore,
       writeProgressHeartbeat: writeProgressHeartbeatCore,
-      renderHumanTable: renderHumanTableCore,
+      renderHumanTable: (entities, fields) => renderHumanTableCore(entities, fields, resolveTerminalWidthCore()),
       formatHelp: formatCliHelpCore,
     });
   } catch (error) {
@@ -68,7 +71,7 @@ export async function serveCli(app: TransportApp, options?: ServeCliOptions): Pr
         actual: error.details.actual,
         op_id: error.details.opId,
       });
-      return 1;
+      return error instanceof ViewSigError ? 4 : 1;
     }
     throw error;
   }

@@ -4,7 +4,6 @@ import {
   type JsonObject,
   type JsonValue,
   type ProtocolVersion,
-  type ViewSig,
   WIRE_PREFIX_CHARS,
   blake3Digest,
   compareUtf8,
@@ -142,7 +141,6 @@ export function computeAttestationCore(
   protocolVer: ProtocolVersion,
   sliceEntities: readonly JsonObject[],
   keyField: string,
-  _viewSig: ViewSig | null | undefined,
   encodeCbor: EncodeCborFn,
   hasher?: Blake3Hasher,
 ): MerkleAttestation {
@@ -171,6 +169,6 @@ export function extractRepairSubtreeCore(
     const k = e[trie.keyField];
     return typeof k === "string" && k.startsWith(prefix);
   });
-  const attestation = computeAttestationCore(trie.protocolVer, entities, trie.keyField, null, encodeCbor, hasher);
+  const attestation = computeAttestationCore(trie.protocolVer, entities, trie.keyField, encodeCbor, hasher);
   return { prefix, entities, attestation };
 }

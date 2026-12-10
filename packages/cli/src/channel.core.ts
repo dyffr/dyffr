@@ -17,6 +17,10 @@ export function isStdoutTtyCore(): boolean {
   return process.stdout.isTTY ?? false;
 }
 
+export function resolveTerminalWidthCore(): number {
+  return process.stdout.columns ?? 100;
+}
+
 export function writePrimaryFrameCore(text: string): void {
   if (text.length > 0) process.stdout.write(`${text}\n`);
 }

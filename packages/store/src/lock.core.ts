@@ -16,16 +16,32 @@ type FlockLib = {
 
 let cachedLib: FlockLib | null = null;
 
+function loadFlockCandidate(libName: string): FlockLib | null {
+  try {
+    return dlopen(libName, {
+      flock: {
+        args: [FFIType.i32, FFIType.i32],
+        returns: FFIType.i32,
+      },
+    });
+  } catch {
+    return null;
+  }
+}
+
 function getFlockLib(): FlockLib {
   if (cachedLib !== null) return cachedLib;
-  const libName = process.platform === "darwin" ? "libSystem.B.dylib" : "libc.so.6";
-  cachedLib = dlopen(libName, {
-    flock: {
-      args: [FFIType.i32, FFIType.i32],
-      returns: FFIType.i32,
-    },
-  });
-  return cachedLib;
+  if (process.platform === "win32") throw new StoreError("UNSUPPORTED", "POSIX flock is not supported on Windows");
+  const candidates =
+    process.platform === "darwin" ? ["libSystem.B.dylib"] : ["libc.so.6", "libc.musl-x86_64.so.1", "libc.musl-aarch64.so.1", "libc.so"];
+  for (const name of candidates) {
+    const lib = loadFlockCandidate(name);
+    if (lib !== null) {
+      cachedLib = lib;
+      return lib;
+    }
+  }
+  throw new StoreError("UNSUPPORTED", `Unable to load libc flock(2) for platform "${process.platform}"`);
 }
 
 function openLockFd(lockPath: string): number {

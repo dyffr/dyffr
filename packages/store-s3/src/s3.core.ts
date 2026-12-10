@@ -88,7 +88,7 @@ export function createS3StoreCore(options: S3StoreOptions, deps: BinBaselineDeps
     },
     putBaseline: async (entry) => {
       const key = buildS3ObjectKeyCore(prefix, entry.protocolVer, entry.scope, `${entry.stateDigest}.bin`);
-      await client.put(key, deps.encodeBin(entry));
+      await client.put(key, deps.encodeBin({ ...entry, createdAtMs: entry.createdAtMs ?? Date.now() }));
     },
     getScopeMeta: async (ver, scopeOrPrefix) => {
       const scope = await resolveS3Scope(client, prefix, ver, scopeOrPrefix);

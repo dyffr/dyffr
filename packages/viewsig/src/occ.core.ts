@@ -18,14 +18,14 @@ function asCanonicalFilterMap(value: JsonValue): JsonObject {
 }
 
 function filtersContain(readFilters: JsonValue, writeFilters: JsonValue): boolean {
-  const writeMap = asCanonicalFilterMap(writeFilters);
-  const writeEntries = Object.entries(writeMap);
-  if (writeEntries.length === 0) return true;
   const readMap = asCanonicalFilterMap(readFilters);
-  for (const [key, writeVal] of writeEntries) {
-    if (!Object.hasOwn(readMap, key)) continue;
-    const readVal = readMap[key];
-    if (readVal === undefined || !jsonValuesEqual(readVal, writeVal)) return false;
+  const readEntries = Object.entries(readMap);
+  if (readEntries.length === 0) return true;
+  const writeMap = asCanonicalFilterMap(writeFilters);
+  for (const [key, readVal] of readEntries) {
+    if (!Object.hasOwn(writeMap, key)) return false;
+    const writeVal = writeMap[key];
+    if (writeVal === undefined || !jsonValuesEqual(readVal, writeVal)) return false;
   }
   return true;
 }

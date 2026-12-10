@@ -13,9 +13,10 @@ import type {
 
 export interface McpTransportDeps {
   readonly buildTools: (app: TransportApp) => readonly McpToolDefinition[];
-  readonly extractSync: (rawArgs: JsonObject, caps: TransportCapabilities) => ExtractedMcpArgs;
+  readonly extractSync: (rawArgs: JsonObject, caps: TransportCapabilities, commandKind?: "query" | "mutate" | null) => ExtractedMcpArgs;
   readonly mapOutcome: (result: TransportInvocationResult) => McpToolCallResult;
   readonly formatProgress: (token: string | number, event: TransportProgressEvent) => McpProgressNotification;
+  readonly formatLog: (level: "debug" | "info" | "warning" | "error", data: string, logger?: string) => McpLogNotification;
 }
 
 export interface ServeMcpOptions {
@@ -73,6 +74,7 @@ export interface McpResourceUpdatedNotification {
 export interface McpClientProxyOptions {
   readonly keyField?: string | undefined;
   readonly protocolVer?: ProtocolVersion | undefined;
+  readonly mutateTools?: readonly string[] | undefined;
   readonly applyFrame?:
     | ((prev: ReadonlyMap<string, JsonObject>, frameText: string, keyField: string) => ReadonlyMap<string, JsonObject>)
     | undefined;

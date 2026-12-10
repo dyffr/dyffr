@@ -3,7 +3,6 @@ export type { FileLockHandle, FsStoreOptions, MemoryStoreOptions } from "./store
 export {
   acquireFlock,
   createDefaultCryptoProvider,
-  createEphemeralCryptoProvider,
   createFsStore,
   decodeBinRecord,
   decodeIntentRecord,
