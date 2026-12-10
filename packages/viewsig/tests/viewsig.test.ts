@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { ViewSigError } from "@dyffr/contracts";
+import { assertDomainErrorCode, assertMetamorphic, assertProperty, assertRoundTrip } from "../../../scripts/test-invariants";
 import {
   assertScopeCompatible,
   assertVisible,
@@ -13,7 +14,7 @@ import {
 } from "../src/index";
 
 describe("@dyffr/viewsig", () => {
-  test("core-v1 token, percent-escape, and bitset vectors", () => {
+  test("core-v1 token, percent-escape, and bitset vectors with exact error codes", async () => {
     const vec = JSON.parse(readFileSync(resolve(process.cwd(), "spec/v1/vectors/core-v1.json"), "utf8")) as {
       readonly fieldsBitset: {
         readonly knownPaths: readonly string[];
@@ -34,7 +35,9 @@ describe("@dyffr/viewsig", () => {
       expect(formatToken(parsed)).toBe(t.raw);
     }
     for (const bad of vec.tokens.invalidCodes) {
-      expect(() => parseToken(bad.raw)).toThrow(ViewSigError);
+      await assertDomainErrorCode(() => {
+        parseToken(bad.raw);
+      }, bad.code);
     }
     expect(() => parseToken("123456789012:v1")).toThrow(ViewSigError);
     expect(encodeFieldsTag(["ship.city", "status"], ["/ship/city"], true)).toBe("fAQ");
@@ -48,24 +51,35 @@ describe("@dyffr/viewsig", () => {
     expect(decodeFieldsTag([], tag, reg)).toStrictEqual(["a", "b"]);
 
     const sig = parseToken("k7m2p9x1/m3b8x2v9:v1~aord-001,cord-003").viewSig;
-    expect(() =>
-      assertVisible(
-        {
-          name: "O",
-          keyField: "id",
-          config: { key: "id" },
-          knownPaths: [],
-          fieldClasses: {},
-          writableVolatile: [],
-          keyedMaps: {},
-          isClosedSchema: false,
-          priorityRanks: [],
-        },
-        sig,
-        { targetKey: "ord-004" },
-      ),
-    ).toThrow(ViewSigError);
-
+    const openPolicy = {
+      name: "O",
+      keyField: "id",
+      config: { key: "id" },
+      knownPaths: [],
+      fieldClasses: {},
+      writableVolatile: [],
+      keyedMaps: {},
+      isClosedSchema: false,
+      priorityRanks: [],
+    };
+    await assertDomainErrorCode(() => assertVisible(openPolicy, sig, { targetKey: "ord-004" }), "HIDDEN_TARGET");
+    await assertDomainErrorCode(() => assertVisible(openPolicy, sig, { targetKey: "ord-001" }), "HIDDEN_TARGET");
+    await assertDomainErrorCode(
+      () =>
+        assertScopeCompatible({
+          tokenScope: "vipscope",
+          defaultReadScope: "defaultscope",
+          expectedWriteScopeFilters: { status: "packed" },
+          resolveScopeMeta: () => ({
+            scope: "vipscope",
+            command: "orders",
+            canonical_filters: { tier: "vip" },
+            authz_identity: "a",
+            schema_hash: "s",
+          }),
+        }),
+      "SCOPE_MISMATCH",
+    );
     await expect(
       assertScopeCompatible({
         tokenScope: "vipscope",
@@ -74,20 +88,50 @@ describe("@dyffr/viewsig", () => {
         resolveScopeMeta: () => ({
           scope: "vipscope",
           command: "orders",
-          canonical_filters: { tier: "vip" },
+          canonical_filters: { status: "packed" },
           authz_identity: "a",
           schema_hash: "s",
         }),
       }),
-    ).rejects.toThrow(ViewSigError);
-
-    await expect(
-      assertScopeCompatible({
-        tokenScope: "allscope",
-        defaultReadScope: "defaultscope",
-        expectedWriteScopeFilters: { status: "packed" },
-        resolveScopeMeta: () => ({ scope: "allscope", command: "orders", canonical_filters: {}, authz_identity: "a", schema_hash: "s" }),
-      }),
     ).resolves.toBeUndefined();
+  });
+
+  test("property round-trips shell-unsafe CAS/keys and order-invariant fieldsBitset", async () => {
+    const knownPaths = Array.from({ length: 12 }, (_, i) => `f${String(i).padStart(2, "0")}`);
+    await assertProperty(
+      "token-viewSig-roundtrip",
+      202,
+      30,
+      (rng) => ({
+        scope: rng.nextBool() ? rng.nextString("abcdefgh01234567", 8, 8) : null,
+        state: rng.nextString("abcdefgh01234567", 8, 8),
+        cas: rng.nextString("abc:/~,% 12", 1, 14),
+        selected: rng.shuffle(knownPaths).slice(0, rng.nextInt(1, knownPaths.length + 1)),
+        afterKey: rng.nextString("ord-:/~,% 1", 1, 10),
+        cutKey: rng.nextString("ord-:/~,% 9", 1, 10),
+        hop: rng.nextInt(0, 20),
+      }),
+      async (s) => {
+        const tok = formatToken({
+          scope: s.scope,
+          state: s.state,
+          cas: s.cas,
+          viewSig: {
+            fieldsTag: encodeFieldsTag(knownPaths, s.selected, true),
+            afterKey: s.afterKey,
+            cutKey: s.cutKey,
+            hop: s.hop,
+          },
+        });
+        expect(tok).not.toContain(" ");
+        assertRoundTrip(formatToken, parseToken, parseToken(tok));
+        await assertMetamorphic(
+          { selected: s.selected },
+          (base) => ({ selected: [...base.selected].toReversed() }),
+          (tag: string) => tag,
+          (input) => encodeFieldsTag(knownPaths, input.selected, true),
+        );
+      },
+    );
   });
 });

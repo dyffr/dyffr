@@ -6,6 +6,7 @@
       "name": "dyffr-monorepo",
       "devDependencies": {
         "@biomejs/biome": "^1.9.0",
+        "@dyffr/contracts": "workspace:*",
         "@types/bun": "latest",
         "jscpd": "^4.0.5",
         "knip": "^5.46.0",

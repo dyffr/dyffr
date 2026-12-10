@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { PROTOCOL_VERSION } from "@dyffr/contracts";
 import { parseToken } from "@dyffr/viewsig";
+import { assertMetamorphic, assertProperty } from "../../../scripts/test-invariants";
 import { bindEntityPolicy, createCodec } from "../src/index";
 
 const Policy = bindEntityPolicy(
@@ -116,5 +117,63 @@ describe("@dyffr/codec framing & sync", () => {
     });
     expect(collapseDelta.kind).toBe("delta");
     expect(collapseDelta.text).toContain("- spam-* (16)");
+  });
+
+  test("enforces orthogonality, secret redaction, !big floor, and NaN/Inf rejection", async () => {
+    const codec = createCodec(Policy, { crypto: { hmac }, maxHop: 2 });
+    expect(() => codec.hashState(PROTOCOL_VERSION, [{ id: "bad", etaMin: Number.NaN }])).toThrow();
+    expect(() => codec.hashState(PROTOCOL_VERSION, [{ id: "bad", etaMin: Number.POSITIVE_INFINITY }])).toThrow();
+
+    await assertProperty(
+      "codec-orthogonality-redaction",
+      303,
+      25,
+      (rng) => {
+        const secretVal = `rawsec_${rng.nextString("abcdef0123456789", 8, 12)}`;
+        const entities = [
+          {
+            id: "ord-a",
+            tier: "vip",
+            status: rng.pick(["pending", "packed", "shipped"]),
+            ship: { city: rng.pick(["NYC", "LA", "SF"]), updatedAt: `t${rng.nextInt(1, 99)}` },
+            items: [{ sku: "sku-1", qty: rng.nextInt(1, 9) }],
+            etaMin: rng.nextInt(1, 60),
+            cardToken: secretVal,
+            reqId: `req_${rng.nextInt(1, 999)}`,
+          },
+          {
+            id: "ord-b",
+            tier: "std",
+            status: "pending",
+            ship: { city: "CHI", updatedAt: "t0" },
+            items: [],
+            etaMin: 30,
+            cardToken: `${secretVal}_b`,
+            reqId: "req_b",
+          },
+        ];
+        return { secretVal, entities };
+      },
+      async ({ secretVal, entities }) => {
+        await assertMetamorphic(
+          { entities },
+          (b) => ({
+            entities: b.entities.map((e, i) => ({ ...e, etaMin: e.etaMin + i + 1, reqId: `mut_${i}` })).toReversed(),
+          }),
+          (h: string) => h,
+          (input) => codec.hashState(PROTOCOL_VERSION, [...input.entities]),
+        );
+        const minFrame = codec.frame({
+          scope: "1234567890123456789012",
+          prev: null,
+          curr: { state: codec.hashState(PROTOCOL_VERSION, entities), cas: "v1", entities },
+          view: { budget: 1 },
+        });
+        expect(minFrame.text).toContain("!big ord-a");
+        expect(minFrame.text).toContain("... 1/2 >ord-a");
+        expect(minFrame.text).not.toContain(secretVal);
+        expect(minFrame.json).not.toContain(secretVal);
+      },
+    );
   });
 });

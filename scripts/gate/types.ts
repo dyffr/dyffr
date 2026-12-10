@@ -137,7 +137,15 @@ export const MUTATING_METHODS: ReadonlySet<string> = new Set([
 ]);
 
 export const FORBIDDEN_PROTO_KEYS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
-export const WEAK_MATCHERS: ReadonlySet<string> = new Set(["toBeDefined", "toBeTruthy", "toBeFalsy", "toBeTypeOf"]);
+export const WEAK_MATCHERS: ReadonlySet<string> = new Set([
+  "toBeDefined",
+  "toBeTruthy",
+  "toBeFalsy",
+  "toBeTypeOf",
+  "toBeNaN",
+  "toHaveProperty",
+]);
+export const ASYNC_MATCHERS: ReadonlySet<string> = new Set(["resolves", "rejects"]);
 export const MOCK_TEST_IMPORTS: ReadonlySet<string> = new Set(["mock", "spyOn"]);
 export const SKIP_TEST_PROPS: ReadonlySet<string> = new Set(["skip", "todo", "only"]);
 

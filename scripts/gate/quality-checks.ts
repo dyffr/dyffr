@@ -158,19 +158,37 @@ function checkProtoAndCatch(sf: ts.SourceFile, relPath: string, node: ts.Node, i
   }
 }
 
-function isTrivialExpression(e: ts.Expression): boolean {
+const TRIVIAL_LITERALS: ReadonlySet<ts.SyntaxKind> = new Set([
+  ts.SyntaxKind.NullKeyword,
+  ts.SyntaxKind.TrueKeyword,
+  ts.SyntaxKind.FalseKeyword,
+]);
+
+function isTrivialExpression(e: ts.Expression, includePrimitives: boolean): boolean {
   if (e.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(e) && e.text === "undefined")) return true;
   if (ts.isObjectLiteralExpression(e) && e.properties.length === 0) return true;
-  return ts.isArrayLiteralExpression(e) && e.elements.length === 0;
+  if (ts.isArrayLiteralExpression(e) && e.elements.length === 0) return true;
+  if (!includePrimitives) return false;
+  return TRIVIAL_LITERALS.has(e.kind) || ts.isStringLiteral(e) || ts.isNumericLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e);
 }
 
-function isTrivialStubReturn(body: ts.ConciseBody): boolean {
-  if (!ts.isBlock(body)) return body.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(body) && body.text === "undefined");
+function isTrivialStubReturn(body: ts.ConciseBody, paramCount: number): boolean {
+  const ignoreParams = paramCount > 0;
+  if (!ts.isBlock(body)) return isTrivialExpression(body, ignoreParams);
   if (body.statements.length === 0) return true;
   if (body.statements.length !== 1) return false;
   const only = body.statements[0];
   if (only === undefined || !ts.isReturnStatement(only) || only.expression === undefined) return false;
-  return isTrivialExpression(only.expression);
+  return isTrivialExpression(only.expression, ignoreParams);
+}
+
+function isExportedFnInit(node: ts.Node): node is ts.ArrowFunction | ts.FunctionExpression {
+  if (!ts.isArrowFunction(node) && !ts.isFunctionExpression(node)) return false;
+  const decl = node.parent;
+  if (!ts.isVariableDeclaration(decl) || decl.initializer !== node) return false;
+  const list = decl.parent;
+  if (!ts.isVariableDeclarationList(list) || !ts.isVariableStatement(list.parent) || !ts.isSourceFile(list.parent.parent)) return false;
+  return list.parent.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) ?? false;
 }
 
 function checkConsoleChannel(sf: ts.SourceFile, relPath: string, node: ts.Node, issues: GateIssue[]): void {
@@ -208,7 +226,8 @@ function checkSrcObservabilityAndStubs(sf: ts.SourceFile, relPath: string, node:
   checkConsoleChannel(sf, relPath, node, issues);
   checkThrowObservability(sf, relPath, node, inScaffold, issues);
   checkStubMarkers(sf, relPath, node, inScaffold, issues);
-  if ((ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node)) && node.body !== undefined && isTrivialStubReturn(node.body)) {
+  const isStubTarget = ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node) || isExportedFnInit(node);
+  if (isStubTarget && node.body !== undefined && isTrivialStubReturn(node.body, node.parameters.length)) {
     addNodeIssue(
       sf,
       relPath,

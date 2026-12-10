@@ -1,11 +1,13 @@
 import { describe, expect, test } from "bun:test";
+import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { isJsonObject, parseJsonValue } from "@dyffr/contracts";
 import { createShopApp } from "../../../examples/shop/src/shop.wire";
-import { withTempDir } from "../../../scripts/test-invariants";
+import { spawnCli, withTempDir } from "../../../scripts/test-invariants";
 import { parseCliArgs, renderHumanTable, serveCli } from "../src/index";
 
 describe("@dyffr/cli", () => {
-  test("parses flags, prevents -h value hijack, rejects malformed --have/--fields, and spawns piped CLI", async () => {
+  test("parses flags, isolates stdout/stderr channels, verifies --plan zero-mutation, and rejects malformed inputs", async () => {
     await withTempDir(async (dir) => {
       const shopApp = createShopApp({ cacheDir: join(dir, "cache"), stateDir: join(dir, "state") });
       const parsed = parseCliArgs(shopApp, ["orders", "--budget", "75", "--fields", "status"], false);
@@ -20,27 +22,59 @@ describe("@dyffr/cli", () => {
       expect(renderHumanTable([])).toBe("(empty)");
 
       const shopEntry = join(import.meta.dir, "../../../examples/shop/src/index.ts");
-      const env = { ...process.env, XDG_CACHE_HOME: join(dir, "cache"), XDG_STATE_HOME: join(dir, "state") };
-      const p1 = Bun.spawn(["bun", "run", shopEntry, "orders", "--budget", "75", "--fields", "status,ship,items"], {
-        stdout: "pipe",
-        stderr: "pipe",
+      const env = { XDG_CACHE_HOME: join(dir, "cache"), XDG_STATE_HOME: join(dir, "state") };
+      const r1 = await spawnCli(["bun", "run", shopEntry, "orders", "--budget", "75", "--fields", "status,ship,items"], env);
+      expect(r1.exitCode).toBe(0);
+      expect(r1.stderr).toBe("");
+      expect(r1.stdout.startsWith("@")).toBe(true);
+      const tok = (r1.stdout.split("\n")[0] ?? "").slice(1);
+
+      const plan = await spawnCli(
+        ["bun", "run", shopEntry, "updateOrder", "--id", "ord-001", "--status", "packed", "--if-state", tok, "--plan"],
         env,
-      });
-      const out1 = await new Response(p1.stdout).text();
-      expect(await p1.exited).toBe(0);
-      expect(out1.startsWith("@")).toBe(true);
-      const tok = (out1.split("\n")[0] ?? "").slice(1);
-
-      const p2 = Bun.spawn(
-        ["bun", "run", shopEntry, "updateOrder", "--id", "ord-003", "--status", "canceled", "--if-state", tok, "--op-id", "op-1"],
-        { stdout: "pipe", stderr: "pipe", env },
       );
-      const [err2, code2] = await Promise.all([new Response(p2.stderr).text(), p2.exited]);
-      expect(code2).toBe(4);
-      expect(err2).toContain("HIDDEN_TARGET");
+      expect(plan.exitCode).toBe(0);
+      expect(plan.stderr).toBe("");
+      expect(plan.stdout).toContain("? plan precond=ok");
+      const afterPlan = await spawnCli(
+        ["bun", "run", shopEntry, "orders", "--since", tok, "--fields", "status,ship,items", "--budget", "75"],
+        env,
+      );
+      expect(afterPlan.exitCode).toBe(0);
+      expect(afterPlan.stdout.trim()).toBe("=");
 
-      const p3 = Bun.spawn(["bun", "run", shopEntry, "orders", "--have", "bad"], { stdout: "pipe", stderr: "pipe", env });
-      expect(await p3.exited).toBe(1);
+      const r2 = await spawnCli(
+        ["bun", "run", shopEntry, "updateOrder", "--id", "ord-003", "--status", "canceled", "--if-state", tok, "--op-id", "op-1"],
+        env,
+      );
+      expect(r2.exitCode).toBe(4);
+      expect(r2.stdout).toBe("");
+      const err2 = parseJsonValue(r2.stderr.trim());
+      expect(err2 !== null && isJsonObject(err2) ? err2["code"] : null).toBe("HIDDEN_TARGET");
+
+      const r3 = await spawnCli(["bun", "run", shopEntry, "orders", "--have", "bad"], env);
+      expect(r3.exitCode).toBe(1);
+      expect(r3.stdout).toBe("");
+      const err3 = parseJsonValue(r3.stderr.trim());
+      expect(err3 !== null && isJsonObject(err3) && typeof err3["code"] === "string" && typeof err3["trace_id"] === "string").toBe(true);
+    });
+  });
+
+  test("enforces zero-polyfill XDG isolation and axis rejection on stateful-sqlite", async () => {
+    await withTempDir(async (dir) => {
+      const sqliteEntry = join(import.meta.dir, "../../../examples/stateful-sqlite/src/index.ts");
+      const env = { XDG_CACHE_HOME: join(dir, "no-cache"), XDG_STATE_HOME: join(dir, "no-state") };
+      const ok = await spawnCli(["bun", "run", sqliteEntry, "tasks"], env);
+      expect(ok.exitCode).toBe(0);
+      expect(ok.stderr).toBe("");
+      expect(ok.stdout.startsWith("@")).toBe(true);
+      expect(existsSync(join(dir, "no-cache", "stateful-sqlite", "dyffr"))).toBe(false);
+
+      const badAxis = await spawnCli(["bun", "run", sqliteEntry, "tasks", "--op-id", "op-forbidden"], env);
+      expect(badAxis.exitCode).toBe(1);
+      expect(badAxis.stdout).toBe("");
+      const errJson = parseJsonValue(badAxis.stderr.trim());
+      expect(errJson !== null && isJsonObject(errJson) && typeof errJson["code"] === "string").toBe(true);
     });
   });
 });

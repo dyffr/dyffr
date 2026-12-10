@@ -25,12 +25,13 @@ jobs:
       - run: bun run lint
       - run: bun run typecheck
       - run: bun -e "for (const p of ['spec/v1/policy.schema.json', 'spec/v1/vectors/core-v1.json']) if (await Bun.file(p).exists()) JSON.parse(await Bun.file(p).text());"
+      - run: bun -e "const cov = Number((await Bun.file('bunfig.toml').text()).match(/^coverageThreshold\s*=\s*([0-9.]+)/m)?.[1] ?? ''); if (!(cov >= 0.9)) process.exit(1);"
       - if: github.event_name == 'pull_request'
         run: |
           BASE="origin/${{ github.base_ref }}"
           BASE_COV=$(git show "$BASE:bunfig.toml" | sed -n 's/^coverageThreshold = //p')
           CURR_COV=$(sed -n 's/^coverageThreshold = //p' bunfig.toml)
-          bun -e "if (Number('$CURR_COV') < Number('$BASE_COV')) process.exit(1)"
+          bun -e "if (!'$CURR_COV' || Number('$CURR_COV') < Number('${BASE_COV:-0}')) process.exit(1)"
           if git diff "$BASE...HEAD" -- 'packages/*/src/**/*.ts' 'examples/*/src/**/*.ts' | grep -E '^\+.*export .*(V2|Legacy|Old|Compat)\b'; then exit 1; fi
 
   test:
@@ -71,3 +72,7 @@ jobs:
             test -z "$(echo "$OUT" | sed '/^EXIT:/d')"
             bun -e "const e = JSON.parse(await Bun.file('/tmp/$bin.err').text()); if (!e.code || !e.trace_id) process.exit(1);"
           done
+          TMP_XDG=$(mktemp -d)
+          XDG_CACHE_HOME="$TMP_XDG" XDG_STATE_HOME="$TMP_XDG" ./dist/stateful-sqlite tasks >/dev/null
+          test -z "$(find "$TMP_XDG" -name '*.bin' 2>/dev/null)"
+          rm -rf "$TMP_XDG"

@@ -11,8 +11,7 @@ describe("@dyffr/wal", () => {
     const store = createMemoryStore();
     const wal = createIntentWal({ protocolVer: PROTOCOL_VERSION, leaseTtlMs: 1 });
     const intents = store.intents;
-    expect(intents).not.toBeNull();
-    if (intents === null) return;
+    if (intents === null) throw new TypeError("memory store missing intent WAL");
 
     const first = await wal.run({
       store: intents,
@@ -90,5 +89,32 @@ describe("@dyffr/wal", () => {
       expect(corruptRes.status).toBe("ambiguous");
       expect(reExecuted).toBe(false);
     });
+  });
+
+  test("deduplicates COMMITTED retries without re-execution under parallel race", async () => {
+    const store = createMemoryStore();
+    const wal = createIntentWal({ protocolVer: PROTOCOL_VERSION, leaseTtlMs: 5000 });
+    const intents = store.intents;
+    if (intents === null) throw new TypeError("memory store missing intent WAL");
+    let execCount = 0;
+    const runCommitted = () =>
+      wal.run({
+        store: intents,
+        scope: "s1",
+        opId: "op-dedup",
+        expectedCas: "v1",
+        execute: async () => {
+          execCount++;
+          return { kind: "committed", cas: "v2" };
+        },
+        reconcile: async () => null,
+        renderCommitted: async () => ({ kind: "snapshot", token: "s1/st:v2", text: "@s1/st:v2", json: '{"kind":"snapshot"}' }),
+      });
+    const outcomes = await Promise.all(Array.from({ length: 8 }, () => runCommitted()));
+    expect(execCount).toBe(1);
+    expect(outcomes.some((o) => o.status === "committed")).toBe(true);
+    const replay = await runCommitted();
+    expect(replay.status).toBe("committed");
+    expect(execCount).toBe(1);
   });
 });

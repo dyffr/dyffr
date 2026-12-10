@@ -129,6 +129,28 @@ function runFixCommentsMode(rootDir: string, allFiles: readonly string[], issues
   return issues.length > 0 ? 1 : 0;
 }
 
+function checkPackageTestsExist(rootDir: string, allFiles: readonly string[], issues: GateIssue[]): void {
+  const pkgsWithJson = new Set<string>();
+  const pkgsWithTests = new Set<string>();
+  for (const filePath of allFiles) {
+    const rel = relative(rootDir, filePath).replaceAll("\\", "/");
+    const [group, pkg] = rel.split("/");
+    if (group !== "packages" || pkg === undefined) continue;
+    if (rel === `packages/${pkg}/package.json`) pkgsWithJson.add(pkg);
+    else if (rel.endsWith(".test.ts") || rel.endsWith(".spec.ts")) pkgsWithTests.add(pkg);
+  }
+  for (const pkg of pkgsWithJson) {
+    if (!pkgsWithTests.has(pkg))
+      issues.push({
+        file: `packages/${pkg}/package.json`,
+        line: 1,
+        col: 1,
+        rule: "no-untested-package",
+        message: `${pkg} lacks *.test.ts`,
+      });
+  }
+}
+
 function runGate(): number {
   const rootDir = process.cwd();
   const fixComments = process.argv.includes("--fix-comments");
@@ -140,6 +162,7 @@ function runGate(): number {
   if (fixComments) return runFixCommentsMode(rootDir, allFiles, issues);
   checkNonTsComments(rootDir, allFiles, issues);
   const scaffoldDirs = collectScaffoldsAndCheckPkgJson(rootDir, allFiles, strictMode, issues);
+  checkPackageTestsExist(rootDir, allFiles, issues);
   checkKnipIgnoreOnlyScaffolds(rootDir, scaffoldDirs, issues);
   const tsFileCount = runProgramChecks(rootDir, allFiles, scaffoldDirs, issues);
   if (issues.length > 0) {

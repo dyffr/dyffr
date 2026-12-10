@@ -2,23 +2,31 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { bindEntityPolicy } from "@dyffr/codec";
-import type { JsonObject } from "@dyffr/contracts";
+import { isJsonArray, isJsonObject, parseJsonValue } from "@dyffr/contracts";
 import { withTempDir } from "../../../scripts/test-invariants";
 import { GateError, evaluateCelSubset, parseCelSubset, waitForGate } from "../src/index";
 
 describe("@dyffr/gate", () => {
   test("evaluates core-v1 CEL vectors, fuel caps, timeout, and waiter flock contention", async () => {
-    const vec = JSON.parse(readFileSync(resolve(process.cwd(), "spec/v1/vectors/core-v1.json"), "utf8")) as {
-      readonly cel: {
-        readonly maxFuel: number;
-        readonly cases: readonly { readonly expr: string; readonly context: JsonObject; readonly expected: boolean }[];
-      };
-    };
-    for (const c of vec.cel.cases) {
-      expect(evaluateCelSubset(parseCelSubset(c.expr), c.context, vec.cel.maxFuel)).toBe(c.expected);
+    const vec = parseJsonValue(readFileSync(resolve(process.cwd(), "spec/v1/vectors/core-v1.json"), "utf8"));
+    if (vec === null || !isJsonObject(vec)) throw new TypeError("invalid core-v1 cel vectors");
+    const cel = vec["cel"] ?? null;
+    if (!isJsonObject(cel)) throw new TypeError("invalid core-v1 cel vectors");
+    const maxFuel = cel["maxFuel"];
+    const cases = cel["cases"] ?? null;
+    if (typeof maxFuel !== "number" || !isJsonArray(cases)) throw new TypeError("invalid core-v1 cel case list");
+    for (const c of cases) {
+      if (!isJsonObject(c)) continue;
+      const expr = c["expr"];
+      const ctx = c["context"] ?? null;
+      const expected = c["expected"];
+      if (typeof expr === "string" && isJsonObject(ctx) && typeof expected === "boolean") {
+        expect(evaluateCelSubset(parseCelSubset(expr), ctx, maxFuel)).toBe(expected);
+      }
     }
     expect(evaluateCelSubset(parseCelSubset("tags == tags"), { tags: ["a", "b"] })).toBe(true);
     expect(() => evaluateCelSubset(parseCelSubset("items.all(x, x > 0)"), { items: [1, 2, 3] }, 3)).toThrow(GateError);
+    expect(() => parseCelSubset("etaMin ===")).toThrow(GateError);
     const policy = bindEntityPolicy("O", { key: "id", secret: ["items.*.token"] });
     await withTempDir(async (lockDir) => {
       const res = await waitForGate(

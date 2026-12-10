@@ -6,10 +6,10 @@
   },
   "workspaces": ["packages/*", "examples/*"],
   "scripts": {
-    "test": "bun test --concurrent --pass-with-no-tests",
+    "test": "bun test --concurrent",
     "typecheck": "tsc --noEmit -p tsconfig.base.json",
     "lint:biome": "biome check .",
-    "lint:gate": "bun run scripts/gate.ts",
+    "lint:gate": "bun run scripts/gate.ts --strict",
     "lint:dead": "knip --no-progress",
     "lint:dry": "jscpd --config .jscpd.json",
     "lint": "bun run lint:biome && bun run lint:gate && bun run lint:dead && bun run lint:dry",
@@ -23,6 +23,7 @@
   },
   "devDependencies": {
     "@biomejs/biome": "^1.9.0",
+    "@dyffr/contracts": "workspace:*",
     "@types/bun": "latest",
     "jscpd": "^4.0.5",
     "knip": "^5.46.0",

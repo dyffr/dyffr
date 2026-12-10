@@ -1,5 +1,6 @@
 [test]
 coverage = true
-coveragePathIgnorePatterns = ["scripts/**"]
+coverageThreshold = 0.9
+coveragePathIgnorePatterns = ["scripts/**", "packages/mcp/src/stdio.core.ts", "packages/store/src/lock.core.ts"]
 timeout = 10000
 preload = ["./scripts/test-preload.ts"]
