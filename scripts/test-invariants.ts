@@ -211,11 +211,7 @@ export async function spawnCliWithOptions(cmd: readonly string[], options: Spawn
         }, options.timeoutMs)
       : null;
   try {
-    const [stdout, stderr, exitCode] = await Promise.all([
-      new Response(proc.stdout).text(),
-      new Response(proc.stderr).text(),
-      proc.exited,
-    ]);
+    const [stdout, stderr, exitCode] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
     if (timedOut) throw new Error(`spawnCliWithOptions timed out after ${options.timeoutMs ?? 0}ms: ${cmd.join(" ")}`);
     return { exitCode, stdout, stderr };
   } finally {
