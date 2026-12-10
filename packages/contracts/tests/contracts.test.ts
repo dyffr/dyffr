@@ -49,7 +49,7 @@ function assertBase64UrlVector(item: JsonValue): void {
   expect(toHex(bytes)).toBe(hex);
 }
 
-function assertPolicyIrAgainstSchema(schemaObj: JsonObject, ir: JsonObject): string | null {
+function assertSchemaShape(schemaObj: JsonObject, ir: JsonObject): string | null {
   const req = schemaObj["required"];
   if (req !== undefined && isJsonArray(req)) {
     for (const key of req) {
@@ -66,6 +66,10 @@ function assertPolicyIrAgainstSchema(schemaObj: JsonObject, ir: JsonObject): str
       return "invalid version";
     }
   }
+  return null;
+}
+
+function assertFieldListPaths(ir: JsonObject): string | null {
   for (const fieldListKey of ["identity", "volatile", "writableVolatile", "secret", "noise", "knownPaths"]) {
     const val = ir[fieldListKey];
     if (!isJsonArray(val)) return `${fieldListKey} must be array`;
@@ -75,6 +79,14 @@ function assertPolicyIrAgainstSchema(schemaObj: JsonObject, ir: JsonObject): str
       }
     }
   }
+  return null;
+}
+
+function assertPolicyIrAgainstSchema(schemaObj: JsonObject, ir: JsonObject): string | null {
+  const shape = assertSchemaShape(schemaObj, ir);
+  if (shape !== null) return shape;
+  const paths = assertFieldListPaths(ir);
+  if (paths !== null) return paths;
   if (typeof ir["key"] !== "string" || ir["key"].length === 0) return "missing key";
   return null;
 }
