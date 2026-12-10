@@ -1,0 +1,228 @@
+import { describe, expect, test } from "bun:test";
+import { DyffrDomainError, PROTOCOL_VERSION } from "@dyffr/contracts";
+import type { TransportApp, TransportCommandSpec, TransportInvocationResult } from "@dyffr/contracts";
+import { serveMcpHttp } from "../src/index";
+import type { McpToolCallResult, McpTransportDeps } from "../src/mcp.types";
+import { executeToolCallRpcCore, handleStaticRpcCore, rpcErrPayload, rpcOkPayload } from "../src/rpc.core";
+
+const echoSpec: TransportCommandSpec = {
+  name: "echo",
+  kind: "query",
+  requireOpId: false,
+  argKeys: ["msg"],
+  inputSchema: { type: "object", properties: { msg: { type: "string" } } },
+};
+
+const okResult: TransportInvocationResult = {
+  outcome: "OK",
+  exitCode: 0,
+  frame: { kind: "snapshot", token: "t1", text: "@t1:1\n+ r1 v=1", json: "{}" },
+};
+
+function fakeApp(invoke: TransportApp["invoke"]): TransportApp {
+  return {
+    name: "fake-svc",
+    version: PROTOCOL_VERSION,
+    capabilities: { baseline: true, merkle: true, wal: true, gate: true },
+    commands: [echoSpec],
+    invoke,
+  };
+}
+
+const deps: McpTransportDeps = {
+  buildTools: () => [{ name: "echo", description: "echo tool", inputSchema: { type: "object", properties: {} } }],
+  extractSync: (args) => ({ args, sync: { format: "compact" } }),
+  mapOutcome: (res) => ({ isError: res.outcome !== "OK", content: [{ type: "text", text: res.frame?.text ?? "" }] }),
+  formatProgress: (token, ev) => ({
+    method: "notifications/progress",
+    params: { progressToken: token, progress: ev.progress, message: ev.message },
+  }),
+  formatLog: (level, data, logger) => ({ method: "notifications/message", params: { level, data, logger } }),
+};
+
+interface RpcWire {
+  readonly id?: unknown;
+  readonly error?: { readonly code?: number; readonly message?: string };
+  readonly result?: McpToolCallResult;
+}
+
+async function postRaw(url: string, body: string, extraHeaders: Record<string, string> = {}): Promise<{ status: number; wire: RpcWire }> {
+  const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json", ...extraHeaders }, body });
+  return { status: res.status, wire: (await res.json()) as RpcWire };
+}
+
+describe("@dyffr/mcp rpc core and http transport", () => {
+  test("builds rpc payloads and answers initialize, tools/list, and ping", () => {
+    expect(rpcOkPayload(7, { ok: true })).toStrictEqual({ jsonrpc: "2.0", id: 7, result: { ok: true } });
+    expect(rpcErrPayload(null, -32700, "Parse error")).toStrictEqual({
+      jsonrpc: "2.0",
+      id: null,
+      error: { code: -32700, message: "Parse error" },
+    });
+    const app = fakeApp(async () => okResult);
+    expect(handleStaticRpcCore(app, "ping", "2024-11-05", deps)).toStrictEqual({});
+    const init = handleStaticRpcCore(app, "initialize", "2024-11-05", deps) as {
+      protocolVersion: string;
+      serverInfo: { name: string; version: string };
+    };
+    expect(init.protocolVersion).toBe("2024-11-05");
+    expect(init.serverInfo.name).toBe("fake-svc");
+    expect(init.serverInfo.version).toBe(String(PROTOCOL_VERSION));
+    const tools = handleStaticRpcCore(app, "tools/list", "2024-11-05", deps) as { tools: { name: string }[] };
+    expect(tools.tools.length).toBe(1);
+    expect(tools.tools[0]?.name).toBe("echo");
+    expect(handleStaticRpcCore(app, "no/such", "2024-11-05", deps)).toBe(null);
+  });
+
+  test("streams progress notifications while a tool call runs", async () => {
+    const progressEvents: object[] = [];
+    const app = fakeApp(async (_input, onProgress) => {
+      onProgress?.({ progress: 1, total: 2, message: "half" });
+      onProgress?.({ progress: 2, total: 2, message: "done" });
+      return okResult;
+    });
+    const res = await executeToolCallRpcCore(
+      app,
+      { name: "echo", args: {}, progressToken: "tok-77" },
+      deps,
+      "Bearer x",
+      { authorization: "Bearer x" },
+      (payload) => {
+        progressEvents.push(payload);
+      },
+    );
+    expect(res).toStrictEqual({ isError: false, content: [{ type: "text", text: "@t1:1\n+ r1 v=1" }] });
+    expect(progressEvents.length).toBe(2);
+    expect(progressEvents[0]).toStrictEqual({
+      jsonrpc: "2.0",
+      method: "notifications/progress",
+      params: { progressToken: "tok-77", progress: 1, message: "half" },
+    });
+    expect(progressEvents[1]).toStrictEqual({
+      jsonrpc: "2.0",
+      method: "notifications/progress",
+      params: { progressToken: "tok-77", progress: 2, message: "done" },
+    });
+    const silent: object[] = [];
+    const quietApp = fakeApp(async () => okResult);
+    await executeToolCallRpcCore(quietApp, { name: "echo", args: {}, progressToken: undefined }, deps, undefined, undefined, (payload) => {
+      silent.push(payload);
+    });
+    expect(silent.length).toBe(0);
+  });
+
+  test("maps domain errors to MCP error content and logs a notification to stderr", async () => {
+    const errChunks: string[] = [];
+    const origErr = process.stderr.write;
+    process.stderr.write = ((chunk: string) => {
+      errChunks.push(String(chunk));
+      return true;
+    }) as typeof process.stderr.write;
+    const failing = fakeApp(async () => {
+      throw new DyffrDomainError("ToolError", "INVALID_ARGS", "bad input", { retryable: true, details: { hint: "h" } });
+    });
+    let res: object | null = null;
+    try {
+      res = await executeToolCallRpcCore(
+        failing,
+        { name: "echo", args: {}, progressToken: undefined },
+        deps,
+        undefined,
+        undefined,
+        () => {},
+      );
+    } finally {
+      process.stderr.write = origErr;
+    }
+    expect(res).toStrictEqual({
+      isError: true,
+      _meta: { outcome: "ERROR", retryable: true },
+      content: [{ type: "text", text: JSON.stringify({ code: "INVALID_ARGS", message: "bad input" }) }],
+    });
+    const log = JSON.parse(errChunks.join("").trim()) as { method: string; params: { level: string; data: string; logger: string } };
+    expect(log.method).toBe("notifications/message");
+    expect(log.params.level).toBe("error");
+    expect(log.params.data).toBe("INVALID_ARGS: bad input");
+    expect(log.params.logger).toBe("fake-svc");
+  });
+
+  test("rethrows failures that are not domain errors", async () => {
+    const boom = fakeApp(async () => {
+      throw new TypeError("boom-no-domain");
+    });
+    await expect(
+      executeToolCallRpcCore(boom, { name: "echo", args: {}, progressToken: undefined }, deps, undefined, undefined, () => {}),
+    ).rejects.toThrow("boom-no-domain");
+  });
+
+  test("serves http transport with precise rpc error codes", async () => {
+    const app = fakeApp(async (_input, onProgress) => {
+      onProgress?.({ progress: 1, message: "tick" });
+      return okResult;
+    });
+    const handle = await serveMcpHttp(app, { port: 0 });
+    try {
+      const parseErr = await postRaw(handle.url, "not-json{{");
+      expect(parseErr.status).toBe(400);
+      expect(parseErr.wire.id).toBe(null);
+      expect(parseErr.wire.error?.code).toBe(-32700);
+      const invalidReq = await postRaw(handle.url, JSON.stringify({ jsonrpc: "2.0", id: 3 }));
+      expect(invalidReq.wire.id).toBe(3);
+      expect(invalidReq.wire.error?.code).toBe(-32600);
+      const unknownMethod = await postRaw(handle.url, JSON.stringify({ jsonrpc: "2.0", id: 4, method: "bogus" }));
+      expect(unknownMethod.wire.error?.code).toBe(-32601);
+      expect(unknownMethod.wire.error?.message).toBe("Method not found: bogus");
+      const badParams = await postRaw(handle.url, JSON.stringify({ jsonrpc: "2.0", id: 5, method: "tools/call", params: {} }));
+      expect(badParams.wire.error?.code).toBe(-32602);
+      const withProgress = await postRaw(
+        handle.url,
+        JSON.stringify({
+          jsonrpc: "2.0",
+          id: 6,
+          method: "tools/call",
+          params: { name: "echo", arguments: { _meta: { progressToken: "pt-1" } } },
+        }),
+      );
+      expect(withProgress.wire.id).toBe(6);
+      expect(withProgress.wire.error).toBe(undefined);
+      expect(withProgress.wire.result?.isError).toBe(false);
+      expect(withProgress.wire.result?.content?.[0]?.text).toBe("@t1:1\n+ r1 v=1");
+      const notFound = await fetch(new URL("/other", handle.url), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: "{}",
+      });
+      expect(notFound.status).toBe(404);
+      const wrongMethod = await fetch(handle.url, { method: "GET" });
+      expect(wrongMethod.status).toBe(405);
+    } finally {
+      await handle.stop();
+    }
+  });
+
+  test("streams internal tool failures over sse with a rpc error payload", async () => {
+    const handle = await serveMcpHttp(
+      fakeApp(async () => {
+        throw new TypeError("boom-sse");
+      }),
+      { port: 0 },
+    );
+    try {
+      const res = await fetch(handle.url, {
+        method: "POST",
+        headers: { "content-type": "application/json", accept: "text/event-stream" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "echo", arguments: {} } }),
+      });
+      expect(res.status).toBe(200);
+      expect(res.headers.get("content-type")).toBe("text/event-stream");
+      const body = await res.text();
+      expect(body.startsWith("data: ")).toBe(true);
+      expect(body.endsWith("\n\n")).toBe(true);
+      expect(body).toContain('"id":9');
+      expect(body).toContain('"code":-32603');
+      expect(body).toContain('"message":"boom-sse"');
+    } finally {
+      await handle.stop();
+    }
+  });
+});
