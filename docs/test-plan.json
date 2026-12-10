@@ -9,7 +9,7 @@
       "description": "Static dependency graph, zero-I/O pure-core isolation, isolatedDeclarations, and CI quality gates",
       "cases": [
         {
-          "id": "GATE-001",
+          "id": "DAG-001",
           "area": "pure-core-isolation",
           "title": "Zero I/O, timer, or FFI imports in pure core packages",
           "type": "static",
@@ -24,7 +24,7 @@
           ]
         },
         {
-          "id": "GATE-002",
+          "id": "DAG-002",
           "area": "dependency-dag",
           "title": "Strict acyclic workspace dependency graph",
           "type": "static",
@@ -42,7 +42,7 @@
           ]
         },
         {
-          "id": "GATE-003",
+          "id": "DAG-003",
           "area": "isolated-declarations",
           "title": "TypeScript isolatedDeclarations and workspace build",
           "type": "static",
@@ -57,7 +57,7 @@
           ]
         },
         {
-          "id": "GATE-004",
+          "id": "DAG-004",
           "area": "toolchain-gates",
           "title": "Lint, dead-code, duplication, AST gates, coverage, and test-preload leak checks",
           "type": "static",
@@ -322,7 +322,7 @@
           "area": "digest-prefix-matching",
           "title": "matchesDigestPrefix supports 8-char wire prefixes and 22-char Base64url digests",
           "type": "unit",
-          "target": "packages/viewsig/src/token.core.ts",
+          "target": "packages/contracts/src/bytes.core.ts",
           "preconditions": [],
           "steps": [
             "Compare 22-char digest 'k7m2p9x1ABCDEF12345678' against 8-char prefix 'k7m2p9x1'",
@@ -346,7 +346,7 @@
           "area": "field-bitset-64bit",
           "title": "f<Fields> Base64url bitset handles up to 64 attributes without 32-bit bitwise overflow",
           "type": "unit",
-          "target": "packages/viewsig/src/token.core.ts",
+          "target": "packages/viewsig/src/{token,token-tag}.core.ts",
           "preconditions": ["Closed schema with exactly 64 canonical attribute paths"],
           "steps": [
             "Encode attribute subset containing index 0, index 31, index 32, and index 63",
@@ -362,7 +362,7 @@
           "area": "field-digest-fallback",
           "title": "Open schemas and >64-attribute schemas emit d<Fields4> and distinguish statelessly",
           "type": "unit",
-          "target": "packages/viewsig/src/token.core.ts",
+          "target": "packages/viewsig/src/{token,token-tag}.core.ts",
           "preconditions": [
             "Schema A: closed with 65 attributes",
             "Schema B: open schema (additional/unknown paths allowed) with 5 attributes"
@@ -448,7 +448,7 @@
           "area": "occ-cache-miss-fallback",
           "title": "Cache-miss targeted fetch verifies CAS and all declared bound keys fail-closed",
           "type": "integration",
-          "target": "packages/viewsig/src/occ.core.ts, packages/sdk/src/pipeline.core.ts",
+          "target": "packages/viewsig/src/occ.core.ts, packages/sdk/src/{pipeline.wire,mutate-guards.core}.ts",
           "preconditions": [
             "BaselineStore miss for StateDigest; token carries CAS='v3', a='ord-001', c='ord-004', target='ord-002'"
           ],
@@ -632,7 +632,7 @@
           "area": "unchanged-fast-path-and-volatile-cas",
           "title": "tryFrameUnchanged O(1) fast path and loaded-baseline volatile slice fallback",
           "type": "unit",
-          "target": "packages/codec/src/frame/framer.core.ts",
+          "target": "packages/codec/src/frame/{framer,delta,slicer}.core.ts",
           "preconditions": ["Baseline state S1 (CAS v1) with volatile etaMin=25 and updatedAt=100"],
           "steps": [
             "Call tryFrameUnchanged when State==S1, CAS==v1, unmasked/untruncated",
@@ -651,7 +651,7 @@
           "area": "windowing-priority-budget-and-big",
           "title": "Deterministic (priority, key) windowing, > reveal, < displacement, off-window suppression, !big rule, and upstreamTruncated '+'",
           "type": "unit",
-          "target": "packages/codec/src/frame/framer.core.ts",
+          "target": "packages/codec/src/frame/{framer,delta,slicer}.core.ts",
           "preconditions": [
             "20 orders: ord-001 (vip), ord-002..004 (std), spam-01..16 (std); priority via policy.priorityRanks and fn"
           ],
@@ -675,7 +675,7 @@
           "area": "self-heal-compaction-thresholds",
           "title": "Snapshot promotion at MaxDepth=5, touched>=0.30, DeltaTokens>=0.7*SnapshotTokens, and uninvertible d<Fields4>",
           "type": "unit",
-          "target": "packages/codec/src/frame/framer.core.ts",
+          "target": "packages/codec/src/frame/{framer,delta}.core.ts",
           "preconditions": ["100-entity dataset; MaxDepth=5"],
           "steps": [
             "Step sequential deltas h1..h4 (stays delta), then h5 (reaches MaxDepth=5)",
@@ -734,7 +734,7 @@
           "area": "have-compaction-recovery",
           "title": "--have mismatch forces Snapshot self-heal while matching --have allows Delta",
           "type": "integration",
-          "target": "packages/merkle/src/merkle.core.ts, packages/sdk/src/pipeline.core.ts",
+          "target": "packages/merkle/src/merkle.core.ts, packages/sdk/src/{pipeline.wire,query-steps.core}.ts",
           "preconditions": ["Baseline cached for State S1 with slice root R1 and count=2"],
           "steps": [
             "Query --since S1 with matching --have R1:2",
@@ -751,7 +751,7 @@
           "area": "subtree-repair",
           "title": "--repair <prefix> emits scoped subtree snapshot without setting full-slice anchor",
           "type": "integration",
-          "target": "packages/merkle/src/merkle.core.ts, packages/sdk/src/pipeline.core.ts",
+          "target": "packages/merkle/src/merkle.core.ts, packages/sdk/src/{pipeline.wire,query-pipeline.core}.ts",
           "preconditions": ["Dataset with ord-001..ord-004 and alt-001"],
           "steps": [
             "Invoke query with --repair ord-001",
@@ -1012,7 +1012,7 @@
           "area": "gate-then-intent-composition",
           "title": "--until converges then immediately re-verifies --if-state CAS prior to mutation",
           "type": "integration",
-          "target": "packages/sdk/src/pipeline.core.ts, packages/gate/src/waiter.core.ts",
+          "target": "packages/sdk/src/{pipeline.wire,mutate-guards.core}.ts, packages/gate/src/waiter.core.ts",
           "preconditions": ["Caller holds --if-state CAS='v3'; concurrent writer bumps CAS='v4' while flipping etaMin=12"],
           "steps": [
             "Invoke mutation with --until 'etaMin <= 15' --if-state CAS='v3' --op-id op-gate-race"
@@ -1033,7 +1033,7 @@
           "area": "if-none-match-cas-invariant",
           "title": "ifNoneMatchCas is passed ONLY when tryFrameUnchanged is eligible or BaselineCache holds baseline entities",
           "type": "integration",
-          "target": "packages/sdk/src/pipeline.core.ts",
+          "target": "packages/sdk/src/{pipeline.wire,query-pipeline.core}.ts",
           "preconditions": ["Spy driver.fetch recording ifNoneMatchCas argument"],
           "steps": [
             "Read with --since S1 (CAS v1) when BaselineCache is EMPTY and view is unmasked/untruncated",
@@ -1051,7 +1051,7 @@
           "area": "engine-override-hooks",
           "title": "Optional fetchBaseline?, assertVisibility?, and resolveScopeMeta? bypass dyffr-store cleanly",
           "type": "integration",
-          "target": "packages/sdk/src/pipeline.core.ts",
+          "target": "packages/sdk/src/{pipeline.wire,query-pipeline.core,mutate-guards.core}.ts",
           "preconditions": ["App configured with custom hooks and spied Store"],
           "steps": [
             "Execute --since read and cross-command --if-state write with engine hooks returning synthetic baseline, visibility, and scope metadata"
@@ -1065,7 +1065,7 @@
           "area": "racy-cas-fallback",
           "title": "Backends lacking native CAS abort by default and use pi_cas pre-flight check under --allow-racy-cas",
           "type": "integration",
-          "target": "packages/sdk/src/pipeline.core.ts",
+          "target": "packages/sdk/src/{pipeline.wire,mutate-guards.core,mutate-execute.core}.ts",
           "preconditions": ["Driver marked without native atomic CAS; entity has read-only volatile + writableVolatile + noise"],
           "steps": [
             "Mutate with --if-state WITHOUT --allow-racy-cas",
@@ -1089,7 +1089,7 @@
           "area": "strict-channel-isolation",
           "title": "stdout emits ONLY frames; stderr receives JSON errors, TRACEPARENT, and progress",
           "type": "e2e",
-          "target": "packages/cli/src/{channel,flags}.core.ts",
+          "target": "packages/cli/src/{channel,flags,cli}.core.ts",
           "preconditions": ["Compiled or spawned CLI binary with TRACEPARENT env set"],
           "steps": [
             "Run successful query piped (isatty == false)",

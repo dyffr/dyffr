@@ -1,0 +1,11 @@
+--- docs/test-plan.json
++++ docs/test-plan.json
+@@ -7,7 +7,7 @@
+       "suite_id": "DAG-AND-BUILD-GATES",
+       "description": "Static dependency graph, zero-I/O pure-core isolation, isolatedDeclarations, and CI quality gates",
+       "cases": [
+         {
+-          "id": "GATE-001",
++          "id": "DAG-001",
+           "area": "pure-core-isolation",
+           "title": "Zero I/O, timer, or FFI imports in pure core packages",

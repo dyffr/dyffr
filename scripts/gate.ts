@@ -1,4 +1,4 @@
-import { readdirSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import ts from "typescript";
 import { checkBoundariesInSourceFile } from "./gate/boundaries";
@@ -151,6 +151,78 @@ function checkPackageTestsExist(rootDir: string, allFiles: readonly string[], is
   }
 }
 
+function collectReferencedPlanCaseIds(rootDir: string, allFiles: readonly string[]): ReadonlyMap<string, string> {
+  const found = new Map<string, string>();
+  const tagPattern = /\[([A-Z]+(?:-[A-Z]+)*-\d{3})\]/g;
+  for (const filePath of allFiles) {
+    if (!filePath.endsWith(".test.ts") && !filePath.endsWith(".spec.ts")) continue;
+    const rel = relative(rootDir, filePath).replaceAll("\\", "/");
+    const text = readFileSync(filePath, "utf8");
+    for (const match of text.matchAll(tagPattern)) {
+      const id = match[1];
+      if (id !== undefined && !found.has(id)) found.set(id, rel);
+    }
+  }
+  return found;
+}
+
+function checkTestPlanCoherence(
+  rootDir: string,
+  allFiles: readonly string[],
+  strictMode: boolean,
+  issues: GateIssue[],
+): void {
+  const planRel = "docs/test-plan.json";
+  const obj = parseJsonObject(join(rootDir, planRel));
+  if (obj === null) {
+    issues.push({ file: planRel, line: 1, col: 1, rule: "test-plan-invalid", message: "missing or invalid docs/test-plan.json" });
+    return;
+  }
+  const suitesProp = getJsonProp(obj, "suites");
+  if (suitesProp === null || !ts.isArrayLiteralExpression(suitesProp)) {
+    issues.push({ file: planRel, line: 1, col: 1, rule: "test-plan-invalid", message: "suites must be an array" });
+    return;
+  }
+  const totalSuitesProp = getJsonProp(obj, "total_suites");
+  if (totalSuitesProp !== null && ts.isNumericLiteral(totalSuitesProp) && Number(totalSuitesProp.text) !== suitesProp.elements.length) {
+    issues.push({ file: planRel, line: 1, col: 1, rule: "test-plan-count", message: "total_suites mismatches suites length" });
+  }
+  const seenIds = new Set<string>();
+  let countedCases = 0;
+  for (const suiteEl of suitesProp.elements) {
+    if (!ts.isObjectLiteralExpression(suiteEl)) continue;
+    const casesProp = getJsonProp(suiteEl, "cases");
+    if (casesProp === null || !ts.isArrayLiteralExpression(casesProp)) continue;
+    countedCases += casesProp.elements.length;
+    for (const caseEl of casesProp.elements) {
+      if (!ts.isObjectLiteralExpression(caseEl)) continue;
+      const idProp = getJsonProp(caseEl, "id");
+      if (idProp === null || !ts.isStringLiteral(idProp)) continue;
+      if (seenIds.has(idProp.text)) {
+        issues.push({ file: planRel, line: 1, col: 1, rule: "test-plan-duplicate-id", message: `duplicate case id ${idProp.text}` });
+      }
+      seenIds.add(idProp.text);
+    }
+  }
+  const totalCasesProp = getJsonProp(obj, "total_cases");
+  if (totalCasesProp !== null && ts.isNumericLiteral(totalCasesProp) && Number(totalCasesProp.text) !== countedCases) {
+    issues.push({ file: planRel, line: 1, col: 1, rule: "test-plan-count", message: "total_cases mismatches actual case count" });
+  }
+  const referenced = collectReferencedPlanCaseIds(rootDir, allFiles);
+  for (const [refId, file] of referenced) {
+    if (!seenIds.has(refId)) {
+      issues.push({ file, line: 1, col: 1, rule: "test-plan-unknown-id", message: `unknown plan case tag [${refId}]` });
+    }
+  }
+  if (strictMode) {
+    for (const id of seenIds) {
+      if (!referenced.has(id)) {
+        issues.push({ file: planRel, line: 1, col: 1, rule: "test-plan-uncovered-id", message: `plan case ${id} lacks [${id}] test` });
+      }
+    }
+  }
+}
+
 function runGate(): number {
   const rootDir = process.cwd();
   const fixComments = process.argv.includes("--fix-comments");
@@ -163,6 +235,7 @@ function runGate(): number {
   checkNonTsComments(rootDir, allFiles, issues);
   const scaffoldDirs = collectScaffoldsAndCheckPkgJson(rootDir, allFiles, strictMode, issues);
   checkPackageTestsExist(rootDir, allFiles, issues);
+  checkTestPlanCoherence(rootDir, allFiles, strictMode, issues);
   checkKnipIgnoreOnlyScaffolds(rootDir, scaffoldDirs, issues);
   const tsFileCount = runProgramChecks(rootDir, allFiles, scaffoldDirs, issues);
   if (issues.length > 0) {
