@@ -1,15 +1,15 @@
-import type {
-  AxisFlags,
-  JsonObject,
-  JsonSchemaProperty,
-  JsonValue,
-  TransportApp,
-  TransportCapabilities,
-  TransportCommandSpec,
+import {
+  type AxisFlags,
+  type JsonObject,
+  type JsonSchemaProperty,
+  type JsonValue,
+  type TransportApp,
+  type TransportCommandSpec,
+  jsonValuesEqual,
+  parseDurationMs,
+  validateAxisRequest,
 } from "@dyffr/contracts";
 import { CliFlagError, type ParsedCliInvocation } from "./cli.types";
-
-const DURATION_RE = /^([0-9]+)(ms|s|m)?$/;
 
 interface MutableSyncAcc {
   since?: string | undefined;
@@ -28,29 +28,13 @@ interface MutableSyncAcc {
   progressFd?: number | undefined;
 }
 
-interface AxisFlagContext {
-  readonly caps: TransportCapabilities;
-  readonly sync: MutableSyncAcc;
-}
-
 interface ParseTokenState {
   readonly command: TransportCommandSpec;
-  readonly caps: TransportCapabilities;
   readonly sync: MutableSyncAcc;
   readonly args: Record<string, JsonValue>;
 }
 
-type AxisFlagHandler = (val: string, ctx: AxisFlagContext) => void;
-
-function parseDurationMs(raw: string): number {
-  const match = DURATION_RE.exec(raw);
-  if (match === null) throw new CliFlagError("INVALID_FLAG", `Invalid duration "${raw}"`);
-  const num = Number(match[1]);
-  const unit = match[2] ?? "ms";
-  if (unit === "s") return num * 1000;
-  if (unit === "m") return num * 60_000;
-  return num;
-}
+type AxisFlagHandler = (val: string, sync: MutableSyncAcc) => void;
 
 function parsePositiveInt(raw: string, flagName: string): number {
   if (!/^[1-9][0-9]*$/.test(raw)) throw new CliFlagError("INVALID_FLAG", `${flagName} requires positive integer`);
@@ -74,72 +58,75 @@ function readNextValue(
 }
 
 function coerceSchemaArg(prop: JsonSchemaProperty, raw: string, flagName: string): JsonValue {
-  if (prop.type === "integer") {
-    if (!/^-?[0-9]+$/.test(raw)) throw new CliFlagError("INVALID_FLAG", `Flag "${flagName}" expects integer`);
-    return Number(raw);
+  let value: JsonValue = raw;
+  switch (prop.type) {
+    case "integer": {
+      if (!/^-?[0-9]+$/.test(raw)) throw new CliFlagError("INVALID_FLAG", `Flag "${flagName}" expects integer`);
+      value = Number(raw);
+      break;
+    }
+    case "number": {
+      const n = Number(raw);
+      if (!Number.isFinite(n)) throw new CliFlagError("INVALID_FLAG", `Flag "${flagName}" expects number`);
+      value = n;
+      break;
+    }
+    case "boolean": {
+      if (raw === "true" || raw === "1") value = true;
+      else if (raw === "false" || raw === "0") value = false;
+      else throw new CliFlagError("INVALID_FLAG", `Flag "${flagName}" expects boolean`);
+      break;
+    }
+    case "array": {
+      value = raw.length === 0 ? [] : raw.split(",");
+      break;
+    }
   }
-  if (prop.type === "number") {
-    const n = Number(raw);
-    if (!Number.isFinite(n)) throw new CliFlagError("INVALID_FLAG", `Flag "${flagName}" expects number`);
-    return n;
+  if (prop.enum !== undefined && !prop.enum.some((opt) => jsonValuesEqual(opt, value))) {
+    throw new CliFlagError("INVALID_FLAG", `Flag "${flagName}" must be one of: ${prop.enum.map(String).join(", ")}`);
   }
-  if (prop.type === "boolean") {
-    if (raw === "true" || raw === "1") return true;
-    if (raw === "false" || raw === "0") return false;
-    throw new CliFlagError("INVALID_FLAG", `Flag "${flagName}" expects boolean`);
-  }
-  if (prop.type === "array") return raw.length === 0 ? [] : raw.split(",");
-  return raw;
-}
-
-function requireCapability(enabled: boolean, flag: string): void {
-  if (!enabled) throw new CliFlagError("CAPABILITY_DISABLED", `${flag} unsupported`);
+  return value;
 }
 
 const AXIS_FLAG_HANDLERS: Readonly<Record<string, AxisFlagHandler>> = {
-  since: (val, ctx) => {
-    requireCapability(ctx.caps.baseline, "--since");
-    ctx.sync.since = val;
+  since: (val, sync) => {
+    sync.since = val;
   },
-  have: (val, ctx) => {
-    requireCapability(ctx.caps.merkle, "--have");
-    ctx.sync.have = val;
+  have: (val, sync) => {
+    sync.have = val;
   },
-  repair: (val, ctx) => {
-    requireCapability(ctx.caps.merkle, "--repair");
-    ctx.sync.repair = val;
+  repair: (val, sync) => {
+    sync.repair = val;
   },
-  fields: (val, ctx) => {
-    ctx.sync.fields = val.split(",").filter((s) => s.length > 0);
+  fields: (val, sync) => {
+    sync.fields = val.split(",").filter((s) => s.length > 0);
   },
-  budget: (val, ctx) => {
-    ctx.sync.budget = parsePositiveInt(val, "--budget");
+  budget: (val, sync) => {
+    sync.budget = parsePositiveInt(val, "--budget");
   },
-  after: (val, ctx) => {
-    ctx.sync.after = val;
+  after: (val, sync) => {
+    sync.after = val;
   },
-  format: (val, ctx) => {
+  format: (val, sync) => {
     if (val !== "compact" && val !== "json" && val !== "human") throw new CliFlagError("INVALID_FLAG", `Invalid format "${val}"`);
-    ctx.sync.format = val;
+    sync.format = val;
   },
-  "if-state": (val, ctx) => {
-    ctx.sync.ifState = val;
+  "if-state": (val, sync) => {
+    sync.ifState = val;
   },
-  "op-id": (val, ctx) => {
-    requireCapability(ctx.caps.wal, "--op-id");
-    ctx.sync.opId = val;
+  "op-id": (val, sync) => {
+    sync.opId = val;
   },
-  until: (val, ctx) => {
-    requireCapability(ctx.caps.gate, "--until");
-    ctx.sync.until = val;
+  until: (val, sync) => {
+    sync.until = val;
   },
-  timeout: (val, ctx) => {
-    requireCapability(ctx.caps.gate, "--timeout");
-    ctx.sync.timeoutMs = parseDurationMs(val);
+  timeout: (val, sync) => {
+    const ms = parseDurationMs(val);
+    if (ms === null) throw new CliFlagError("INVALID_FLAG", `Invalid duration "${val}"`);
+    sync.timeoutMs = ms;
   },
-  "progress-fd": (val, ctx) => {
-    requireCapability(ctx.caps.gate, "--progress-fd");
-    ctx.sync.progressFd = parsePositiveInt(val, "--progress-fd");
+  "progress-fd": (val, sync) => {
+    sync.progressFd = parsePositiveInt(val, "--progress-fd");
   },
 };
 
@@ -149,7 +136,6 @@ function applyAxisFlag(
   idx: number,
   inlineVal: string | undefined,
   sync: MutableSyncAcc,
-  caps: TransportCapabilities,
 ): { readonly matched: boolean; readonly step: number } {
   if (name === "plan") {
     sync.plan = true;
@@ -162,7 +148,7 @@ function applyAxisFlag(
   const handler = AXIS_FLAG_HANDLERS[name];
   if (handler === undefined) return { matched: false, step: 0 };
   const { val, step } = readNextValue(argv, idx, `--${name}`, inlineVal);
-  handler(val, { caps, sync });
+  handler(val, sync);
   return { matched: true, step };
 }
 
@@ -180,7 +166,7 @@ function consumeFlagToken(
   inlineVal: string | undefined,
   state: ParseTokenState,
 ): number {
-  const axisRes = applyAxisFlag(flagName, argv, idx, inlineVal, state.sync, state.caps);
+  const axisRes = applyAxisFlag(flagName, argv, idx, inlineVal, state.sync);
   if (axisRes.matched) return axisRes.step;
   const argKey = findArgKey(state.command, flagName);
   if (argKey === null) throw new CliFlagError("UNKNOWN_FLAG", `Unknown flag "--${flagName}"`);
@@ -194,6 +180,11 @@ function consumeFlagToken(
   return step;
 }
 
+export function formatCliHelpCore(app: TransportApp): string {
+  const cmds = app.commands.map((c) => `  ${c.name} (${c.kind})  ${c.argKeys.map((k) => `--${toKebabCase(k)}`).join(" ")}`);
+  return [`Usage: ${app.name} <command> [flags]`, "", "Commands:", ...cmds].join("\n");
+}
+
 export function parseCliArgsCore(app: TransportApp, argv: readonly string[], isTty: boolean): ParsedCliInvocation {
   const cmdName = argv[0];
   if (cmdName === undefined || cmdName.startsWith("-")) {
@@ -203,7 +194,7 @@ export function parseCliArgsCore(app: TransportApp, argv: readonly string[], isT
   if (command === undefined) throw new CliFlagError("UNKNOWN_COMMAND", `Unknown command "${cmdName}"`);
   const sync: MutableSyncAcc = { format: isTty ? "human" : "compact" };
   const args: Record<string, JsonValue> = {};
-  const state: ParseTokenState = { command, caps: app.capabilities, sync, args };
+  const state: ParseTokenState = { command, sync, args };
   for (let i = 1; i < argv.length; i++) {
     const rawTok = argv[i];
     if (rawTok === undefined || !rawTok.startsWith("--")) {
@@ -215,6 +206,11 @@ export function parseCliArgsCore(app: TransportApp, argv: readonly string[], isT
     i += consumeFlagToken(argv, i, flagName, inlineVal, state);
   }
   const finalSync: AxisFlags = { ...sync };
+  const axisErr = validateAxisRequest(app.capabilities, command.kind, finalSync);
+  if (axisErr !== null) throw new CliFlagError(axisErr.code, axisErr.message);
+  for (const req of command.inputSchema.required ?? []) {
+    if (!Object.hasOwn(args, req)) throw new CliFlagError("INVALID_FLAG", `Missing required flag "--${toKebabCase(req)}"`);
+  }
   const finalArgs: JsonObject = args;
   return { command, args: finalArgs, sync: finalSync };
 }

@@ -4,6 +4,7 @@ import type {
   CompiledEntityPolicy,
   EntityPolicyConfig,
   EntityRecord,
+  JsonObject,
   SchemaSource,
   TransportCapabilities,
   TransportCommandSpec,
@@ -11,6 +12,7 @@ import type {
   TransportInvocationResult,
   TransportProgressEvent,
 } from "@dyffr/contracts";
+import { normalizeCanonicalJson } from "./query-pipeline.core";
 import type {
   AppBuilderConfig,
   DyffrAppBuilder,
@@ -56,8 +58,18 @@ interface BuilderState<TEntity extends EntityRecord> {
   readonly authzFn: (ctx: RequestAuthContext) => Promise<AuthzIdentity>;
   readonly policy?: CompiledEntityPolicy<TEntity> | undefined;
   readonly queries: ReadonlyMap<string, QueryRunner>;
+  readonly queryAccessors: ReadonlyMap<string, RegisteredQueryAccessor>;
   readonly mutates: ReadonlyMap<string, MutateRunner>;
   readonly pipelines: BuilderPipelines;
+}
+
+function resolveAppCapabilities(config: AppBuilderConfig): TransportCapabilities {
+  return {
+    baseline: config.capabilities?.baseline ?? true,
+    merkle: config.capabilities?.merkle ?? true,
+    wal: config.capabilities?.wal ?? (config.store ? config.store.intents !== null : true),
+    gate: config.capabilities?.gate ?? true,
+  };
 }
 
 function buildCommandSpec(
@@ -97,28 +109,37 @@ function createBuilder<TEntity extends EntityRecord>(state: BuilderState<TEntity
       if (!policy) throw new CodecError("INVALID_POLICY", `Query "${name}" requires an active entity policy`);
       const priorityFn = def.priority;
       const isPolicyEntity = (entity: EntityRecord): entity is TEntity => typeof entity[policy.keyField] === "string";
+      const parseFilters = async (rawFilters: JsonObject) => {
+        const parsed = await validateWithSchema(def.filters, rawFilters);
+        if (parsed.issues) {
+          throw new CodecError("INVALID_POLICY", parsed.issues[0]?.message ?? `Invalid filters for "${name}"`);
+        }
+        return parsed.value;
+      };
+      const accessor: RegisteredQueryAccessor = {
+        policy,
+        priority: priorityFn ? (entity: EntityRecord): number => (isPolicyEntity(entity) ? priorityFn(entity) : 0) : undefined,
+        parseFilters: async (rawFilters) => normalizeCanonicalJson(await parseFilters(rawFilters)),
+        fetch: async (rawFilters, keys, ifNoneMatchCas) => {
+          const parsed = await parseFilters(rawFilters);
+          return def.fetch({ filters: parsed, keys, ifNoneMatchCas });
+        },
+        hooks: {
+          fetchBaseline: def.fetchBaseline,
+          assertVisibility: def.assertVisibility,
+          resolveScopeMeta: def.resolveScopeMeta,
+        },
+      };
       const nextQueries = new Map(state.queries);
+      const nextAccessors = new Map(state.queryAccessors);
+      nextAccessors.set(name, accessor);
       nextQueries.set(name, {
         spec: () => buildCommandSpec(name, "query", def.filters, def.description, false),
-        accessor: {
-          policy,
-          priority: priorityFn ? (entity: EntityRecord): number => (isPolicyEntity(entity) ? priorityFn(entity) : 0) : undefined,
-          fetch: async (rawFilters, keys, ifNoneMatchCas) => {
-            const parsed = await validateWithSchema(def.filters, rawFilters);
-            if (parsed.issues) {
-              throw new CodecError("INVALID_POLICY", parsed.issues[0]?.message ?? `Invalid filters for "${name}"`);
-            }
-            return def.fetch({ filters: parsed.value, keys, ifNoneMatchCas });
-          },
-          hooks: {
-            fetchBaseline: def.fetchBaseline,
-            assertVisibility: def.assertVisibility,
-            resolveScopeMeta: def.resolveScopeMeta,
-          },
-        },
-        invoke: (config, authz, input, onProgress) => state.pipelines.query({ config, policy, authz }, def, input, onProgress),
+        accessor,
+        invoke: (config, authz, input, onProgress) =>
+          state.pipelines.query({ config, policy, authz }, def, input, state.capabilities, onProgress),
       });
-      return createBuilder({ ...state, queries: nextQueries });
+      return createBuilder({ ...state, queries: nextQueries, queryAccessors: nextAccessors });
     },
     mutate: <TArgs extends EntityRecord>(name: string, def: MutateHandlerDef<TEntity, TArgs>) => {
       const policy = state.policy;
@@ -129,11 +150,8 @@ function createBuilder<TEntity extends EntityRecord>(state: BuilderState<TEntity
       const nextMutates = new Map(state.mutates);
       nextMutates.set(name, {
         spec: () => buildCommandSpec(name, "mutate", def.args, def.description, def.requireOpId ?? false),
-        invoke: (config, authz, queries, input, onProgress) => {
-          const readRegistry = new Map<string, RegisteredQueryAccessor>();
-          for (const [queryName, runner] of queries) readRegistry.set(queryName, runner.accessor);
-          return state.pipelines.mutate({ config, policy, authz }, def, readRegistry, input, onProgress);
-        },
+        invoke: (config, authz, _queries, input, onProgress) =>
+          state.pipelines.mutate({ config, policy, authz }, def, state.queryAccessors, input, state.capabilities, onProgress),
       });
       return createBuilder({ ...state, mutates: nextMutates });
     },
@@ -162,16 +180,12 @@ export function createDyffrNamespaceCore(pipelines: BuilderPipelines): DyffrName
       createBuilder<EntityRecord>({
         config,
         pipelines,
-        capabilities: {
-          baseline: config.capabilities?.baseline ?? true,
-          merkle: config.capabilities?.merkle ?? true,
-          wal: config.capabilities?.wal ?? (config.store ? config.store.intents !== null : true),
-          gate: config.capabilities?.gate ?? true,
-        },
+        capabilities: resolveAppCapabilities(config),
         authzFn: () => {
           throw new CodecError("UNAUTHENTICATED", "authz handler not configured; call .authz() before invoke");
         },
         queries: new Map<string, QueryRunner>(),
+        queryAccessors: new Map<string, RegisteredQueryAccessor>(),
         mutates: new Map<string, MutateRunner>(),
       }),
   };

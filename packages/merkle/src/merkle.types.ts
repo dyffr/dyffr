@@ -1,4 +1,4 @@
-import type { JsonObject } from "@dyffr/contracts";
+import type { JsonObject, ProtocolVersion } from "@dyffr/contracts";
 
 export interface Radix16Node {
   readonly prefix: string;
@@ -9,6 +9,7 @@ export interface Radix16Node {
 }
 
 export interface MerkleTrie {
+  readonly protocolVer: ProtocolVersion;
   readonly root: string;
   readonly count: number;
   readonly head: Radix16Node;

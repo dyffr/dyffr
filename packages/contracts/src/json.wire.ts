@@ -1,5 +1,16 @@
 import type { JsonObject, JsonValue } from "./common.types";
-import { isJsonArrayCore, isJsonObjectCore, jsonValuesEqualCore, parseJsonValueCore, sanitizeJsonValueCore } from "./json.core";
+import {
+  isForbiddenKeyCore,
+  isJsonArrayCore,
+  isJsonObjectCore,
+  jsonValuesEqualCore,
+  parseJsonValueCore,
+  sanitizeJsonValueCore,
+} from "./json.core";
+
+export function isForbiddenKey(key: string): boolean {
+  return isForbiddenKeyCore(key);
+}
 
 export function isJsonArray(value: JsonValue): value is readonly JsonValue[] {
   return isJsonArrayCore(value);

@@ -25,6 +25,10 @@ export function writeStderrErrorCore(payload: TransportErrorPayload): void {
   process.stderr.write(`${JSON.stringify(payload)}\n`);
 }
 
+export function writeStderrTraceCore(traceParent: string, command: string, traceId: string): void {
+  process.stderr.write(`${JSON.stringify({ traceparent: traceParent, trace_id: traceId, command })}\n`);
+}
+
 export function writeProgressHeartbeatCore(event: TransportProgressEvent, options?: CliChannelOptions): void {
   const line = `${JSON.stringify({ ...event, trace_id: options?.traceParent })}\n`;
   const fd = options?.progressFd;

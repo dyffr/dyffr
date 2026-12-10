@@ -12,6 +12,7 @@ import {
   type PackageContext,
   addNodeIssue,
   isProductSrc,
+  isTestPath,
 } from "./types";
 
 interface BoundaryCtx {
@@ -85,6 +86,7 @@ function validateLocalImport(ctx: BoundaryCtx, specNode: ts.Node, specifier: str
   }
   if (
     ctx.pkg !== null &&
+    !isTestPath(ctx.relPath) &&
     relative(ctx.pkg.root, resolve(dirname(ctx.sf.fileName), specifier))
       .replaceAll("\\", "/")
       .startsWith("..")

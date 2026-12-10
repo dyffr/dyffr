@@ -22,6 +22,7 @@ interface ProjectionCtx<TEntity extends EntityRecord> {
   readonly policy: CompiledEntityPolicy<TEntity>;
   readonly crypto: CryptoProvider;
   readonly mode: ProjectionMode;
+  readonly alreadyProjected: boolean;
   readonly deps: ProjectionDeps<TEntity>;
 }
 
@@ -48,6 +49,7 @@ function shouldIncludeClass<TEntity extends EntityRecord>(ctx: ProjectionCtx<TEn
 function projectSecret<TEntity extends EntityRecord>(ctx: ProjectionCtx<TEntity>, value: JsonValue, path: string): string {
   if (ctx.mode === "render") return "[REDACTED]";
   const raw = typeof value === "string" ? value : JSON.stringify(value);
+  if (ctx.alreadyProjected && raw.startsWith("hmac:")) return raw;
   if (ctx.mode === "cas" && ctx.crypto.versionId !== undefined) return ctx.crypto.versionId(raw);
   return ctx.crypto.hmac(raw, path);
 }
@@ -114,18 +116,29 @@ function projectObject<TEntity extends EntityRecord>(ctx: ProjectionCtx<TEntity>
   return Object.fromEntries(entries);
 }
 
+function readEntityKey(obj: EntityRecord, keyField: string): EntityValue {
+  const segments = keyField.split(".");
+  let curr: EntityValue = obj[segments[0] ?? ""];
+  for (const seg of segments.slice(1)) {
+    if (curr === undefined || !isJsonObject(curr)) return undefined;
+    curr = curr[seg];
+  }
+  return curr;
+}
+
 function runProjection<TEntity extends EntityRecord>(
   policy: CompiledEntityPolicy<TEntity>,
   entity: EntityRecord,
   crypto: CryptoProvider,
   mode: ProjectionMode,
+  alreadyProjected: boolean,
   deps: ProjectionDeps<TEntity>,
 ): JsonObject {
-  const keyVal = entity[policy.keyField];
+  const keyVal = readEntityKey(entity, policy.keyField);
   if (typeof keyVal !== "string" || keyVal.length === 0) {
     throw new CodecError("INVALID_ENTITY_KEY", `Entity missing string primary key "${policy.keyField}"`);
   }
-  return projectObject({ policy, crypto, mode, deps }, entity, "");
+  return projectObject({ policy, crypto, mode, alreadyProjected, deps }, entity, "");
 }
 
 const NOOP_CRYPTO: CryptoProvider = { hmac: () => "[REDACTED]" };
@@ -135,8 +148,9 @@ export function projectSyncCore<TEntity extends EntityRecord>(
   entity: EntityRecord,
   crypto: CryptoProvider,
   deps: ProjectionDeps<TEntity>,
+  alreadyProjected = false,
 ): JsonObject {
-  return runProjection(policy, entity, crypto, "sync", deps);
+  return runProjection(policy, entity, crypto, "sync", alreadyProjected, deps);
 }
 
 export function projectPredCore<TEntity extends EntityRecord>(
@@ -144,8 +158,9 @@ export function projectPredCore<TEntity extends EntityRecord>(
   entity: EntityRecord,
   crypto: CryptoProvider,
   deps: ProjectionDeps<TEntity>,
+  alreadyProjected = false,
 ): JsonObject {
-  return runProjection(policy, entity, crypto, "pred", deps);
+  return runProjection(policy, entity, crypto, "pred", alreadyProjected, deps);
 }
 
 export function projectCasCore<TEntity extends EntityRecord>(
@@ -153,8 +168,9 @@ export function projectCasCore<TEntity extends EntityRecord>(
   entity: EntityRecord,
   crypto: CryptoProvider,
   deps: ProjectionDeps<TEntity>,
+  alreadyProjected = false,
 ): JsonObject {
-  return runProjection(policy, entity, crypto, "cas", deps);
+  return runProjection(policy, entity, crypto, "cas", alreadyProjected, deps);
 }
 
 export function projectRenderCore<TEntity extends EntityRecord>(
@@ -162,13 +178,5 @@ export function projectRenderCore<TEntity extends EntityRecord>(
   entity: EntityRecord,
   deps: ProjectionDeps<TEntity>,
 ): JsonObject {
-  return runProjection(policy, entity, NOOP_CRYPTO, "render", deps);
-}
-
-export function redactSecretsCore<TEntity extends EntityRecord>(
-  policy: CompiledEntityPolicy<TEntity>,
-  entity: EntityRecord,
-  deps: ProjectionDeps<TEntity>,
-): JsonObject {
-  return runProjection(policy, entity, NOOP_CRYPTO, "render", deps);
+  return runProjection(policy, entity, NOOP_CRYPTO, "render", false, deps);
 }

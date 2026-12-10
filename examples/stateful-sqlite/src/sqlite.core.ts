@@ -7,11 +7,11 @@ import {
   type TransportInvocationInput,
   type TransportInvocationResult,
   ViewSigError,
-  blake3Digest,
   encodeBase64Url,
   encodeUtf8,
+  matchesDigestPrefix,
 } from "@dyffr/contracts";
-import { matchesDigestPrefix, parseToken } from "@dyffr/viewsig";
+import { assertVisible, parseToken } from "@dyffr/viewsig";
 import type { SqliteTask } from "./sqlite.types";
 
 interface TaskRow {
@@ -22,9 +22,11 @@ interface TaskRow {
 }
 
 const SQLITE_AUTHZ = { principal: "local", scope: "sqlite" };
+const SQLITE_HMAC_KEY: Uint8Array = crypto.getRandomValues(new Uint8Array(32));
 
-export function sqliteHmac(value: string): string {
-  return `hmac:${encodeBase64Url(blake3Digest(encodeUtf8(`dyffr:sqlite:v1:${value}`), 16))}`;
+export function sqliteHmac(value: string, fieldPath?: string): string {
+  const digest = new Bun.CryptoHasher("sha256", SQLITE_HMAC_KEY).update(encodeUtf8(`dyffr:v1:${fieldPath ?? ""}\0${value}`)).digest();
+  return `hmac:${encodeBase64Url(digest.subarray(0, 16))}`;
 }
 
 export function openSqliteTasksDb(dbPath: string): Database {
@@ -111,16 +113,72 @@ async function frameTasksSnapshot(
   return { outcome: "OK", exitCode: 0, frame, renderEntities: frame.renderEntities };
 }
 
+function completeSqliteTask(
+  codec: CodecInstance<SqliteTask>,
+  ring: BaselineCache<SqliteTask>,
+  input: TransportInvocationInput,
+  conn: Database,
+): TransportInvocationResult {
+  const id = typeof input.args["id"] === "string" ? input.args["id"] : "";
+  if (id.length === 0) return { outcome: "ERROR", exitCode: 1, error: { code: "INVALID_ARGS", retryable: false, trace_id: input.traceId } };
+  const expectedScope = computeScope(PROTOCOL_VERSION, "tasks", {}, SQLITE_AUTHZ, codec.schemaHash);
+  const snapBefore = queryTasksFromDb(conn);
+  const currCas = `v${String(snapBefore.rev)}`;
+  if (input.sync.ifState !== undefined) {
+    try {
+      const tok = parseToken(input.sync.ifState);
+      if (tok.scope !== null && !matchesDigestPrefix(tok.scope, expectedScope)) throw new ViewSigError("SCOPE_MISMATCH");
+      if (tok.cas !== currCas) {
+        const div = codec.frame({
+          scope: expectedScope,
+          prev: null,
+          curr: { state: codec.hashState(PROTOCOL_VERSION, snapBefore.tasks), cas: currCas, entities: snapBefore.tasks },
+          view: { format: input.sync.format },
+        });
+        return {
+          outcome: "CONFLICT",
+          exitCode: 4,
+          frame: div,
+          error: { code: "CAS_CONFLICT", retryable: true, trace_id: input.traceId, expected: tok.cas, actual: currCas },
+        };
+      }
+      if (tok.viewSig !== null) {
+        assertVisible(codec.policy, tok.viewSig, {
+          targetKey: id,
+          inWindow: codec.checkWindow({ entities: snapBefore.tasks, viewSig: tok.viewSig, targetKey: id }) === "in",
+        });
+      }
+    } catch (err) {
+      const code = err instanceof ViewSigError ? err.code : "INVALID_TOKEN";
+      return { outcome: "CONFLICT", exitCode: 4, error: { code, retryable: code === "CAS_CONFLICT", trace_id: input.traceId } };
+    }
+  }
+  const nextRev = snapBefore.rev + 1;
+  conn.run("UPDATE tasks SET state = 'done', updatedAt = ? WHERE id = ?", [`t${String(nextRev)}`, id]);
+  conn.run("UPDATE meta SET v = ? WHERE k = 'tx_rev'", [nextRev]);
+  const snapAfter = queryTasksFromDb(conn);
+  const currState = codec.hashState(PROTOCOL_VERSION, snapAfter.tasks);
+  ring.put(PROTOCOL_VERSION, expectedScope, currState, snapAfter.tasks);
+  const frame = codec.frame({
+    scope: expectedScope,
+    prev: null,
+    curr: { state: currState, cas: `v${String(nextRev)}`, entities: snapAfter.tasks },
+    view: { format: input.sync.format },
+  });
+  return { outcome: "OK", exitCode: 0, frame, renderEntities: frame.renderEntities };
+}
+
 export async function sqliteInvoke(
   codec: CodecInstance<SqliteTask>,
   ring: BaselineCache<SqliteTask>,
   input: TransportInvocationInput,
   db?: Database,
 ): Promise<TransportInvocationResult> {
+  const conn = db ?? openSqliteTasksDb(":memory:");
+  if (input.command === "completeTask") return completeSqliteTask(codec, ring, input, conn);
   if (input.command !== "tasks") {
     return { outcome: "ERROR", exitCode: 1, error: { code: "UNKNOWN_COMMAND", retryable: false, trace_id: input.traceId } };
   }
-  const conn = db ?? openSqliteTasksDb(":memory:");
   const stateFilter = typeof input.args["state"] === "string" ? input.args["state"] : undefined;
   const canonicalFilters = stateFilter !== undefined ? { state: stateFilter } : {};
   const scope = computeScope(PROTOCOL_VERSION, "tasks", canonicalFilters, SQLITE_AUTHZ, codec.schemaHash);

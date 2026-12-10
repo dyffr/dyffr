@@ -32,7 +32,7 @@ export async function assertIdempotent<TIn extends object, TOut>(fn: (input: TIn
   return first;
 }
 
-export function assertRoundTrip<T extends object, TWire>(encode: (v: T) => TWire, decode: (w: TWire) => T, value: T): void {
-  const frozen = deepFreeze(value);
+export function assertRoundTrip<T, TWire>(encode: (v: T) => TWire, decode: (w: TWire) => T, value: T): void {
+  const frozen = typeof value === "object" && value !== null ? deepFreeze(value) : value;
   expect(decode(encode(frozen))).toStrictEqual(frozen);
 }

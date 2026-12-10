@@ -5,6 +5,7 @@
   "sideEffects": false,
   "files": ["dist"],
   "dependencies": {
+    "@dyffr/codec": "workspace:*",
     "@dyffr/contracts": "workspace:*",
     "@dyffr/store": "workspace:*"
   },

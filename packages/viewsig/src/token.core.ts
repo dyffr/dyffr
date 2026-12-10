@@ -1,5 +1,6 @@
-import { type ParsedToken, type ViewSig, ViewSigError, matchesDigestPrefix } from "@dyffr/contracts";
-import type { DigestPrefixMatch } from "./token.types";
+import { type ParsedToken, type ViewSig, ViewSigError } from "@dyffr/contracts";
+
+const B64_TAG_RE: RegExp = /^[A-Za-z0-9_-]+$/;
 
 const ESCAPE_MAP: Readonly<Record<string, string>> = {
   "%": "%25",
@@ -9,8 +10,7 @@ const ESCAPE_MAP: Readonly<Record<string, string>> = {
   ",": "%2C",
   " ": "%20",
 };
-const DIGEST_RE = /^[A-Za-z0-9_-]{8,22}$/;
-const B64_TAG_RE = /^[A-Za-z0-9_-]+$/;
+const DIGEST_RE = /^([A-Za-z0-9_-]{8}|[A-Za-z0-9_-]{22})$/;
 const HOP_RE = /^(0|[1-9][0-9]*)$/;
 const UNESCAPED_PERCENT_RE = /%(?![0-9a-fA-F]{2})/;
 
@@ -79,7 +79,13 @@ function parseTokenPrefix(left: string): { readonly scope: string | null; readon
 }
 
 export function percentEncodeTokenPartCore(value: string): string {
-  return value.replace(/[%:/~, ]/g, (ch) => ESCAPE_MAP[ch] ?? ch);
+  let out = "";
+  for (let i = 0; i < value.length; i++) {
+    const ch = value.charAt(i);
+    const code = value.charCodeAt(i);
+    out += ESCAPE_MAP[ch] ?? (code < 0x20 || code === 0x7f ? `%${code.toString(16).toUpperCase().padStart(2, "0")}` : ch);
+  }
+  return out;
 }
 
 export function percentDecodeTokenPartCore(value: string): string {
@@ -91,22 +97,6 @@ export function percentDecodeTokenPartCore(value: string): string {
   } catch {
     throw new ViewSigError("INVALID_TOKEN", "Invalid UTF-8 percent escape");
   }
-}
-
-export function matchesDigestPrefixCore(fullOrPrefix: string, candidate: string): boolean {
-  return matchesDigestPrefix(fullOrPrefix, candidate);
-}
-
-export function resolveDigestPrefixCore(candidates: readonly string[], fullOrPrefix: string): DigestPrefixMatch {
-  if (candidates.includes(fullOrPrefix)) return { status: "hit", value: fullOrPrefix };
-  const hits: string[] = [];
-  for (const candidate of candidates) {
-    if (matchesDigestPrefixCore(fullOrPrefix, candidate)) hits.push(candidate);
-  }
-  if (hits.length === 0) return { status: "miss" };
-  const first = hits[0];
-  if (hits.length === 1 && first !== undefined) return { status: "hit", value: first };
-  return { status: "ambiguous" };
 }
 
 export function parseViewSigCore(raw: string): ViewSig {

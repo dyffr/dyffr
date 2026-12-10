@@ -38,6 +38,9 @@ function readNumberToken(expr: string, start: number): { readonly token: CelToke
     if (!/[0-9]/.test(ch)) break;
     i++;
   }
+  if (expr.charAt(i - 1) === ".") {
+    throw new GateError("INVALID_CEL", `Malformed number literal "${expr.slice(start, i)}"`);
+  }
   return { token: { kind: "num", value: expr.slice(start, i) }, next: i };
 }
 

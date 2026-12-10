@@ -1,5 +1,5 @@
 import { extname, relative } from "node:path";
-import { CODE_EXTS, type GateIssue, isProductSrc } from "./types";
+import { CODE_EXTS, type GateIssue, PURE_PACKAGE_DIRS, isProductSrc } from "./types";
 
 type SrcRole = "index" | "types" | "wire" | "core";
 
@@ -9,6 +9,11 @@ export function classifySrcRole(relPath: string): SrcRole | null {
   if (relPath.endsWith(".wire.ts")) return "wire";
   if (relPath.endsWith(".core.ts")) return "core";
   return null;
+}
+
+function samePackage(fromRel: string, targetRel: string): boolean {
+  const pkgOf = (p: string): string => p.split("/").slice(0, 2).join("/");
+  return pkgOf(fromRel) === pkgOf(targetRel);
 }
 
 function pushLayerIssue(file: string, rule: string, message: string, issues: GateIssue[]): void {
@@ -21,8 +26,11 @@ function validatePair(fromFile: string, role: SrcRole, target: string, targetRol
       if (targetRole !== "types") pushLayerIssue(fromFile, "layer-boundary", `*.types.ts cannot import '${target}'`, issues);
       return;
     case "core":
-      if (targetRole !== "types")
-        pushLayerIssue(fromFile, "core-isolation", `*.core.ts cannot import '${target}' (only *.types.ts allowed)`, issues);
+      if (targetRole !== "types") {
+        const targetIsPureCore = targetRole === "core" && samePackage(fromFile, target) && !inPurePackage(fromFile);
+        if (!targetIsPureCore)
+          pushLayerIssue(fromFile, "core-isolation", `*.core.ts cannot import '${target}' (only *.types.ts allowed)`, issues);
+      }
       return;
     case "wire":
       if (targetRole === "index") pushLayerIssue(fromFile, "layer-boundary", `*.wire.ts cannot import '${target}'`, issues);
@@ -31,6 +39,11 @@ function validatePair(fromFile: string, role: SrcRole, target: string, targetRol
       if (targetRole === "core")
         pushLayerIssue(fromFile, "layer-boundary", `src/index.ts cannot import '${target}' directly; expose via *.wire.ts`, issues);
   }
+}
+
+function inPurePackage(relPath: string): boolean {
+  const pkgDir = relPath.split("/")[1];
+  return pkgDir !== undefined && PURE_PACKAGE_DIRS.has(pkgDir);
 }
 
 function checkRoleEdges(relPath: string, role: SrcRole, targets: ReadonlySet<string> | undefined, issues: GateIssue[]): void {

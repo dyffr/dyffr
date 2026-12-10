@@ -8,6 +8,7 @@ import {
   WIRE_PREFIX_CHARS,
   blake3Digest,
   compareUtf8,
+  concatBytes,
   encodeBase64Url,
   encodeUtf8,
   toHex,
@@ -29,18 +30,6 @@ interface IndexedEntry {
 function hashDigestPrefix(data: Uint8Array, hasher?: Blake3Hasher): string {
   const bytes = hasher ? hasher(data) : blake3Digest(data, 16);
   return encodeBase64Url(bytes).slice(0, WIRE_PREFIX_CHARS);
-}
-
-function concatBytes(parts: readonly Uint8Array[]): Uint8Array {
-  let total = 0;
-  for (const part of parts) total += part.length;
-  const out = new Uint8Array(total);
-  let pos = 0;
-  for (const part of parts) {
-    out.set(part, pos);
-    pos += part.length;
-  }
-  return out;
 }
 
 function hashLeaf(protocolVer: ProtocolVersion, key: string, entity: JsonObject, encodeCbor: EncodeCborFn, hasher?: Blake3Hasher): string {
@@ -76,12 +65,18 @@ function buildRadixNode(prefix: string, entries: readonly IndexedEntry[], encode
     };
   }
   const buckets: IndexedEntry[][] = Array.from({ length: 16 }, () => []);
+  const terminal: IndexedEntry[] = [];
   for (const entry of entries) {
-    const nib = Number.parseInt(entry.hexPath.charAt(prefix.length) || "0", 16);
+    if (entry.hexPath.length <= prefix.length) {
+      terminal.push(entry);
+      continue;
+    }
+    const nib = Number.parseInt(entry.hexPath.charAt(prefix.length), 16);
     buckets[nib]?.push(entry);
   }
   const children: (Radix16Node | null)[] = [];
   const childPairs: (readonly [number, string])[] = [];
+  const terminalHashes = terminal.map((t) => t.leafHash);
   for (let i = 0; i < 16; i++) {
     const bucket = buckets[i] ?? [];
     if (bucket.length === 0) {
@@ -92,13 +87,13 @@ function buildRadixNode(prefix: string, entries: readonly IndexedEntry[], encode
     children.push(child);
     childPairs.push([i, child.hash]);
   }
-  const nodeHash = hashDigestPrefix(concatBytes([encodeUtf8("dyffr:merkle:v1:node:"), encodeCbor([prefix, childPairs])]), hasher);
-  return { prefix, hash: nodeHash, count: entries.length, children };
+  const payload = terminalHashes.length > 0 ? [prefix, childPairs, terminalHashes] : [prefix, childPairs];
+  const nodeHash = hashDigestPrefix(concatBytes([encodeUtf8("dyffr:merkle:v1:node:"), encodeCbor(payload)]), hasher);
+  return { prefix, hash: nodeHash, count: entries.length, children, entities: terminal.map((t) => t.entity) };
 }
 
 function collectNodeEntities(node: Radix16Node): readonly JsonObject[] {
-  if (node.entities !== undefined) return node.entities;
-  const out: JsonObject[] = [];
+  const out: JsonObject[] = node.entities !== undefined ? [...node.entities] : [];
   for (const child of node.children) {
     if (child !== null) out.push(...collectNodeEntities(child));
   }
@@ -140,7 +135,7 @@ export function buildMerkleTrieCore(
   }
   const sorted = entries.toSorted((a, b) => compareUtf8(a.key, b.key));
   const head = buildRadixNode("", sorted, encodeCbor, hasher);
-  return { root: head.hash, count: head.count, head, keyField };
+  return { protocolVer, root: head.hash, count: head.count, head, keyField };
 }
 
 export function computeAttestationCore(
@@ -168,7 +163,7 @@ export function extractRepairSubtreeCore(
   const hexPrefix = toHex(encodeUtf8(prefix));
   let curr: Radix16Node | null = trie.head;
   for (const ch of hexPrefix) {
-    if (curr === null || curr.entities !== undefined) break;
+    if (curr === null || curr.children.every((c) => c === null)) break;
     curr = curr.children[Number.parseInt(ch, 16)] ?? null;
   }
   const candidates = curr !== null ? collectNodeEntities(curr) : [];
@@ -176,6 +171,6 @@ export function extractRepairSubtreeCore(
     const k = e[trie.keyField];
     return typeof k === "string" && k.startsWith(prefix);
   });
-  const attestation = computeAttestationCore(1, entities, trie.keyField, null, encodeCbor, hasher);
+  const attestation = computeAttestationCore(trie.protocolVer, entities, trie.keyField, null, encodeCbor, hasher);
   return { prefix, entities, attestation };
 }

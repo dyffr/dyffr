@@ -1,19 +1,6 @@
-import {
-  type BaselineEntry,
-  type BaselineStore,
-  type ProtocolVersion,
-  type ScopeMetadata,
-  WIRE_PREFIX_CHARS,
-  findUniquePrefixHit,
-} from "@dyffr/contracts";
+import { type BaselineStore, type BinBaselineDeps, type ProtocolVersion, WIRE_PREFIX_CHARS, findUniquePrefixHit } from "@dyffr/contracts";
 import { S3Client } from "bun";
 import type { S3ClientAdapter, S3StoreOptions } from "./s3.types";
-
-interface S3StoreDeps {
-  readonly encodeBin: (entry: BaselineEntry) => Uint8Array;
-  readonly decodeBin: (bytes: Uint8Array, scope: string, expectedStateOrPrefix?: string) => BaselineEntry;
-  readonly parseScopeMeta: (text: string) => ScopeMetadata | null;
-}
 
 function defaultS3Adapter(options: S3StoreOptions): S3ClientAdapter {
   const client = new S3Client({
@@ -85,7 +72,7 @@ async function resolveS3State(
   return stateHit === "miss" || stateHit === "ambiguous" ? null : stateHit;
 }
 
-export function createS3StoreCore(options: S3StoreOptions, deps: S3StoreDeps): BaselineStore {
+export function createS3StoreCore(options: S3StoreOptions, deps: BinBaselineDeps): BaselineStore {
   const client = options.client ?? defaultS3Adapter(options);
   const prefix = options.prefix ?? "";
   return {
@@ -97,12 +84,7 @@ export function createS3StoreCore(options: S3StoreOptions, deps: S3StoreDeps): B
       const key = buildS3ObjectKeyCore(prefix, ver, scope, `${state}.bin`);
       const bytes = await client.getBytes(key);
       if (bytes === null) return null;
-      try {
-        return deps.decodeBin(bytes, scope, state);
-      } catch {
-        await client.del(key);
-        return null;
-      }
+      return deps.decodeVerified(bytes, scope, state, () => client.del(key));
     },
     putBaseline: async (entry) => {
       const key = buildS3ObjectKeyCore(prefix, entry.protocolVer, entry.scope, `${entry.stateDigest}.bin`);

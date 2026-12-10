@@ -6,6 +6,10 @@ function rawJsonParse(text: string): JsonValue {
   return JSON.parse(text);
 }
 
+export function isForbiddenKeyCore(key: string): boolean {
+  return FORBIDDEN_KEYS.has(key);
+}
+
 export function isJsonArrayCore(value: JsonValue): value is readonly JsonValue[] {
   return Array.isArray(value);
 }

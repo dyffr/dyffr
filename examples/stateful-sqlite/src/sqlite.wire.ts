@@ -32,6 +32,19 @@ export function createStatefulSqliteApp(dbPath = ":memory:"): TransportApp {
         requireOpId: false,
         argKeys: ["state"],
       },
+      {
+        name: "completeTask",
+        kind: "mutate",
+        inputSchema: {
+          type: "object",
+          properties: {
+            id: { type: "string" },
+          },
+          required: ["id"],
+        },
+        requireOpId: false,
+        argKeys: ["id"],
+      },
     ],
     invoke: (input: TransportInvocationInput): Promise<TransportInvocationResult> => sqliteInvoke(codec, ring, input, db),
   };

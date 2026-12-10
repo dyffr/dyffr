@@ -1,8 +1,10 @@
 import {
   constants,
+  chmodSync,
   closeSync,
   existsSync,
   fsyncSync,
+  futimesSync,
   mkdirSync,
   openSync,
   readFileSync,
@@ -10,7 +12,6 @@ import {
   renameSync,
   statSync,
   unlinkSync,
-  utimesSync,
   writeSync,
 } from "node:fs";
 import { homedir } from "node:os";
@@ -25,6 +26,7 @@ import {
   type ScopeMetadata,
   type StoreBundle,
   StoreError,
+  assertSafeId,
   encodeUtf8,
   findUniquePrefixHit,
   isJsonArray,
@@ -36,20 +38,17 @@ import type { FileLockHandle, FsStoreOptions } from "./store.types";
 interface FsStoreDeps {
   readonly encodeBin: (entry: BaselineEntry) => Uint8Array;
   readonly decodeBin: (bytes: Uint8Array, scope: string, expectedStateOrPrefix?: string) => BaselineEntry;
+  readonly decodeVerified: (
+    bytes: Uint8Array,
+    scope: string,
+    state: string,
+    onCorrupt: () => Promise<void> | void,
+  ) => Promise<BaselineEntry | null>;
   readonly encodeIntent: (record: IntentRecord) => Uint8Array;
   readonly decodeIntent: (bytes: Uint8Array) => IntentRecord;
   readonly createCrypto: (binName: string, stateHome?: string) => StoreBundle["crypto"];
   readonly tryLock: (lockPath: string) => FileLockHandle | null;
   readonly unlock: (handle: FileLockHandle) => void;
-}
-
-const SAFE_SEGMENT_RE = /^[A-Za-z0-9._-]+$/;
-
-function assertSafeId(value: string, label: string): string {
-  if (!SAFE_SEGMENT_RE.test(value) || value === "." || value === "..") {
-    throw new StoreError("IO_ERROR", `Unsafe ${label} path component "${value}"`);
-  }
-  return value;
 }
 
 function writeAtomic(targetPath: string, bytes: Uint8Array): void {
@@ -62,6 +61,7 @@ function writeAtomic(targetPath: string, bytes: Uint8Array): void {
   } finally {
     closeSync(fd);
   }
+  chmodSync(tmpPath, 0o600);
   renameSync(tmpPath, targetPath);
 }
 
@@ -75,9 +75,11 @@ function writeExclusive(targetPath: string, bytes: Uint8Array): boolean {
     } finally {
       closeSync(fd);
     }
+    chmodSync(targetPath, 0o600);
     return true;
   } catch {
-    return false;
+    if (existsSync(targetPath)) return false;
+    throw new StoreError("IO_ERROR", `Failed exclusive write to "${targetPath}"`);
   }
 }
 
@@ -156,35 +158,52 @@ export function resolveCacheRootCore(binName: string, cacheDir?: string): string
   return join(base, assertSafeId(binName, "binName"), "dyffr");
 }
 
-function createBaselinesStore(root: string, deps: FsStoreDeps): BaselineStore {
+function readStems(scopePath: string): readonly string[] {
+  try {
+    return readdirSync(scopePath)
+      .filter((f) => f.endsWith(".bin"))
+      .map((f) => f.slice(0, -4));
+  } catch {
+    return [];
+  }
+}
+
+function createBaselinesStore(root: string, options: FsStoreOptions, deps: FsStoreDeps): BaselineStore {
   const statesDir = join(root, "states");
   const resolveScopeDir = (ver: ProtocolVersion, scopeOrPrefix: string): string | null => {
     const verDir = join(statesDir, String(ver));
     const hit = findUniquePrefixHit(listDirNames(verDir), scopeOrPrefix);
     return hit === "miss" || hit === "ambiguous" ? null : hit;
   };
+  const runSweep = (maxBytes: number, ttlMs: number): number => {
+    const lock = deps.tryLock(join(root, ".sweep.lock"));
+    if (lock === null) return 0;
+    try {
+      return sweepBinFiles(statesDir, maxBytes, ttlMs);
+    } finally {
+      deps.unlock(lock);
+    }
+  };
   return {
     getBaseline: async (ver, scopeOrPrefix, stateOrPrefix) => {
       const scope = resolveScopeDir(ver, scopeOrPrefix);
       if (scope === null) return null;
       const scopePath = join(statesDir, String(ver), scope);
-      const stems = readdirSync(scopePath)
-        .filter((f) => f.endsWith(".bin"))
-        .map((f) => f.slice(0, -4));
-      const stateHit = findUniquePrefixHit(stems, stateOrPrefix);
+      const stateHit = findUniquePrefixHit(readStems(scopePath), stateOrPrefix);
       if (stateHit === "miss" || stateHit === "ambiguous") return null;
       const binPath = join(scopePath, `${stateHit}.bin`);
       try {
-        const entry = deps.decodeBin(readFileSync(binPath), scope, stateHit);
-        const now = new Date();
-        utimesSync(binPath, now, now);
-        return entry;
-      } catch {
+        const fd = openSync(binPath, constants.O_RDONLY);
+        let bytes: Uint8Array;
         try {
-          unlinkSync(binPath);
-        } catch {
-          return null;
+          bytes = readFileSync(fd);
+          const now = new Date();
+          futimesSync(fd, now, now);
+        } finally {
+          closeSync(fd);
         }
+        return await deps.decodeVerified(bytes, scope, stateHit, () => unlinkSync(binPath));
+      } catch {
         return null;
       }
     },
@@ -192,6 +211,9 @@ function createBaselinesStore(root: string, deps: FsStoreDeps): BaselineStore {
       const scope = assertSafeId(entry.scope, "scope");
       const state = assertSafeId(entry.stateDigest, "stateDigest");
       writeAtomic(join(statesDir, String(entry.protocolVer), scope, `${state}.bin`), deps.encodeBin(entry));
+      if (options.maxBytes !== undefined || options.ttlMs !== undefined) {
+        runSweep(options.maxBytes ?? Number.MAX_SAFE_INTEGER, options.ttlMs ?? 0);
+      }
     },
     getScopeMeta: async (ver, scopeOrPrefix) => {
       const scope = resolveScopeDir(ver, scopeOrPrefix);
@@ -203,15 +225,7 @@ function createBaselinesStore(root: string, deps: FsStoreDeps): BaselineStore {
       const safeScope = assertSafeId(scope, "scope");
       writeAtomic(join(statesDir, String(ver), safeScope, "scope.json"), encodeUtf8(JSON.stringify(meta)));
     },
-    sweep: async (maxBytes, ttlMs) => {
-      const lock = deps.tryLock(join(root, ".sweep.lock"));
-      if (lock === null) return 0;
-      try {
-        return sweepBinFiles(statesDir, maxBytes, ttlMs);
-      } finally {
-        deps.unlock(lock);
-      }
-    },
+    sweep: async (maxBytes, ttlMs) => runSweep(maxBytes, ttlMs),
   };
 }
 
@@ -222,7 +236,16 @@ function createIntentsStore(root: string, deps: FsStoreDeps): IntentStore {
     getIntent: async (ver, scope, opId) => {
       const target = intentPath(ver, scope, opId);
       if (!existsSync(target)) return null;
-      return deps.decodeIntent(readFileSync(target));
+      try {
+        return deps.decodeIntent(readFileSync(target));
+      } catch {
+        try {
+          unlinkSync(target);
+        } catch {
+          return null;
+        }
+        return null;
+      }
     },
     putIntentPending: async (record) =>
       writeExclusive(intentPath(record.protocolVer, record.scope, record.opId), deps.encodeIntent(record)),
@@ -239,8 +262,9 @@ function createIntentsStore(root: string, deps: FsStoreDeps): IntentStore {
 export function createFsStoreCore(options: FsStoreOptions, deps: FsStoreDeps): StoreBundle {
   const root = resolveCacheRootCore(options.binName, options.cacheDir);
   mkdirSync(root, { recursive: true, mode: 0o700 });
+  chmodSync(root, 0o700);
   return {
-    baselines: createBaselinesStore(root, deps),
+    baselines: createBaselinesStore(root, options, deps),
     intents: createIntentsStore(root, deps),
     crypto: options.crypto ?? deps.createCrypto(options.binName, options.stateDir),
   };

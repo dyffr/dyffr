@@ -12,8 +12,9 @@ import {
   type ProtocolVersion,
   type ViewSig,
   compareUtf8,
+  matchesDigestPrefix,
 } from "@dyffr/contracts";
-import { decodeFieldsTag, encodeFieldsTag, matchesDigestPrefix } from "@dyffr/viewsig";
+import { decodeFieldsTag, encodeFieldsTag } from "@dyffr/viewsig";
 import type {
   CodecInstance,
   CodecOptions,
@@ -29,8 +30,18 @@ import type { OrderedItem } from "./slicer.types";
 interface FramerDeps<TEntity extends EntityRecord> extends FrameSharedDeps {
   readonly computeSchemaHash: () => string;
   readonly computeStateDigest: (ver: ProtocolVersion, canonicalEntities: readonly JsonValue[]) => string;
-  readonly projectSync: (policy: CompiledEntityPolicy<TEntity>, entity: EntityRecord, crypto: CryptoProvider) => JsonObject;
-  readonly projectPred: (policy: CompiledEntityPolicy<TEntity>, entity: EntityRecord, crypto: CryptoProvider) => JsonObject;
+  readonly projectSync: (
+    policy: CompiledEntityPolicy<TEntity>,
+    entity: EntityRecord,
+    crypto: CryptoProvider,
+    alreadyProjected?: boolean,
+  ) => JsonObject;
+  readonly projectPred: (
+    policy: CompiledEntityPolicy<TEntity>,
+    entity: EntityRecord,
+    crypto: CryptoProvider,
+    alreadyProjected?: boolean,
+  ) => JsonObject;
   readonly projectRender: (policy: CompiledEntityPolicy<TEntity>, entity: EntityRecord) => JsonObject;
   readonly classifyPath: (policy: CompiledEntityPolicy<TEntity>, path: string) => FieldClass;
   readonly formatPlanLine: (precond: PrecondStatus, cas: string | null) => string;
@@ -44,6 +55,11 @@ interface FramerDeps<TEntity extends EntityRecord> extends FrameSharedDeps {
   ) => number;
   readonly sortOrderedItems: (items: readonly OrderedItem<EntityRecord>[]) => readonly OrderedItem<EntityRecord>[];
   readonly extractEntityKey: (policy: CompiledEntityPolicy<TEntity>, entity: EntityRecord) => string;
+  readonly checkWindowMembership: (
+    sorted: readonly OrderedItem<EntityRecord>[],
+    viewSig: ViewSig | null,
+    targetKey: string,
+  ) => "in" | "hidden" | "missing_bound";
   readonly emitSnapshot: (
     input: FrameInput<TEntity>,
     currOrdered: readonly OrderedItem<EntityRecord>[],
@@ -78,19 +94,21 @@ function buildOrdered<TEntity extends EntityRecord>(
   entities: readonly EntityRecord[],
   fields: readonly string[] | undefined,
   priority: EntityPriority<TEntity> | undefined,
+  alreadyProjected: boolean,
   typedLookup?: ReadonlyMap<string, TEntity>,
 ): readonly OrderedItem<EntityRecord>[] {
   const items: OrderedItem<EntityRecord>[] = [];
   const staticPriority = typeof priority === "function" ? undefined : priority;
   for (const raw of entities) {
     const key = ctx.deps.extractEntityKey(ctx.policy, raw);
-    const sync = ctx.deps.projectSync(ctx.policy, raw, ctx.options.crypto);
+    const sync = ctx.deps.projectSync(ctx.policy, raw, ctx.options.crypto, alreadyProjected);
     const render = ctx.deps.projectRender(ctx.policy, raw);
-    const base = fields !== undefined && fields.length > 0 ? ctx.deps.projectPred(ctx.policy, raw, ctx.options.crypto) : sync;
+    const base =
+      fields !== undefined && fields.length > 0 ? ctx.deps.projectPred(ctx.policy, raw, ctx.options.crypto, alreadyProjected) : sync;
     const selected = ctx.deps.selectFieldsOnEntity(ctx.policy.keyField, base, fields);
     const typedEntity = typedLookup?.get(key);
     const rank =
-      typedEntity !== undefined && typeof priority === "function"
+      typeof priority === "function" && typedEntity !== undefined
         ? priority(typedEntity)
         : ctx.deps.resolvePriority(raw, sync, key, staticPriority, ctx.policy.priorityRanks);
     items.push({ key, priority: rank, raw, sync, render, selected });
@@ -115,7 +133,7 @@ function computeFieldsTagInfo<TEntity extends EntityRecord>(
   if (fields === undefined || fields.length === 0) return { tag: undefined, entry: undefined };
   const tag = encodeFieldsTag(ctx.policy.knownPaths, fields, ctx.policy.isClosedSchema, ctx.options.hasher);
   if (!tag.startsWith("d")) return { tag, entry: undefined };
-  if (registry !== undefined && typeof registry !== "function") registry.register(fields);
+  if (registry !== undefined && typeof registry !== "function") registry.register(fields, ctx.options.hasher);
   return { tag, entry: [tag.slice(1), [...fields].toSorted(compareUtf8)] };
 }
 
@@ -131,7 +149,7 @@ function hashCodecStateCore<TEntity extends EntityRecord>(
   protocolVer: ProtocolVersion,
   entities: readonly TEntity[],
 ): string {
-  const ordered = buildOrdered(ctx, entities, undefined, undefined, indexCurrEntities(ctx, entities));
+  const ordered = buildOrdered(ctx, entities, undefined, undefined, false, indexCurrEntities(ctx, entities));
   return ctx.deps.computeStateDigest(
     protocolVer,
     ordered.map((item) => item.sync),
@@ -154,19 +172,26 @@ function tryFrameUnchangedCore<TEntity extends EntityRecord>(
 
 function frameEntitiesCore<TEntity extends EntityRecord>(ctx: CodecCoreContext<TEntity>, input: FrameInput<TEntity>): FrameResult {
   const typedMap = indexCurrEntities(ctx, input.curr.entities);
-  const currOrdered = buildOrdered(ctx, input.curr.entities, input.view.fields, input.view.priority, typedMap);
+  const currOrdered = buildOrdered(
+    ctx,
+    input.curr.entities,
+    input.view.fields,
+    input.view.priority,
+    input.curr.alreadyProjected ?? false,
+    typedMap,
+  );
   const { tag, entry } = computeFieldsTagInfo(ctx, input.view.fields, input.view.fieldsRegistry ?? ctx.options.fieldsRegistry);
   const prevFields = ctx.deps.resolvePrevFields(input);
   if (prevFields === null || input.prev === null) return ctx.deps.emitSnapshot(input, currOrdered, tag, entry);
-  const prevOrdered = buildOrdered(ctx, input.prev.entities, prevFields, input.view.priority, typedMap);
+  const prevOrdered = buildOrdered(ctx, input.prev.entities, prevFields, input.view.priority, input.prev.alreadyProjected ?? false);
   return ctx.deps.emitDelta(input, prevOrdered, currOrdered, tag, entry);
 }
 
 function framePlanEntitiesCore<TEntity extends EntityRecord>(ctx: CodecCoreContext<TEntity>, input: FramePlanInput<TEntity>): FrameResult {
   const fields = input.view?.fields;
   const priority = input.view?.priority;
-  const prevOrdered = buildOrdered(ctx, input.curr, fields, priority, indexCurrEntities(ctx, input.curr));
-  const nextOrdered = buildOrdered(ctx, input.next, fields, priority, indexCurrEntities(ctx, input.next));
+  const prevOrdered = buildOrdered(ctx, input.curr, fields, priority, false, indexCurrEntities(ctx, input.curr));
+  const nextOrdered = buildOrdered(ctx, input.next, fields, priority, false, indexCurrEntities(ctx, input.next));
   const rawOps = ctx.deps.computeEntityDiffs(
     prevOrdered.map((p) => p.selected),
     nextOrdered.map((n) => n.selected),
@@ -197,9 +222,17 @@ function sliceEntitiesCore<TEntity extends EntityRecord>(
     input.viewSig?.fieldsTag !== undefined
       ? (decodeFieldsTag(ctx.policy.knownPaths, input.viewSig.fieldsTag, input.fieldsRegistry ?? ctx.options.fieldsRegistry) ?? undefined)
       : undefined;
-  const ordered = buildOrdered(ctx, input.entities, fields, input.priority);
+  const ordered = buildOrdered(ctx, input.entities, fields, input.priority, input.alreadyProjected ?? false);
   const after = ctx.deps.sliceAfterKey(ordered, input.viewSig?.afterKey);
   return ctx.deps.sliceToCutKey(after, input.viewSig?.cutKey).map((item) => item.selected);
+}
+
+function checkWindowCore<TEntity extends EntityRecord>(
+  ctx: CodecCoreContext<TEntity>,
+  input: SliceInput<TEntity> & { readonly targetKey: string },
+): "in" | "hidden" | "missing_bound" {
+  const ordered = buildOrdered(ctx, input.entities, undefined, input.priority, input.alreadyProjected ?? false);
+  return ctx.deps.checkWindowMembership(ordered, input.viewSig, input.targetKey);
 }
 
 export function createCodecCore<TEntity extends EntityRecord>(
@@ -218,5 +251,6 @@ export function createCodecCore<TEntity extends EntityRecord>(
     frame: (input) => frameEntitiesCore(ctx, input),
     framePlan: (input) => framePlanEntitiesCore(ctx, input),
     slice: (input) => sliceEntitiesCore(ctx, input),
+    checkWindow: (input) => checkWindowCore(ctx, input),
   };
 }

@@ -1,3 +1,4 @@
+import { projectPred } from "@dyffr/codec";
 import type { EntityRecord, JsonObject } from "@dyffr/contracts";
 import { releaseFlock, tryAcquireFlock } from "@dyffr/store";
 import { tokenizeCel } from "./cel-lex.wire";
@@ -20,6 +21,7 @@ export function waitForGate<TEntity extends EntityRecord>(
   return waitForGateCore(input, config, {
     parseCel: parseCelSubset,
     evalCel: evaluateCelSubset,
+    projectPred,
     tryLock: tryAcquireFlock,
     unlock: releaseFlock,
   });

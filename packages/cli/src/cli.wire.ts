@@ -1,14 +1,22 @@
-import type { ExitCode, JsonObject, TransportApp, TransportErrorPayload, TransportProgressEvent } from "@dyffr/contracts";
+import {
+  DyffrDomainError,
+  type ExitCode,
+  type JsonObject,
+  type TransportApp,
+  type TransportErrorPayload,
+  type TransportProgressEvent,
+} from "@dyffr/contracts";
 import {
   isStdoutTtyCore,
   resolveProgressFdCore,
   writePrimaryFrameCore,
   writeProgressHeartbeatCore,
   writeStderrErrorCore,
+  writeStderrTraceCore,
 } from "./channel.core";
 import { serveCliCore } from "./cli.core";
-import { type CliChannelOptions, CliFlagError, type ParsedCliInvocation, type ServeCliOptions } from "./cli.types";
-import { parseCliArgsCore } from "./flags.core";
+import type { CliChannelOptions, ParsedCliInvocation, ServeCliOptions } from "./cli.types";
+import { formatCliHelpCore, parseCliArgsCore } from "./flags.core";
 import { renderHumanTableCore } from "./render.core";
 
 export function resolveProgressFd(rawFd?: number): number | null {
@@ -43,16 +51,22 @@ export async function serveCli(app: TransportApp, options?: ServeCliOptions): Pr
       resolveProgressFd: resolveProgressFdCore,
       writePrimaryFrame: writePrimaryFrameCore,
       writeStderrError: writeStderrErrorCore,
+      writeStderrTrace: writeStderrTraceCore,
       writeProgressHeartbeat: writeProgressHeartbeatCore,
       renderHumanTable: renderHumanTableCore,
+      formatHelp: formatCliHelpCore,
     });
   } catch (error) {
-    if (error instanceof CliFlagError) {
+    if (error instanceof DyffrDomainError) {
       writeStderrError({
         code: error.code,
         retryable: error.retryable,
+        retry_after_ms: error.details.retryAfterMs,
         trace_id: crypto.randomUUID(),
-        hint: error.details.hint,
+        hint: error.details.hint ?? error.message,
+        expected: error.details.expected,
+        actual: error.details.actual,
+        op_id: error.details.opId,
       });
       return 1;
     }

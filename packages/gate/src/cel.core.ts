@@ -1,4 +1,4 @@
-import { type JsonObject, type JsonValue, isJsonArray, isJsonObject } from "@dyffr/contracts";
+import { type JsonObject, type JsonValue, isJsonArray, isJsonObject, jsonValuesEqual } from "@dyffr/contracts";
 import type { CelToken } from "./cel-lex.types";
 import { type CelAstNode, GateError } from "./gate.types";
 
@@ -160,8 +160,8 @@ function evalBinary(op: BinaryOp, left: CelAstNode, right: CelAstNode, ctx: Json
   if (op === "||") return Boolean(evalNode(left, ctx, state)) || Boolean(evalNode(right, ctx, state));
   const lv = evalNode(left, ctx, state);
   const rv = evalNode(right, ctx, state);
-  if (op === "==") return lv === rv;
-  if (op === "!=") return lv !== rv;
+  if (op === "==") return jsonValuesEqual(lv, rv);
+  if (op === "!=") return !jsonValuesEqual(lv, rv);
   if (isOrderedOp(op)) return compareOrdered(op, lv, rv);
   return false;
 }
@@ -211,8 +211,12 @@ function evalMember(node: { readonly target: CelAstNode; readonly property: stri
 }
 
 function evalUnaryOp(op: "!" | "-", val: JsonValue): JsonValue {
-  if (op === "!") return !val;
-  return typeof val === "number" ? -val : 0;
+  if (op === "!") {
+    if (typeof val !== "boolean") throw new GateError("INVALID_CEL", `Unary "!" requires boolean, got ${typeof val}`);
+    return !val;
+  }
+  if (typeof val !== "number") throw new GateError("INVALID_CEL", `Unary "-" requires number, got ${typeof val}`);
+  return -val;
 }
 
 function evalNode(node: CelAstNode, ctx: JsonObject, state: EvalState): JsonValue {

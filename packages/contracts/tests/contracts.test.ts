@@ -1,40 +1,29 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
+import { assertRoundTrip } from "../../../scripts/test-invariants";
 import {
   DyffrDomainError,
   type JsonValue,
-  UnimplementedError,
   ViewSigError,
   blake3Digest,
   bytesEqual,
   decodeBase64Url,
+  decodeCbor,
   decodeUtf8,
   encodeBase64Url,
+  encodeCbor,
   encodeUtf8,
   fromHex,
   isJsonArray,
   isJsonObject,
+  normalizeDotPath,
+  parseDurationMs,
   parseJsonValue,
   sanitizeJsonValue,
   toHex,
+  validateAxisRequest,
 } from "../src/index";
-
-function deepFreeze<T>(value: T): T {
-  if (typeof value !== "object" || value === null) return value;
-  for (const key in value) {
-    if (!Object.hasOwn(value, key)) continue;
-    const child = value[key];
-    if (typeof child === "object" && child !== null) deepFreeze(child);
-  }
-  Object.freeze(value);
-  return value;
-}
-
-function assertRoundTrip<T, TWire>(encode: (v: T) => TWire, decode: (w: TWire) => T, value: T): void {
-  const frozen = deepFreeze(value);
-  expect(decode(encode(frozen))).toStrictEqual(frozen);
-}
 
 function assertBase64UrlVector(item: JsonValue): void {
   if (!isJsonObject(item)) return;
@@ -58,10 +47,6 @@ describe("@dyffr/contracts primitives", () => {
     expect(domainErr.code).toBe("CAS_CONFLICT");
     expect(domainErr.retryable).toBe(true);
     expect(domainErr.details.expected).toBe("v1");
-
-    const stubErr = new UnimplementedError("op");
-    expect(stubErr instanceof Error).toBe(true);
-    expect(stubErr.operation).toBe("op");
   });
 
   test("base64url and hex vectors from core-v1.json", () => {
@@ -104,5 +89,24 @@ describe("@dyffr/contracts primitives", () => {
     expect(bytesEqual(h1, h2)).toBe(true);
     big[2500] = (big[2500] ?? 0) ^ 1;
     expect(bytesEqual(h1, blake3Digest(big, 16))).toBe(false);
+  });
+
+  test("cbor subnormal float16, negative int bounds, and shared helpers", () => {
+    const subnormal = 2 ** -24;
+    const enc = encodeCbor(subnormal);
+    expect(toHex(enc)).toBe("f90001");
+    expect(decodeCbor(enc)).toBe(subnormal);
+    expect(toHex(encodeCbor(-0.0))).toBe("00");
+    expect(toHex(encodeCbor({ b: 1, aa: 2 }))).toBe("a262616102616201");
+    expect(() => encodeCbor(Number.NaN)).toThrow();
+    expect(() => decodeCbor(fromHex("3b001fffffffffffff") ?? new Uint8Array())).toThrow();
+
+    expect(parseDurationMs("15s")).toBe(15_000);
+    expect(parseDurationMs("bad")).toBe(null);
+    expect(normalizeDotPath("/ship/city")).toBe("ship.city");
+    expect(() => normalizeDotPath("/items/0", true)).toThrow();
+    expect(validateAxisRequest({ baseline: true, merkle: false, wal: false, gate: false }, "query", { ifState: "a:v1" })?.code).toBe(
+      "AXIS_VIOLATION",
+    );
   });
 });

@@ -1,5 +1,7 @@
-import type { CompiledEntityPolicy, EntityPriority, EntityRecord, JsonObject, PriorityRankRule } from "@dyffr/contracts";
+import type { CompiledEntityPolicy, EntityPriority, EntityRecord, JsonObject, PriorityRankRule, ViewSig } from "@dyffr/contracts";
 import {
+  checkWindowMembershipCore,
+  decodePointerToDotPathCore,
   extractEntityKeyCore,
   resolvePriorityCore,
   selectFieldsOnEntityCore,
@@ -44,6 +46,18 @@ export function sliceToCutKey<TEntity extends EntityRecord>(
 
 export function extractEntityKey<TEntity extends EntityRecord>(policy: CompiledEntityPolicy<TEntity>, entity: TEntity): string {
   return extractEntityKeyCore(policy, entity);
+}
+
+export function checkWindowMembership<TEntity extends EntityRecord>(
+  sorted: readonly OrderedItem<TEntity>[],
+  viewSig: ViewSig | null,
+  targetKey: string,
+): "in" | "hidden" | "missing_bound" {
+  return checkWindowMembershipCore(sorted, viewSig, targetKey);
+}
+
+export function decodePointerToDotPath(pointer: string): string {
+  return decodePointerToDotPathCore(pointer);
 }
 
 export function slicesEqual(a: readonly JsonObject[], b: readonly JsonObject[]): boolean {

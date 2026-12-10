@@ -8,11 +8,11 @@ export async function serveMcpCore(
     readonly serveStdio: (app: TransportApp, opts?: McpStdioOptions) => Promise<void>;
     readonly serveHttp: (app: TransportApp, opts?: McpHttpOptions) => Promise<McpHttpServerHandle>;
   },
-): Promise<void> {
+): Promise<McpHttpServerHandle | undefined> {
   const mode = options?.transport ?? (options?.port !== undefined ? "http" : "stdio");
   if (mode === "http") {
-    await deps.serveHttp(app, { port: options?.port, hostname: options?.hostname, path: options?.path });
-    return;
+    return deps.serveHttp(app, { port: options?.port, hostname: options?.hostname, path: options?.path });
   }
   await deps.serveStdio(app, { authHeader: options?.authHeader, headers: options?.headers });
+  return undefined;
 }

@@ -1,16 +1,13 @@
-import type { Blake3Hasher, FieldsLookup, FieldsRegistry, ParsedToken, ViewSig } from "@dyffr/contracts";
+import { type Blake3Hasher, type FieldsLookup, type FieldsRegistry, type ParsedToken, type ViewSig, compareUtf8 } from "@dyffr/contracts";
 import { decodeFieldsTagCore, encodeFieldsTagCore } from "./token-tag.core";
 import {
   formatTokenCore,
   formatViewSigCore,
-  matchesDigestPrefixCore,
   parseTokenCore,
   parseViewSigCore,
   percentDecodeTokenPartCore,
   percentEncodeTokenPartCore,
-  resolveDigestPrefixCore,
 } from "./token.core";
-import type { DigestPrefixMatch } from "./token.types";
 
 export function percentEncodeTokenPart(value: string): string {
   return percentEncodeTokenPartCore(value);
@@ -18,14 +15,6 @@ export function percentEncodeTokenPart(value: string): string {
 
 export function percentDecodeTokenPart(value: string): string {
   return percentDecodeTokenPartCore(value);
-}
-
-export function matchesDigestPrefix(fullOrPrefix: string, candidate: string): boolean {
-  return matchesDigestPrefixCore(fullOrPrefix, candidate);
-}
-
-export function resolveDigestPrefix(candidates: readonly string[], fullOrPrefix: string): DigestPrefixMatch {
-  return resolveDigestPrefixCore(candidates, fullOrPrefix);
 }
 
 export function parseToken(tokenStr: string): ParsedToken {
@@ -68,9 +57,9 @@ class MapFieldsRegistry implements FieldsRegistry {
     return this.entries.get(fieldsDigest4) ?? null;
   }
 
-  public register(fields: readonly string[]): string {
-    const digest4 = encodeFieldsTagCore([], fields, false).slice(1);
-    const sorted = [...fields].toSorted();
+  public register(fields: readonly string[], hasher?: Blake3Hasher): string {
+    const digest4 = encodeFieldsTagCore([], fields, false, hasher).slice(1);
+    const sorted = [...fields].toSorted(compareUtf8);
     const deduped: string[] = [];
     for (const field of sorted) {
       if (deduped[deduped.length - 1] !== field) deduped.push(field);

@@ -9,9 +9,12 @@ import {
   type StandardSchemaResult,
   isJsonArray,
   isJsonObject,
+  jsonValuesEqual,
   parseJsonValue,
 } from "@dyffr/contracts";
 import { CodecError } from "../errors.types";
+
+const JSON_SCHEMA_2020_12 = "https://json-schema.org/draft/2020-12/schema";
 
 function parseAdditionalPropertiesSpec(raw: JsonValue | undefined): boolean | JsonSchemaProperty | undefined {
   if (typeof raw === "boolean") return raw;
@@ -57,7 +60,7 @@ function parseRawSchemaObject(rawObj: object): JsonSchemaObject {
   const reqVal = parsed["required"];
   const addProps = parsed["additionalProperties"];
   return {
-    $schema: typeof parsed["$schema"] === "string" ? parsed["$schema"] : undefined,
+    $schema: typeof parsed["$schema"] === "string" ? parsed["$schema"] : JSON_SCHEMA_2020_12,
     type: "object",
     properties: parsePropertiesMap(propsVal),
     required: reqVal !== undefined && isJsonArray(reqVal) ? reqVal.filter((r): r is string => typeof r === "string") : undefined,
@@ -90,7 +93,7 @@ function validatePropertyValue(spec: JsonSchemaProperty, value: JsonValue, path:
   if (spec.type !== undefined && !checkPrimitiveType(spec.type, value)) {
     return [{ message: `Expected ${spec.type}`, path: [path] }];
   }
-  if (spec.enum !== undefined && !spec.enum.includes(value)) {
+  if (spec.enum !== undefined && !spec.enum.some((opt) => jsonValuesEqual(opt, value))) {
     return [{ message: "Value not in enum", path: [path] }];
   }
   if (spec.items !== undefined && isJsonArray(value)) {
@@ -146,18 +149,19 @@ export async function validateWithSchemaCore<TOutput>(
 }
 
 export function createJsonSchemaCore(schema: JsonSchemaObject): StandardSchemaLike<JsonObject> {
+  const normalized: JsonSchemaObject = { ...schema, $schema: schema.$schema ?? JSON_SCHEMA_2020_12 };
   return {
-    jsonSchema: schema,
+    jsonSchema: normalized,
     "~standard": {
       version: 1,
       vendor: "dyffr",
       validate: (value: JsonValue): StandardSchemaResult<JsonObject> => {
-        const issues = validateObjectProperties(schema, value);
+        const issues = validateObjectProperties(normalized, value);
         if (issues.length > 0) return { issues };
         return isJsonObject(value) ? { value } : { issues: [{ message: "Expected object input" }] };
       },
       jsonSchema: {
-        input: () => schema,
+        input: () => normalized,
       },
     },
   };

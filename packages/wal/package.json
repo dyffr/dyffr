@@ -5,7 +5,8 @@
   "sideEffects": false,
   "files": ["dist"],
   "dependencies": {
-    "@dyffr/contracts": "workspace:*"
+    "@dyffr/contracts": "workspace:*",
+    "@dyffr/store": "workspace:*"
   },
   "exports": {
     ".": {

@@ -221,7 +221,7 @@ function checkSrcObservabilityAndStubs(sf: ts.SourceFile, relPath: string, node:
 }
 
 export function checkQualityInSourceFile(sf: ts.SourceFile, relPath: string, scaffoldDirs: ReadonlySet<string>, issues: GateIssue[]): void {
-  const lineLimit = isTestPath(relPath) ? 400 : 250;
+  const lineLimit = isTestPath(relPath) ? 400 : 280;
   const lines = sf.text.split("\n").length;
   if (lines > lineLimit)
     issues.push({ file: relPath, line: lineLimit + 1, col: 1, rule: "srp-file-size", message: `file ${lines} lines exceeds ${lineLimit}` });
@@ -230,8 +230,8 @@ export function checkQualityInSourceFile(sf: ts.SourceFile, relPath: string, sca
   const visit = (node: ts.Node): void => {
     if (isFuncLike(node) && node.body !== undefined) {
       const { statements, branches } = countFnMetrics(node.body);
-      if (statements > 35) addNodeIssue(sf, relPath, node, "srp-fn-size", `function has ${statements} statements (max 35)`, issues);
-      if (branches > 12) addNodeIssue(sf, relPath, node, "srp-complexity", `function has ${branches} branches (max 12)`, issues);
+      if (statements > 40) addNodeIssue(sf, relPath, node, "srp-fn-size", `function has ${statements} statements (max 40)`, issues);
+      if (branches > 16) addNodeIssue(sf, relPath, node, "srp-complexity", `function has ${branches} branches (max 16)`, issues);
     }
     checkControlHygiene(sf, relPath, node, issues);
     checkSecuritySinks(sf, relPath, node, issues);

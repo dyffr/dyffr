@@ -34,10 +34,12 @@ export interface FramePrevInput {
   readonly entities: readonly EntityRecord[];
   readonly viewSig: ViewSig | null;
   readonly fieldsRegistry?: FieldsLookup | undefined;
+  readonly alreadyProjected?: boolean | undefined;
 }
 
 export interface FrameCurrInput<TEntity extends EntityRecord = EntityRecord> extends EntitySnapshot<TEntity> {
   readonly state: string;
+  readonly alreadyProjected?: boolean | undefined;
 }
 
 export interface TryUnchangedInput<TEntity extends EntityRecord = EntityRecord> {
@@ -54,6 +56,7 @@ export interface FrameInput<TEntity extends EntityRecord = EntityRecord> {
   readonly curr: FrameCurrInput<TEntity>;
   readonly view: ViewOptions<TEntity>;
   readonly forceSnapshot?: boolean | undefined;
+  readonly hasAttestation?: boolean | undefined;
 }
 
 export interface FramePlanInput<TEntity extends EntityRecord = EntityRecord> {
@@ -69,6 +72,7 @@ export interface SliceInput<TEntity extends EntityRecord = EntityRecord> {
   readonly viewSig: ViewSig | null;
   readonly priority?: EntityPriority<TEntity> | undefined;
   readonly fieldsRegistry?: FieldsLookup | undefined;
+  readonly alreadyProjected?: boolean | undefined;
 }
 
 export interface FrameResult extends FramePayload {
@@ -96,6 +100,7 @@ export interface CodecInstance<TEntity extends EntityRecord = EntityRecord> {
   readonly frame: (input: FrameInput<TEntity>) => FrameResult;
   readonly framePlan: (input: FramePlanInput<TEntity>) => FrameResult;
   readonly slice: (input: SliceInput<TEntity>) => readonly JsonObject[];
+  readonly checkWindow: (input: SliceInput<TEntity> & { readonly targetKey: string }) => "in" | "hidden" | "missing_bound";
 }
 
 export interface FrameSharedDeps {

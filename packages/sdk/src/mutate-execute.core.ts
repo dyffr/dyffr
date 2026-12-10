@@ -1,3 +1,4 @@
+import { projectPred } from "@dyffr/codec";
 import type {
   EntityRecord,
   FramePayload,
@@ -7,7 +8,8 @@ import type {
   TransportInvocationResult,
 } from "@dyffr/contracts";
 import { createIntentWal, formatAmbiguousFrame } from "@dyffr/wal";
-import { conflictResult, hasNotModified } from "./mutate.types";
+import { conflictResult } from "./mutate.types";
+import { failResult, isNotModified } from "./query-pipeline.core";
 import type { MutateExecuteEnv } from "./sdk.types";
 
 function ambiguousResult(input: TransportInvocationInput, opId: string, hint: string): TransportInvocationResult {
@@ -17,6 +19,19 @@ function ambiguousResult(input: TransportInvocationInput, opId: string, hint: st
     frame: formatAmbiguousFrame(opId),
     error: { code: "AMBIGUOUS_COMMIT", retryable: false, trace_id: input.traceId, op_id: input.sync.opId, hint },
   };
+}
+
+type UnifiedOutcome =
+  | { readonly kind: "committed"; readonly frame: FramePayload }
+  | { readonly kind: "cas_conflict"; readonly frame: FramePayload; readonly actualCas?: string | undefined }
+  | { readonly kind: "rejected"; readonly code: string; readonly message: string; readonly retryable: boolean }
+  | { readonly kind: "ambiguous"; readonly opId: string; readonly hint: string };
+
+function mapOutcomeToResult(input: TransportInvocationInput, ifCas: string | undefined, res: UnifiedOutcome): TransportInvocationResult {
+  if (res.kind === "committed") return { outcome: "OK", exitCode: 0, frame: res.frame };
+  if (res.kind === "cas_conflict") return conflictResult("CAS_CONFLICT", input.traceId, undefined, res.frame, ifCas, res.actualCas);
+  if (res.kind === "rejected") return failResult(res.code, res.message, input.traceId, res.retryable);
+  return ambiguousResult(input, res.opId, res.hint);
 }
 
 async function runWalMutate<TEntity extends EntityRecord, TArgs extends EntityRecord>(
@@ -38,12 +53,12 @@ async function runWalMutate<TEntity extends EntityRecord, TArgs extends EntityRe
     renderCommitted: (c) => renderPost(c.entities, c.cas),
     renderConflict: (c) => renderPost(c.entities, c.actualCas ?? ""),
   });
-  if (walRes.status === "committed") return { outcome: "OK", exitCode: 0, frame: walRes.frame };
+  if (walRes.status === "committed") return mapOutcomeToResult(env.input, env.ifTok?.cas, { kind: "committed", frame: walRes.frame });
   if (walRes.status === "cas_conflict") {
     return conflictResult("CAS_CONFLICT", env.input.traceId, undefined, walRes.frame, env.ifTok?.cas, walRes.actualCas);
   }
-  if (walRes.status === "rejected") return env.helpers.failResult(walRes.code, walRes.message, env.input.traceId, walRes.retryable);
-  return ambiguousResult(env.input, walRes.opId, "reconcile or cold read");
+  if (walRes.status === "rejected") return mapOutcomeToResult(env.input, env.ifTok?.cas, { kind: "rejected", ...walRes });
+  return mapOutcomeToResult(env.input, env.ifTok?.cas, { kind: "ambiguous", opId: walRes.opId, hint: "reconcile or cold read" });
 }
 
 async function runDirectMutate<TEntity extends EntityRecord, TArgs extends EntityRecord>(
@@ -52,13 +67,15 @@ async function runDirectMutate<TEntity extends EntityRecord, TArgs extends Entit
   renderPost: (entities: readonly EntityRecord[] | undefined, cas: string) => Promise<FramePayload>,
 ): Promise<TransportInvocationResult> {
   const direct = await executeMutate();
-  if (direct.kind === "committed") return { outcome: "OK", exitCode: 0, frame: await renderPost(direct.entities, direct.cas) };
+  if (direct.kind === "committed") {
+    return mapOutcomeToResult(env.input, env.ifTok?.cas, { kind: "committed", frame: await renderPost(direct.entities, direct.cas) });
+  }
   if (direct.kind === "cas_conflict") {
     const frame = await renderPost(direct.entities, direct.actualCas ?? "");
-    return conflictResult("CAS_CONFLICT", env.input.traceId, undefined, frame, env.ifTok?.cas, direct.actualCas);
+    return mapOutcomeToResult(env.input, env.ifTok?.cas, { kind: "cas_conflict", frame, actualCas: direct.actualCas });
   }
-  if (direct.kind === "rejected") return env.helpers.failResult(direct.code, direct.message, env.input.traceId, direct.retryable);
-  return ambiguousResult(env.input, env.input.sync.opId ?? "unknown", direct.message);
+  if (direct.kind === "rejected") return mapOutcomeToResult(env.input, env.ifTok?.cas, direct);
+  return mapOutcomeToResult(env.input, env.ifTok?.cas, { kind: "ambiguous", opId: env.input.sync.opId ?? "unknown", hint: direct.message });
 }
 
 export async function executeCommittedMutate<TEntity extends EntityRecord, TArgs extends EntityRecord>(
@@ -67,13 +84,19 @@ export async function executeCommittedMutate<TEntity extends EntityRecord, TArgs
   const renderPost = async (entities: readonly EntityRecord[] | undefined, cas: string): Promise<FramePayload> => {
     let finalEntities = entities;
     if (finalEntities === undefined) {
-      const snap = await env.queryAcc.fetch({});
-      finalEntities = hasNotModified(snap) ? [] : snap.entities;
+      const snap = await env.queryAcc.fetch(env.readFilters);
+      finalEntities = isNotModified(snap) ? [] : snap.entities;
     }
     const currState = env.codec.hashState(env.ctx.config.version, finalEntities);
     const prev =
       env.prevEntry !== null && env.ifTok !== null
-        ? { state: env.prevEntry.stateDigest, cas: env.prevEntry.cas, entities: env.prevEntry.entities, viewSig: env.ifTok.viewSig }
+        ? {
+            state: env.prevEntry.stateDigest,
+            cas: env.prevEntry.cas,
+            entities: env.prevEntry.entities,
+            viewSig: env.ifTok.viewSig,
+            alreadyProjected: true,
+          }
         : null;
     const frame = env.codec.frame({
       scope: env.scope,
@@ -88,7 +111,7 @@ export async function executeCommittedMutate<TEntity extends EntityRecord, TArgs
         scope: env.scope,
         stateDigest: currState,
         cas,
-        entities: finalEntities,
+        entities: finalEntities.map((e) => projectPred(env.queryAcc.policy, e, env.crypto)),
       });
     }
     return frame;

@@ -5,6 +5,7 @@ export interface VisibilityCheckInput {
   readonly requiredFields?: readonly string[] | undefined;
   readonly fieldsRegistry?: FieldsLookup | undefined;
   readonly inWindow?: boolean | ((afterKey: string | undefined, cutKey: string | undefined) => boolean) | undefined;
+  readonly compareKeys?: ((a: string, b: string) => number) | undefined;
 }
 
 export interface ScopeValidationInput {

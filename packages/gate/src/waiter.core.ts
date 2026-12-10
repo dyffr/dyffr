@@ -1,14 +1,6 @@
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import {
-  type CompiledEntityPolicy,
-  type CryptoProvider,
-  type EntityRecord,
-  type JsonObject,
-  type JsonValue,
-  isJsonArray,
-  isJsonObject,
-} from "@dyffr/contracts";
+import type { CompiledEntityPolicy, CryptoProvider, EntityRecord, JsonObject } from "@dyffr/contracts";
 import type { FileLockHandle } from "@dyffr/store";
 import type { CelAstNode, GateConfig, GatePollResult, GateWaitInput } from "./gate.types";
 import { GateError } from "./gate.types";
@@ -16,45 +8,22 @@ import { GateError } from "./gate.types";
 interface WaiterDeps {
   readonly parseCel: (expr: string) => CelAstNode;
   readonly evalCel: (ast: CelAstNode, context: JsonObject, maxFuel?: number) => boolean;
+  readonly projectPred: <T extends EntityRecord>(
+    policy: CompiledEntityPolicy<T>,
+    entity: EntityRecord,
+    crypto: CryptoProvider,
+  ) => JsonObject;
   readonly tryLock: (lockPath: string) => FileLockHandle | null;
   readonly unlock: (handle: FileLockHandle) => void;
-}
-
-function sanitizeEntityForPred<TEntity extends EntityRecord>(
-  policy: CompiledEntityPolicy<TEntity>,
-  entity: EntityRecord,
-  crypto: CryptoProvider,
-  prefix: string,
-): JsonObject {
-  const entries: [string, JsonValue][] = [];
-  for (const [k, v] of Object.entries(entity)) {
-    if (v === undefined) continue;
-    const path = prefix.length === 0 ? k : `${prefix}.${k}`;
-    const cls = policy.fieldClasses[path];
-    if (cls === "noise") continue;
-    if (cls === "secret") {
-      entries.push([k, crypto.hmac(typeof v === "string" ? v : JSON.stringify(v), path)]);
-      continue;
-    }
-    if (isJsonObject(v)) {
-      entries.push([k, sanitizeEntityForPred(policy, v, crypto, path)]);
-      continue;
-    }
-    if (isJsonArray(v)) {
-      entries.push([k, v]);
-      continue;
-    }
-    entries.push([k, v]);
-  }
-  return Object.fromEntries(entries);
 }
 
 function buildPredContext<TEntity extends EntityRecord>(
   policy: CompiledEntityPolicy<TEntity>,
   entities: readonly TEntity[],
   crypto: CryptoProvider,
+  projectPred: WaiterDeps["projectPred"],
 ): JsonObject {
-  const projected = entities.map((e) => sanitizeEntityForPred(policy, e, crypto, ""));
+  const projected = entities.map((e) => projectPred(policy, e, crypto));
   if (projected.length === 1 && projected[0] !== undefined) {
     return { ...projected[0], entities: projected };
   }
@@ -88,7 +57,7 @@ export async function waitForGateCore<TEntity extends EntityRecord>(
     while (true) {
       polls++;
       const snap = await input.poll();
-      const ctx = buildPredContext(input.policy, snap.entities, input.crypto);
+      const ctx = buildPredContext(input.policy, snap.entities, input.crypto, deps.projectPred);
       if (deps.evalCel(ast, ctx, config?.maxFuel)) {
         return { ...snap, satisfied: true, polls };
       }

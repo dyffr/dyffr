@@ -7,13 +7,14 @@ import {
   decodeBase64Url,
   encodeBase64Url,
   encodeUtf8,
+  normalizeDotPath,
 } from "@dyffr/contracts";
 
-const B64_TAG_RE = /^[A-Za-z0-9_-]+$/;
+const B64_TAG_RE: RegExp = /^[A-Za-z0-9_-]+$/;
 
 function uniqueSortedPaths(paths: readonly string[]): readonly string[] {
   const out: string[] = [];
-  for (const path of paths.toSorted(compareUtf8)) {
+  for (const path of paths.map((p) => normalizeDotPath(p)).toSorted(compareUtf8)) {
     if (out[out.length - 1] !== path) out.push(path);
   }
   return out;

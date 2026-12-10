@@ -131,3 +131,17 @@ export function decodeBinRecordCore(bytes: Uint8Array, scope: string, expectedSt
   const payload = validatePayloadFields(decodeCbor(header.payloadBytes), scope);
   return verifyPayloadMac(payload, header.cas, header.stateDigest);
 }
+
+export async function decodeVerifiedBaselineCore(
+  bytes: Uint8Array,
+  scope: string,
+  expectedStateOrPrefix: string,
+  onCorrupt: () => Promise<void> | void,
+): Promise<BaselineEntry | null> {
+  try {
+    return decodeBinRecordCore(bytes, scope, expectedStateOrPrefix);
+  } catch {
+    await onCorrupt();
+    return null;
+  }
+}

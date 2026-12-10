@@ -1,14 +1,3 @@
-export class UnimplementedError extends Error {
-  public override readonly name: string;
-  public readonly operation: string;
-
-  public constructor(operation: string) {
-    super(`Unimplemented scaffold operation: ${operation}`);
-    this.name = "UnimplementedError";
-    this.operation = operation;
-  }
-}
-
 export interface DyffrErrorDetails {
   readonly retryAfterMs?: number | undefined;
   readonly hint?: string | undefined;

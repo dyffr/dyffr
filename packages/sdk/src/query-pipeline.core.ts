@@ -1,4 +1,4 @@
-import { type CodecInstance, type FramePrevInput, classifyPath, createCodec } from "@dyffr/codec";
+import { type CodecInstance, type FramePrevInput, classifyPath, createCodec, encodeCanonicalCbor } from "@dyffr/codec";
 import {
   type AuthzIdentity,
   type BaselineEntry,
@@ -8,30 +8,28 @@ import {
   type ParsedToken,
   type ProtocolVersion,
   type ScopeMetadata,
+  type StoreBundle,
   type TransportCapabilities,
   type TransportInvocationInput,
   type TransportInvocationResult,
   ViewSigError,
   blake3Digest,
   encodeBase64Url,
-  encodeUtf8,
   isJsonObject,
   parseJsonValue,
+  validateAxisRequest,
 } from "@dyffr/contracts";
 import { createDefaultCryptoProvider } from "@dyffr/store";
-import { parseToken } from "@dyffr/viewsig";
-import type { DriverNotModified, MutateStep, PipelineContext, QueryHandlerDef } from "./sdk.types";
+import { encodeFieldsTag, parseToken } from "@dyffr/viewsig";
+import type { DriverNotModified, DriverReadHooks, MutateStep, PipelineContext, QueryHandlerDef } from "./sdk.types";
 
-export function validateAxisCapabilities(caps: TransportCapabilities, input: TransportInvocationInput): TransportInvocationResult | null {
-  const s = input.sync;
-  if (!caps.baseline && s.since !== undefined) return failResult("CAPABILITY_DISABLED", "Baseline sync disabled", input.traceId);
-  if (!caps.merkle && (s.have !== undefined || s.repair !== undefined)) {
-    return failResult("CAPABILITY_DISABLED", "Merkle attestation disabled", input.traceId);
-  }
-  if (!caps.wal && s.opId !== undefined) return failResult("CAPABILITY_DISABLED", "Intent WAL disabled", input.traceId);
-  if (!caps.gate && (s.until !== undefined || s.timeoutMs !== undefined || s.progressFd !== undefined)) {
-    return failResult("CAPABILITY_DISABLED", "Predicate gate disabled", input.traceId);
-  }
+export function validateAxisCapabilities(
+  caps: TransportCapabilities,
+  kind: "query" | "mutate",
+  input: TransportInvocationInput,
+): TransportInvocationResult | null {
+  const err = validateAxisRequest(caps, kind, input.sync);
+  if (err !== null) return failResult(err.code, err.message, input.traceId);
   return null;
 }
 
@@ -49,7 +47,7 @@ export function normalizeCanonicalJson(value: EntityRecord): JsonObject {
 }
 
 export function authzDigest(authz: AuthzIdentity): string {
-  return encodeBase64Url(blake3Digest(encodeUtf8(`${authz.principal}\0${String(authz.scope)}`), 16));
+  return encodeBase64Url(blake3Digest(encodeCanonicalCbor([authz.principal, authz.scope]), 16));
 }
 
 export function isNotModified(res: { readonly notModified: true } | object): res is DriverNotModified {
@@ -68,6 +66,11 @@ export function tryFastUnchangedEligible<TEntity extends EntityRecord>(
   for (const f of input.sync.fields ?? []) {
     if (classifyPath(ctx.policy, f) === "volatile") return false;
   }
+  const fieldsTag =
+    input.sync.fields !== undefined && input.sync.fields.length > 0
+      ? encodeFieldsTag(ctx.policy.knownPaths, input.sync.fields, ctx.policy.isClosedSchema, ctx.config.codec?.hasher)
+      : undefined;
+  if (fieldsTag !== since.viewSig?.fieldsTag) return false;
   return true;
 }
 
@@ -96,14 +99,13 @@ export function parseSinceToken(input: TransportInvocationInput): MutateStep<Par
   }
 }
 
-export async function resolveQueryScopeMeta<TEntity extends EntityRecord, TFilters extends EntityRecord>(
-  ctx: PipelineContext<TEntity>,
-  def: QueryHandlerDef<TEntity, TFilters>,
+export async function resolveScopeMetaFor<TEntity extends EntityRecord>(
+  hooks: Pick<DriverReadHooks<TEntity>, "resolveScopeMeta">,
+  store: StoreBundle | undefined,
   ver: ProtocolVersion,
   scope: string,
 ): Promise<ScopeMetadata | null> {
-  if (def.resolveScopeMeta !== undefined) return def.resolveScopeMeta(scope);
-  const store = ctx.config.store;
+  if (hooks.resolveScopeMeta !== undefined) return hooks.resolveScopeMeta(scope);
   return store !== undefined ? store.baselines.getScopeMeta(ver, scope) : null;
 }
 
@@ -119,7 +121,7 @@ export function ifNoneMatchCasFor(
 
 export function buildPrevInput(prevEntry: BaselineEntry | null, since: ParsedToken | null): FramePrevInput | null {
   if (prevEntry === null || since === null) return null;
-  return { state: prevEntry.stateDigest, cas: prevEntry.cas, entities: prevEntry.entities, viewSig: since.viewSig };
+  return { state: prevEntry.stateDigest, cas: prevEntry.cas, entities: prevEntry.entities, viewSig: since.viewSig, alreadyProjected: true };
 }
 
 export function createQueryCodec<TEntity extends EntityRecord>(

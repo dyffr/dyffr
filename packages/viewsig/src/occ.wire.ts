@@ -1,7 +1,7 @@
-import type { CompiledEntityPolicy, EntityRecord, ViewSig } from "@dyffr/contracts";
+import { type CompiledEntityPolicy, type EntityRecord, type ViewSig, matchesDigestPrefix } from "@dyffr/contracts";
 import { assertScopeCompatibleCore, assertVisibleCore } from "./occ.core";
 import type { ScopeValidationInput, VisibilityCheckInput } from "./occ.types";
-import { decodeFieldsTag, matchesDigestPrefix } from "./token.wire";
+import { decodeFieldsTag } from "./token.wire";
 
 export function assertScopeCompatible(input: ScopeValidationInput): Promise<void> {
   return assertScopeCompatibleCore(input, matchesDigestPrefix);

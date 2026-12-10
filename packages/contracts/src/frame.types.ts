@@ -1,4 +1,4 @@
-import type { EntityRecord, JsonObject, JsonValue, ProtocolVersion } from "./common.types";
+import type { Blake3Hasher, EntityRecord, JsonObject, JsonValue, ProtocolVersion } from "./common.types";
 
 export const WIRE_PREFIX_CHARS: number = 8;
 
@@ -57,7 +57,7 @@ export interface ParsedToken {
 
 export interface FieldsRegistry {
   resolve(fieldsDigest4: string): readonly string[] | null;
-  register(fields: readonly string[]): string;
+  register(fields: readonly string[], hasher?: Blake3Hasher): string;
 }
 
 export type FieldsLookup = FieldsRegistry | ((fieldsDigest4: string) => readonly string[] | null);

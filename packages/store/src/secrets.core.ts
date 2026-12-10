@@ -1,18 +1,23 @@
-import { constants, closeSync, fsyncSync, mkdirSync, openSync, readFileSync, renameSync, writeSync } from "node:fs";
+import {
+  constants,
+  chmodSync,
+  closeSync,
+  fsyncSync,
+  linkSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  renameSync,
+  unlinkSync,
+  writeSync,
+} from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
-import { type CryptoProvider, StoreError, encodeBase64Url, encodeUtf8 } from "@dyffr/contracts";
-
-function sanitizeSegment(seg: string): string {
-  if (seg.length === 0 || seg.includes("/") || seg.includes("\\") || seg === "." || seg === "..") {
-    throw new StoreError("IO_ERROR", `Invalid secret path segment "${seg}"`);
-  }
-  return seg;
-}
+import { type CryptoProvider, assertSafeId, encodeBase64Url, encodeUtf8 } from "@dyffr/contracts";
 
 export function resolveSecretKeyPathCore(binName: string, stateHome?: string): string {
   const root = stateHome ?? process.env["XDG_STATE_HOME"] ?? join(homedir(), ".local", "state");
-  return join(root, sanitizeSegment(binName), "secret.key");
+  return join(root, assertSafeId(binName, "binName"), "secret.key");
 }
 
 export function formatSecretHmacCore(key: Uint8Array, value: string, fieldPath?: string): string {
@@ -24,9 +29,13 @@ export function formatSecretHmacCore(key: Uint8Array, value: string, fieldPath?:
 function loadOrCreateSecretKey(keyPath: string): Uint8Array {
   try {
     const existing = readFileSync(keyPath);
-    if (existing.length === 32) return existing;
+    if (existing.length === 32) {
+      chmodSync(keyPath, 0o600);
+      return existing;
+    }
   } catch {
     mkdirSync(dirname(keyPath), { recursive: true, mode: 0o700 });
+    chmodSync(dirname(keyPath), 0o700);
   }
   const key = crypto.getRandomValues(new Uint8Array(32));
   const tmpPath = `${keyPath}.tmp.${String(process.pid)}.${crypto.randomUUID().slice(0, 8)}`;
@@ -37,19 +46,32 @@ function loadOrCreateSecretKey(keyPath: string): Uint8Array {
   } finally {
     closeSync(fd);
   }
+  chmodSync(tmpPath, 0o600);
   try {
-    const linkFd = openSync(keyPath, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY, 0o600);
-    closeSync(linkFd);
-    renameSync(tmpPath, keyPath);
+    linkSync(tmpPath, keyPath);
+    unlinkSync(tmpPath);
     return key;
   } catch {
     try {
-      renameSync(tmpPath, keyPath);
-    } catch {
-      return readFileSync(keyPath);
+      const winner = readFileSync(keyPath);
+      if (winner.length === 32) {
+        unlinkSync(tmpPath);
+        return winner;
+      }
+    } catch (readErr) {
+      void readErr;
     }
-    return readFileSync(keyPath);
+    renameSync(tmpPath, keyPath);
+    return key;
   }
+}
+
+export function createEphemeralCryptoProviderCore(): CryptoProvider {
+  const key = crypto.getRandomValues(new Uint8Array(32));
+  return {
+    hmac: (value: string, fieldPath?: string): string => formatSecretHmacCore(key, value, fieldPath),
+    versionId: (value: string): string => formatSecretHmacCore(key, value),
+  };
 }
 
 export function createDefaultCryptoProviderCore(binName: string, stateHome?: string): CryptoProvider {

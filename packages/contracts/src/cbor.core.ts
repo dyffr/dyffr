@@ -5,26 +5,15 @@ interface CborByteDeps {
   readonly encodeUtf8: (text: string) => Uint8Array;
   readonly decodeUtf8: (bytes: Uint8Array) => string;
   readonly compareBytes: (a: Uint8Array, b: Uint8Array) => number;
+  readonly concatBytes: (chunks: readonly Uint8Array[]) => Uint8Array;
+  readonly isJsonArray: (value: JsonValue) => value is readonly JsonValue[];
+  readonly isForbiddenKey: (key: string) => boolean;
 }
-
-const FORBIDDEN_KEYS: readonly string[] = ["__proto__", "constructor", "prototype"];
 
 type DecodeCursor = { readonly bytes: Uint8Array; readonly dv: DataView; readonly offset: number };
 
 function cborError(message: string): DyffrDomainError {
   return new DyffrDomainError("CborError", "INVALID_CBOR", message);
-}
-
-function concatChunks(chunks: readonly Uint8Array[]): Uint8Array {
-  let total = 0;
-  for (const chunk of chunks) total += chunk.length;
-  const out = new Uint8Array(total);
-  let pos = 0;
-  for (const chunk of chunks) {
-    out.set(chunk, pos);
-    pos += chunk.length;
-  }
-  return out;
 }
 
 function taggedBytes(marker: number, width: number, write: (dv: DataView) => void): Uint8Array {
@@ -60,8 +49,18 @@ function encodeFloat16Bits(n: number): number | null {
   const sign = (bits >>> 16) & 0x8000;
   const exp = ((bits >>> 23) & 0xff) - 127 + 15;
   const mant = bits & 0x7fffff;
-  if (exp <= 0 || exp >= 31 || (mant & 0x1fff) !== 0) return null;
-  const h = sign | (exp << 10) | (mant >>> 13);
+  if (exp >= 31) return null;
+  let h: number;
+  if (exp <= 0) {
+    const shift = 1 - exp;
+    if (shift > 10) return null;
+    const fullMant = 0x800000 | mant;
+    if ((fullMant & ((1 << (13 + shift)) - 1)) !== 0) return null;
+    h = sign | (fullMant >>> (13 + shift));
+  } else {
+    if ((mant & 0x1fff) !== 0) return null;
+    h = sign | (exp << 10) | (mant >>> 13);
+  }
   return decodeFloat16(h) === n ? h : null;
 }
 
@@ -84,7 +83,11 @@ function encodeObject(obj: JsonObject, deps: CborByteDeps): Uint8Array {
   const keyed: { readonly keyBytes: Uint8Array; readonly fullKey: Uint8Array; readonly valBytes: Uint8Array }[] = [];
   for (const [k, v] of Object.entries(obj)) {
     const keyBytes = deps.encodeUtf8(k.normalize("NFC"));
-    keyed.push({ keyBytes, fullKey: concatChunks([encodeUintHeader(3, keyBytes.length), keyBytes]), valBytes: encodeCborCore(v, deps) });
+    keyed.push({
+      keyBytes,
+      fullKey: deps.concatBytes([encodeUintHeader(3, keyBytes.length), keyBytes]),
+      valBytes: encodeCborCore(v, deps),
+    });
   }
   const sorted = keyed.toSorted((a, b) => deps.compareBytes(a.keyBytes, b.keyBytes));
   const chunks: Uint8Array[] = [encodeUintHeader(5, sorted.length)];
@@ -95,27 +98,25 @@ function encodeObject(obj: JsonObject, deps: CborByteDeps): Uint8Array {
     if (prev !== undefined && deps.compareBytes(prev.keyBytes, entry.keyBytes) === 0) throw cborError("Duplicate NFC key in CBOR map");
     chunks.push(entry.fullKey, entry.valBytes);
   }
-  return concatChunks(chunks);
-}
-
-function isJsonSequence(value: JsonValue): value is readonly JsonValue[] {
-  return Array.isArray(value);
+  return deps.concatBytes(chunks);
 }
 
 export function encodeCborCore(value: JsonValue, deps: CborByteDeps): Uint8Array {
+  if (value === undefined) throw cborError("CBOR rejects undefined values");
   if (value === null) return new Uint8Array([0xf6]);
   if (value === false) return new Uint8Array([0xf4]);
   if (value === true) return new Uint8Array([0xf5]);
   if (typeof value === "number") return encodeNumber(value);
   if (typeof value === "string") {
     const utf8 = deps.encodeUtf8(value.normalize("NFC"));
-    return concatChunks([encodeUintHeader(3, utf8.length), utf8]);
+    return deps.concatBytes([encodeUintHeader(3, utf8.length), utf8]);
   }
-  if (isJsonSequence(value)) {
+  if (deps.isJsonArray(value)) {
     const chunks: Uint8Array[] = [encodeUintHeader(4, value.length)];
     for (const item of value) chunks.push(encodeCborCore(item, deps));
-    return concatChunks(chunks);
+    return deps.concatBytes(chunks);
   }
+  if (typeof value !== "object") throw cborError(`Unsupported CBOR value type ${typeof value}`);
   return encodeObject(value, deps);
 }
 
@@ -191,7 +192,7 @@ function decodeCborMap(cursor: DecodeCursor, count: number, deps: CborByteDeps):
     if (hdr === undefined || hdr >> 5 !== 3) throw cborError("Map key must be text string");
     const keyArg = readArg({ bytes: cursor.bytes, dv: cursor.dv, offset: offset + 1 }, hdr & 0x1f);
     const keyRes = decodeCborText({ bytes: cursor.bytes, dv: cursor.dv, offset: keyArg.next }, keyArg.arg, deps);
-    if (FORBIDDEN_KEYS.includes(keyRes.text)) throw cborError("Forbidden map key");
+    if (deps.isForbiddenKey(keyRes.text)) throw cborError("Forbidden map key");
     if (prevKeyBytes !== null && deps.compareBytes(prevKeyBytes, keyRes.bytes) >= 0) {
       throw cborError("Map keys not in strict UTF-8 byte order");
     }
@@ -213,7 +214,10 @@ function decodeItem(cursor: DecodeCursor, deps: CborByteDeps): { readonly value:
   const { arg, next } = readArg(bodyCursor, addl);
   const nextCursor: DecodeCursor = { bytes: cursor.bytes, dv: cursor.dv, offset: next };
   if (major === 0) return { value: arg, next };
-  if (major === 1) return { value: -1 - arg, next };
+  if (major === 1) {
+    if (arg >= Number.MAX_SAFE_INTEGER) throw cborError("Negative CBOR int exceeds safe integer range");
+    return { value: -1 - arg, next };
+  }
   if (major === 3) {
     const res = decodeCborText(nextCursor, arg, deps);
     return { value: res.text, next: res.next };

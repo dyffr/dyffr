@@ -2,6 +2,7 @@ import {
   bytesEqualCore,
   compareBytesCore,
   compareUtf8Core,
+  concatBytesCore,
   decodeBase64UrlCore,
   decodeUtf8Core,
   encodeBase64UrlCore,
@@ -26,6 +27,10 @@ export function bytesEqual(a: Uint8Array, b: Uint8Array): boolean {
 
 export function compareBytes(a: Uint8Array, b: Uint8Array): number {
   return compareBytesCore(a, b);
+}
+
+export function concatBytes(chunks: readonly Uint8Array[]): Uint8Array {
+  return concatBytesCore(chunks);
 }
 
 export function compareUtf8(a: string, b: string): number {

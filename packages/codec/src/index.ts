@@ -28,5 +28,5 @@ export type {
 export { createCodec } from "./frame/framer.wire";
 export { buildFrameJson } from "./frame/json.wire";
 export { bindEntityPolicy, classifyPath, exportPolicyIr, importPolicyIr } from "./schema/policy.wire";
-export { projectCas, projectPred, projectRender, projectSync, redactSecrets } from "./schema/projections.wire";
+export { projectCas, projectPred, projectRender, projectSync } from "./schema/projections.wire";
 export { createJsonSchema, extractJsonSchema, validateWithSchema } from "./schema/standard.wire";

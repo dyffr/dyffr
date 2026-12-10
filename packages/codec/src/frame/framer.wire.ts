@@ -8,6 +8,8 @@ import { createCodecCore } from "./framer.core";
 import type { CodecInstance, CodecOptions } from "./framer.types";
 import { buildFrameJson, estimateTokens, formatBoundaryLine, formatDiffOpLine, formatPlanLine, formatSnapshotLines } from "./json.wire";
 import {
+  checkWindowMembership,
+  decodePointerToDotPath,
   extractEntityKey,
   resolvePriority,
   selectFieldsOnEntity,
@@ -24,6 +26,8 @@ export function createCodec<TEntity extends EntityRecord>(
   const deltaDeps: DeltaDeps<TEntity> = {
     policy,
     options,
+    classifyPath,
+    decodePointerToDotPath,
     computeEntityDiffs,
     collapseTombstones,
     buildFrameJson,
@@ -53,6 +57,7 @@ export function createCodec<TEntity extends EntityRecord>(
     sliceAfterKey,
     sliceToCutKey,
     extractEntityKey,
+    checkWindowMembership,
     emitSnapshot: (input, currOrdered, fieldsTag, fieldsEntry) => emitSnapshotResult(deltaDeps, input, currOrdered, fieldsTag, fieldsEntry),
     emitDelta: (input, prevOrdered, currOrdered, fieldsTag, fieldsEntry) =>
       emitDeltaFrame(deltaDeps, input, prevOrdered, currOrdered, fieldsTag, fieldsEntry),

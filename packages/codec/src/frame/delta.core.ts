@@ -5,8 +5,10 @@ import {
   type FrameJsonEnvelope,
   type ViewSig,
   WIRE_PREFIX_CHARS,
+  matchesDigestPrefix,
+  normalizeDotPath,
 } from "@dyffr/contracts";
-import { decodeFieldsTag, formatToken, matchesDigestPrefix } from "@dyffr/viewsig";
+import { decodeFieldsTag, formatToken, percentEncodeTokenPart } from "@dyffr/viewsig";
 import type { DeltaDeps } from "./delta.types";
 import type { FrameInput, FrameResult } from "./framer.types";
 import type { OrderedItem } from "./slicer.types";
@@ -30,13 +32,12 @@ function buildTokenStringCore(scope: string | null, state: string, cas: string, 
 function fitBudgetWindow<TEntity extends EntityRecord>(
   deps: DeltaDeps<TEntity>,
   afterSliced: readonly OrderedItem<EntityRecord>[],
-  totalCount: number,
   upstreamTruncated: boolean,
   budget: number | undefined,
   buildTextFor: (shown: readonly OrderedItem<EntityRecord>[], cutKey: string | undefined, minimumBig: boolean) => string,
 ): BudgetWindowResult {
   if (budget === undefined || afterSliced.length === 0) {
-    const hasMore = afterSliced.length < totalCount || upstreamTruncated;
+    const hasMore = upstreamTruncated;
     return {
       shown: afterSliced,
       cutKey: hasMore ? afterSliced[afterSliced.length - 1]?.key : undefined,
@@ -48,7 +49,7 @@ function fitBudgetWindow<TEntity extends EntityRecord>(
   for (let i = 0; i < afterSliced.length; i++) {
     const candidate = afterSliced.slice(0, i + 1);
     const lastKey = candidate[candidate.length - 1]?.key;
-    const hasMore = candidate.length < totalCount || upstreamTruncated;
+    const hasMore = candidate.length < afterSliced.length || upstreamTruncated;
     if (deps.estimateTokens(buildTextFor(candidate, hasMore ? lastKey : undefined, false)) <= budget) {
       accepted = i + 1;
       continue;
@@ -57,7 +58,7 @@ function fitBudgetWindow<TEntity extends EntityRecord>(
     break;
   }
   const shown = afterSliced.slice(0, accepted);
-  const hasMore = shown.length < totalCount || upstreamTruncated;
+  const hasMore = shown.length < afterSliced.length || upstreamTruncated;
   return { shown, cutKey: hasMore ? shown[shown.length - 1]?.key : undefined, minimumBig: false, truncated: hasMore };
 }
 
@@ -85,12 +86,12 @@ export function emitSnapshotResultCore<TEntity extends EntityRecord>(
         minimumBig,
       ),
     ];
-    if (cutKey !== undefined && (shown.length < total || upstream)) {
+    if (cutKey !== undefined && (shown.length < target.length || upstream)) {
       lines.push(deps.formatBoundaryLine({ shown: shown.length, total, has_more: true, after: cutKey }, upstream));
     }
     return lines.join("\n");
   };
-  const win = fitBudgetWindow(deps, target, total, upstream, repair !== undefined ? undefined : input.view.budget, buildText);
+  const win = fitBudgetWindow(deps, target, upstream, repair !== undefined ? undefined : input.view.budget, buildText);
   const hasFinalSig = repair === undefined && (fieldsTag !== undefined || input.view.after !== undefined || win.cutKey !== undefined);
   const finalSig: ViewSig | null = hasFinalSig ? { fieldsTag, afterKey: input.view.after, cutKey: win.cutKey, hop: 0 } : null;
   const token = buildTokenStringCore(input.scope, input.curr.state, input.curr.cas, finalSig);
@@ -110,12 +111,26 @@ export function emitSnapshotResultCore<TEntity extends EntityRecord>(
   };
 }
 
+function isDeleteHiddenByView<TEntity extends EntityRecord>(
+  deps: DeltaDeps<TEntity>,
+  pointer: string,
+  viewFields: readonly string[] | undefined,
+): boolean {
+  const dotPath = deps.decodePointerToDotPath(pointer);
+  if (viewFields !== undefined) {
+    const normFields = viewFields.map((f) => normalizeDotPath(f));
+    return !normFields.some((f) => f === dotPath || dotPath.startsWith(`${f}.`) || f.startsWith(`${dotPath}.`));
+  }
+  return deps.classifyPath(deps.policy, dotPath) === "volatile";
+}
+
 function buildWindowDeltaOps<TEntity extends EntityRecord>(
   deps: DeltaDeps<TEntity>,
   prevAllKeys: ReadonlySet<string>,
   currAllKeys: ReadonlySet<string>,
   prevShown: readonly OrderedItem<EntityRecord>[],
   currShown: readonly OrderedItem<EntityRecord>[],
+  viewFields: readonly string[] | undefined,
 ): { readonly ops: readonly DiffOp[]; readonly touchedCount: number } {
   const prevShownMap = new Map(prevShown.map((item) => [item.key, item]));
   const currShownMap = new Map(currShown.map((item) => [item.key, item]));
@@ -125,7 +140,8 @@ function buildWindowDeltaOps<TEntity extends EntityRecord>(
   for (const item of currShown) {
     const prevItem = prevShownMap.get(item.key);
     if (prevItem !== undefined) {
-      const entityOps = deps.computeEntityDiffs([prevItem.selected], [item.selected], deps.policy.keyField);
+      const rawOps = deps.computeEntityDiffs([prevItem.selected], [item.selected], deps.policy.keyField);
+      const entityOps = rawOps.filter((op) => op.kind !== "delete" || !isDeleteHiddenByView(deps, op.pointer, viewFields));
       if (entityOps.length > 0) touched++;
       ops.push(...entityOps);
     } else if (prevAllKeys.has(item.key)) {
@@ -157,7 +173,7 @@ export function buildUnchangedFrameCore<TEntity extends EntityRecord>(
   fieldsEntry?: readonly [string, readonly string[]],
 ): FrameResult {
   const tok = buildTokenStringCore(null, state, currCas, viewSig);
-  const unchangedText = prevCas === currCas ? "=" : `=:${tok.slice(tok.indexOf(":") + 1)}`;
+  const unchangedText = prevCas === currCas ? "=" : `=:${percentEncodeTokenPart(currCas)}`;
   const envelope: FrameJsonEnvelope = { token: tok, kind: "unchanged" };
   return {
     kind: "unchanged",
@@ -195,7 +211,7 @@ export function emitDeltaFrameCore<TEntity extends EntityRecord>(
   }
   const prevKeys = new Set(prevOrdered.map((p) => p.key));
   const currKeys = new Set(currOrdered.map((c) => c.key));
-  const { ops, touchedCount } = buildWindowDeltaOps(deps, prevKeys, currKeys, prevShown, currShown);
+  const { ops, touchedCount } = buildWindowDeltaOps(deps, prevKeys, currKeys, prevShown, currShown, input.view.fields);
   if (prevOrdered.length > 0 && touchedCount / prevOrdered.length >= (deps.options.maxDeltaFraction ?? 0.3)) return snapResult;
   const deltaSig: ViewSig = {
     fieldsTag,
@@ -229,7 +245,7 @@ export function resolvePrevFieldsTagCore<TEntity extends EntityRecord>(
 ): readonly string[] | undefined | null {
   const prev = input.prev;
   if (prev === null || input.forceSnapshot || input.view.repairPrefix !== undefined) return null;
-  if ((prev.viewSig?.hop ?? 0) >= (deps.options.maxHop ?? 5)) return null;
+  if (!input.hasAttestation && (prev.viewSig?.hop ?? 0) >= (deps.options.maxHop ?? 5)) return null;
   if (prev.viewSig?.fieldsTag === undefined) return undefined;
   return decodeFieldsTag(
     deps.policy.knownPaths,

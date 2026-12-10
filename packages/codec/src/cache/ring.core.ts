@@ -1,5 +1,4 @@
-import type { EntityRecord, ProtocolVersion } from "@dyffr/contracts";
-import { resolveDigestPrefix } from "@dyffr/viewsig";
+import { type EntityRecord, type ProtocolVersion, findUniquePrefixHit } from "@dyffr/contracts";
 import type { MemoryBaselineRingState } from "./ring.types";
 
 function stripVerPrefix(ver: ProtocolVersion, compositeKeys: readonly string[]): readonly string[] {
@@ -24,13 +23,13 @@ export function ringGetCore<TEntity extends EntityRecord>(
   scopeOrPrefix: string,
   stateOrPrefix: string,
 ): readonly TEntity[] | null {
-  const scopeMatch = resolveDigestPrefix(stripVerPrefix(ver, [...state.scopes.keys()]), scopeOrPrefix);
-  if (scopeMatch.status !== "hit") return null;
-  const scopeMap = state.scopes.get(`${String(ver)}:${scopeMatch.value}`);
+  const scopeHit = findUniquePrefixHit(stripVerPrefix(ver, [...state.scopes.keys()]), scopeOrPrefix);
+  if (scopeHit === "miss" || scopeHit === "ambiguous") return null;
+  const scopeMap = state.scopes.get(`${String(ver)}:${scopeHit}`);
   if (scopeMap === undefined) return null;
-  const stateMatch = resolveDigestPrefix([...scopeMap.keys()], stateOrPrefix);
-  if (stateMatch.status !== "hit") return null;
-  return scopeMap.get(stateMatch.value) ?? null;
+  const stateHit = findUniquePrefixHit([...scopeMap.keys()], stateOrPrefix);
+  if (stateHit === "miss" || stateHit === "ambiguous") return null;
+  return scopeMap.get(stateHit) ?? null;
 }
 
 export function ringPutCore<TEntity extends EntityRecord>(

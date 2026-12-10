@@ -1,6 +1,5 @@
 [test]
 coverage = true
-coverageThreshold = 0
 coveragePathIgnorePatterns = ["scripts/**"]
 timeout = 10000
 preload = ["./scripts/test-preload.ts"]

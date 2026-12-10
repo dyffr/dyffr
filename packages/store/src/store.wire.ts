@@ -1,9 +1,14 @@
 import type { BaselineEntry, CryptoProvider, IntentRecord, ScopeMetadata, StoreBundle } from "@dyffr/contracts";
-import { decodeBinRecordCore, encodeBinRecordCore } from "./bin.core";
+import { decodeBinRecordCore, decodeVerifiedBaselineCore, encodeBinRecordCore } from "./bin.core";
 import { createFsStoreCore, parseScopeMetaTextCore, resolveCacheRootCore } from "./fs.core";
 import { decodeIntentRecordCore, encodeIntentRecordCore } from "./intent.core";
 import { acquireFlockCore, releaseFlockCore, tryAcquireFlockCore } from "./lock.core";
-import { createDefaultCryptoProviderCore, formatSecretHmacCore, resolveSecretKeyPathCore } from "./secrets.core";
+import {
+  createDefaultCryptoProviderCore,
+  createEphemeralCryptoProviderCore,
+  formatSecretHmacCore,
+  resolveSecretKeyPathCore,
+} from "./secrets.core";
 import type { FileLockHandle, FsStoreOptions } from "./store.types";
 
 export function encodeBinRecord(entry: BaselineEntry): Uint8Array {
@@ -12,6 +17,15 @@ export function encodeBinRecord(entry: BaselineEntry): Uint8Array {
 
 export function decodeBinRecord(bytes: Uint8Array, scope: string, expectedStateOrPrefix?: string): BaselineEntry {
   return decodeBinRecordCore(bytes, scope, expectedStateOrPrefix);
+}
+
+export function decodeVerifiedBaseline(
+  bytes: Uint8Array,
+  scope: string,
+  expectedStateOrPrefix: string,
+  onCorrupt: () => Promise<void> | void,
+): Promise<BaselineEntry | null> {
+  return decodeVerifiedBaselineCore(bytes, scope, expectedStateOrPrefix, onCorrupt);
 }
 
 export function encodeIntentRecord(record: IntentRecord): Uint8Array {
@@ -30,6 +44,7 @@ export function createFsStore(options: FsStoreOptions): StoreBundle {
   return createFsStoreCore(options, {
     encodeBin: encodeBinRecordCore,
     decodeBin: decodeBinRecordCore,
+    decodeVerified: decodeVerifiedBaselineCore,
     encodeIntent: encodeIntentRecordCore,
     decodeIntent: decodeIntentRecordCore,
     createCrypto: createDefaultCryptoProviderCore,
@@ -56,6 +71,10 @@ export function resolveSecretKeyPath(binName: string, stateHome?: string): strin
 
 export function formatSecretHmac(key: Uint8Array, value: string, fieldPath?: string): string {
   return formatSecretHmacCore(key, value, fieldPath);
+}
+
+export function createEphemeralCryptoProvider(): CryptoProvider {
+  return createEphemeralCryptoProviderCore();
 }
 
 export function createDefaultCryptoProvider(binName: string, stateHome?: string): CryptoProvider {

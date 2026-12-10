@@ -48,6 +48,18 @@ export function compareBytesCore(a: Uint8Array, b: Uint8Array): number {
   return a.length - b.length;
 }
 
+export function concatBytesCore(chunks: readonly Uint8Array[]): Uint8Array {
+  let total = 0;
+  for (const chunk of chunks) total += chunk.length;
+  const out = new Uint8Array(total);
+  let pos = 0;
+  for (const chunk of chunks) {
+    out.set(chunk, pos);
+    pos += chunk.length;
+  }
+  return out;
+}
+
 export function compareUtf8Core(a: string, b: string): number {
   return compareBytesCore(encodeUtf8Core(a), encodeUtf8Core(b));
 }

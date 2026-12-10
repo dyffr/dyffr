@@ -12,11 +12,8 @@ import type {
 } from "@dyffr/contracts";
 import { computeAttestation, parseHaveAttestation, verifyHaveAttestation } from "@dyffr/merkle";
 import { decodeFieldsTag } from "@dyffr/viewsig";
+import { failResult, resolvePipelineCrypto } from "./query-pipeline.core";
 import type { PipelineContext } from "./sdk.types";
-
-function failResult(code: string, hint: string, traceId: string, retryable = false): TransportInvocationResult {
-  return { outcome: "ERROR", exitCode: 1, error: { code, retryable, trace_id: traceId, hint } };
-}
 
 export function shouldForceSnapshot<TEntity extends EntityRecord>(
   ctx: PipelineContext<TEntity>,
@@ -35,7 +32,13 @@ export function shouldForceSnapshot<TEntity extends EntityRecord>(
   if (input.sync.have === undefined) return false;
   if (prevEntry === null) return true;
   try {
-    const slice = codec.slice({ entities: prevEntry.entities, viewSig: since.viewSig, priority, fieldsRegistry: registry });
+    const slice = codec.slice({
+      entities: prevEntry.entities,
+      viewSig: since.viewSig,
+      priority,
+      fieldsRegistry: registry,
+      alreadyProjected: true,
+    });
     const expected = computeAttestation(ctx.config.version, slice, ctx.policy.keyField, since.viewSig, ctx.config.codec?.hasher);
     return !verifyHaveAttestation(expected, parseHaveAttestation(input.sync.have));
   } catch {
@@ -46,7 +49,6 @@ export function shouldForceSnapshot<TEntity extends EntityRecord>(
 export async function handleNotModifiedQuery<TEntity extends EntityRecord>(
   ctx: PipelineContext<TEntity>,
   codec: CodecInstance<TEntity>,
-  crypto: CryptoProvider,
   scope: string,
   since: ParsedToken | null,
   prevEntry: BaselineEntry | null,
@@ -60,12 +62,22 @@ export async function handleNotModifiedQuery<TEntity extends EntityRecord>(
     if (fast !== null) return { outcome: "OK", exitCode: 0, frame: fast, renderEntities: fast.renderEntities };
   }
   if (prevEntry === null) return failResult("STALE_BASELINE", "NotModified without cached baseline", traceId, true);
-  const recCodec = createCodec<EntityRecord>(ctx.policy, { ...ctx.config.codec, crypto, protocolVer: ctx.config.version });
+  const recCodec = createCodec<EntityRecord>(ctx.policy, {
+    ...ctx.config.codec,
+    crypto: resolvePipelineCrypto(ctx),
+    protocolVer: ctx.config.version,
+  });
   const recView: ViewOptions<EntityRecord> = { ...view, priority: undefined };
   const framed = recCodec.frame({
     scope,
-    prev: { state: prevEntry.stateDigest, cas: prevEntry.cas, entities: prevEntry.entities, viewSig: since.viewSig },
-    curr: { state: prevEntry.stateDigest, cas: since.cas, entities: prevEntry.entities },
+    prev: {
+      state: prevEntry.stateDigest,
+      cas: prevEntry.cas,
+      entities: prevEntry.entities,
+      viewSig: since.viewSig,
+      alreadyProjected: true,
+    },
+    curr: { state: prevEntry.stateDigest, cas: since.cas, entities: prevEntry.entities, alreadyProjected: true },
     view: recView,
   });
   return { outcome: "OK", exitCode: 0, frame: framed, renderEntities: framed.renderEntities };

@@ -59,6 +59,17 @@ export interface BaselineStore {
   sweep?: ((maxBytes: number, ttlMs: number) => Promise<number>) | undefined;
 }
 
+export interface BinBaselineDeps {
+  readonly encodeBin: (entry: BaselineEntry) => Uint8Array;
+  readonly decodeVerified: (
+    bytes: Uint8Array,
+    scope: string,
+    state: string,
+    onCorrupt: () => Promise<void> | void,
+  ) => Promise<BaselineEntry | null>;
+  readonly parseScopeMeta: (text: string) => ScopeMetadata | null;
+}
+
 export interface IntentStore {
   getIntent(ver: ProtocolVersion, scope: string, opId: string): Promise<IntentRecord | null>;
   putIntentPending(record: IntentRecord): Promise<boolean>;

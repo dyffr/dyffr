@@ -21,8 +21,7 @@ import type {
   TransportProgressEvent,
   ViewSig,
 } from "@dyffr/contracts";
-import type { GateConfig, GatePollResult } from "@dyffr/gate";
-import type { MerkleAttestation } from "@dyffr/merkle";
+import type { GateConfig } from "@dyffr/gate";
 import type { FsStoreOptions, MemoryStoreOptions } from "@dyffr/store";
 import type { WalConfig } from "@dyffr/wal";
 
@@ -81,6 +80,12 @@ export interface MutateHandlerDef<TEntity extends EntityRecord, TArgs extends En
   readonly targetKey: (args: TArgs) => string;
   readonly requiredFields?: ((args: TArgs) => readonly string[]) | undefined;
   readonly requireOpId?: boolean | undefined;
+  readonly hasNativeCas?: boolean | undefined;
+  readonly plan?:
+    | ((params: { readonly args: TArgs; readonly curr: readonly EntityRecord[] }) =>
+        | Promise<readonly EntityRecord[]>
+        | readonly EntityRecord[])
+    | undefined;
   readonly run: (params: MutateRunParams<TArgs>) => Promise<MutateOutcome>;
   readonly reconcile?: ((params: { readonly opId: string }) => Promise<EntitySnapshot<TEntity> | null>) | undefined;
 }
@@ -89,14 +94,13 @@ export interface PipelineContext<TEntity extends EntityRecord = EntityRecord> {
   readonly config: AppBuilderConfig;
   readonly policy: CompiledEntityPolicy<TEntity>;
   readonly authz: (ctx: RequestAuthContext) => Promise<AuthzIdentity>;
-  readonly lastAttestation?: MerkleAttestation | undefined;
-  readonly lastGateResult?: GatePollResult<TEntity> | undefined;
 }
 
 export type QueryPipelineFn = <TEntity extends EntityRecord, TFilters extends EntityRecord>(
   ctx: PipelineContext<TEntity>,
   def: QueryHandlerDef<TEntity, TFilters>,
   input: TransportInvocationInput,
+  caps: TransportCapabilities,
   onProgress?: (event: TransportProgressEvent) => void,
 ) => Promise<TransportInvocationResult>;
 
@@ -105,6 +109,7 @@ export type MutatePipelineFn = <TEntity extends EntityRecord, TArgs extends Enti
   def: MutateHandlerDef<TEntity, TArgs>,
   queryRegistry: ReadonlyMap<string, RegisteredQueryAccessor>,
   input: TransportInvocationInput,
+  caps: TransportCapabilities,
   onProgress?: (event: TransportProgressEvent) => void,
 ) => Promise<TransportInvocationResult>;
 
@@ -112,6 +117,7 @@ export interface RegisteredQueryAccessor {
   readonly policy: CompiledEntityPolicy<EntityRecord>;
   readonly priority?: ((entity: EntityRecord) => number) | undefined;
   readonly fetch: (filters: JsonObject, keys?: readonly string[], ifNoneMatchCas?: string) => Promise<DriverFetchResult<EntityRecord>>;
+  readonly parseFilters: (rawFilters: JsonObject) => Promise<JsonObject>;
   readonly hooks: DriverReadHooks<EntityRecord>;
 }
 
@@ -144,26 +150,19 @@ export interface DyffrNamespace {
   app(config: AppBuilderConfig): DyffrAppBuilder<EntityRecord>;
 }
 
-export interface MutateHelpers {
-  readonly validateCaps: (caps: TransportCapabilities, input: TransportInvocationInput) => TransportInvocationResult | null;
-  readonly failResult: (code: string, hint: string, traceId: string, retryable?: boolean) => TransportInvocationResult;
-  readonly resolveCrypto: <T extends EntityRecord>(ctx: PipelineContext<T>) => CryptoProvider;
-  readonly normalizeJson: (val: EntityRecord) => JsonObject;
-  readonly authzDigest: (authz: AuthzIdentity) => string;
-}
-
 export interface MutateExecuteEnv<TEntity extends EntityRecord, TArgs extends EntityRecord> {
   readonly ctx: PipelineContext<TEntity>;
   readonly def: MutateHandlerDef<TEntity, TArgs>;
   readonly queryAcc: RegisteredQueryAccessor;
   readonly codec: CodecInstance<EntityRecord>;
+  readonly crypto: CryptoProvider;
   readonly args: TArgs;
   readonly scope: string;
+  readonly readFilters: JsonObject;
   readonly ifTok: ParsedToken | null;
   readonly prevEntry: BaselineEntry | null;
   readonly input: TransportInvocationInput;
   readonly caps: TransportCapabilities;
-  readonly helpers: MutateHelpers;
 }
 
 export type MutateStep<T> = { readonly error: TransportInvocationResult } | { readonly error?: undefined; readonly value: T };

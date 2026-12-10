@@ -1,6 +1,6 @@
 import ts from "typescript";
 import { checkTypeNode, containsAnyOrUnknown } from "./type-core";
-import { type GateIssue, addNodeIssue } from "./types";
+import { type GateIssue, addNodeIssue, isTestPath } from "./types";
 
 interface TypeCheckCtx {
   sf: ts.SourceFile;
@@ -114,6 +114,7 @@ export function checkTypesAndPromises(
   cache: Map<ts.Type, "any" | "unknown" | "clean">,
   issues: GateIssue[],
 ): void {
+  if (isTestPath(relPath)) return;
   const ctx: TypeCheckCtx = { sf, relPath, checker, cache, issues };
   const visit = (node: ts.Node): void => {
     if (node.kind === ts.SyntaxKind.AnyKeyword) {

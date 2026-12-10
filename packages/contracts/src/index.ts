@@ -3,6 +3,7 @@ export {
   bytesEqual,
   compareBytes,
   compareUtf8,
+  concatBytes,
   decodeBase64Url,
   decodeUtf8,
   encodeBase64Url,
@@ -13,6 +14,7 @@ export {
   toHex,
 } from "./bytes.wire";
 export { decodeCbor, encodeCbor } from "./cbor.wire";
+export { assertSafeId, type AxisValidationFailure, normalizeDotPath, parseDurationMs, validateAxisRequest } from "./common.wire";
 export {
   type AuthzIdentity,
   type Blake3Hasher,
@@ -32,7 +34,6 @@ export {
   DyffrDomainError,
   type DyffrErrorDetails,
   type DyffrErrorOptions,
-  UnimplementedError,
   ViewSigError,
   type ViewSigErrorCode,
 } from "./errors.types";
@@ -52,7 +53,7 @@ export {
   type ViewSig,
   WIRE_PREFIX_CHARS,
 } from "./frame.types";
-export { isJsonArray, isJsonObject, jsonValuesEqual, parseJsonValue, sanitizeJsonValue } from "./json.wire";
+export { isForbiddenKey, isJsonArray, isJsonObject, jsonValuesEqual, parseJsonValue, sanitizeJsonValue } from "./json.wire";
 export type {
   CompiledEntityPolicy,
   EntityPolicyConfig,
@@ -74,6 +75,7 @@ export {
   BIN_FORMAT_VERSION,
   DYFI_MAGIC,
   DYFR_MAGIC,
+  type BinBaselineDeps,
   type IntentFinalizeUpdate,
   type IntentRecord,
   type IntentStatus,

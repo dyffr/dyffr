@@ -1,41 +1,38 @@
 import {
-  type BaselineEntry,
   type BaselineStore,
+  type BinBaselineDeps,
+  type CryptoProvider,
   type IntentRecord,
   type IntentStore,
-  PROTOCOL_VERSION,
   type ProtocolVersion,
   type StoreBundle,
   WIRE_PREFIX_CHARS,
-  blake3Digest,
   decodeBase64Url,
   encodeBase64Url,
-  encodeUtf8,
   findUniquePrefixHit,
 } from "@dyffr/contracts";
 import { RedisClient } from "bun";
 import type { RedisClientAdapter, RedisStoreOptions } from "./redis.types";
 
-interface RedisBaselineDeps {
-  readonly encodeBin: (entry: BaselineEntry) => Uint8Array;
-  readonly decodeBin: (bytes: Uint8Array, scope: string, expectedStateOrPrefix?: string) => BaselineEntry;
-  readonly parseScopeMeta: (text: string) => ReturnType<BaselineStore["getScopeMeta"]> extends Promise<infer R> ? R : never;
-}
-
 interface RedisIntentDeps {
   readonly encodeIntent: (record: IntentRecord) => Uint8Array;
   readonly decodeIntent: (bytes: Uint8Array) => IntentRecord;
+  readonly createEphemeralCrypto: () => CryptoProvider;
 }
 
-type RedisStoreDeps = RedisBaselineDeps & RedisIntentDeps;
+type RedisStoreDeps = BinBaselineDeps & RedisIntentDeps;
 
 function defaultClientAdapter(url?: string): RedisClientAdapter {
   const client = url !== undefined ? new RedisClient(url) : Bun.redis;
   return {
     get: (key) => client.get(key),
     set: (key, value) => client.set(key, value),
+    setNx: async (key, value, ttlSeconds) => {
+      const args: string[] = ttlSeconds !== undefined && ttlSeconds > 0 ? [key, value, "EX", String(ttlSeconds), "NX"] : [key, value, "NX"];
+      const res: string | null = await client.send("SET", args);
+      return res === "OK";
+    },
     del: (key) => client.del(key),
-    incr: (key) => client.incr(key),
     expire: (key, seconds) => client.expire(key, seconds),
     sadd: (key, member) => client.sadd(key, member),
     smembers: (key) => client.smembers(key),
@@ -82,12 +79,7 @@ function createRedisBaselines(
         await client.del(key);
         return null;
       }
-      try {
-        return deps.decodeBin(bytes, scope, state);
-      } catch {
-        await client.del(key);
-        return null;
-      }
+      return deps.decodeVerified(bytes, scope, state, () => client.del(key).then(() => undefined));
     },
     putBaseline: async (entry) => {
       const key = buildRedisKeyCore(prefix, entry.protocolVer, "state", entry.scope, entry.stateDigest);
@@ -121,10 +113,11 @@ function createRedisIntents(client: RedisClientAdapter, prefix: string, ttlSecon
     },
     putIntentPending: async (record) => {
       const key = buildRedisKeyCore(prefix, record.protocolVer, "intent", record.scope, record.opId);
-      const claim = await client.incr(`${key}:claim`);
-      if (ttlSeconds !== undefined && ttlSeconds > 0) await client.expire(`${key}:claim`, ttlSeconds);
-      if (claim !== 1) return false;
-      await client.set(key, encodeBase64Url(deps.encodeIntent(record)));
+      const encoded = encodeBase64Url(deps.encodeIntent(record));
+      if (client.setNx !== undefined) return client.setNx(key, encoded, ttlSeconds);
+      const existing = await client.get(key);
+      if (existing !== null) return false;
+      await client.set(key, encoded);
       if (ttlSeconds !== undefined && ttlSeconds > 0) await client.expire(key, ttlSeconds);
       return true;
     },
@@ -145,14 +138,9 @@ export function createRedisStoreCore(options: RedisStoreOptions | undefined, dep
   const client = options?.client ?? defaultClientAdapter(options?.url);
   const prefix = options?.keyPrefix ?? "dyffr";
   const ttlSeconds = options?.ttlSeconds;
-  const ver = options?.protocolVer ?? PROTOCOL_VERSION;
-  const fallbackCrypto = {
-    hmac: (val: string, fieldPath?: string): string =>
-      `hmac:${encodeBase64Url(blake3Digest(encodeUtf8(`dyffr:v${String(ver)}:${fieldPath ?? ""}\0${val}`), 16))}`,
-  };
   return {
     baselines: createRedisBaselines(client, prefix, ttlSeconds, deps),
     intents: createRedisIntents(client, prefix, ttlSeconds, deps),
-    crypto: options?.crypto ?? fallbackCrypto,
+    crypto: options?.crypto ?? deps.createEphemeralCrypto(),
   };
 }

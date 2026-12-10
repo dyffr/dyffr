@@ -1,5 +1,5 @@
 import type { EntityRecord, JsonObject, JsonSchemaSpec, StandardSchemaResult, TransportApp } from "@dyffr/contracts";
-import { Store, dyffr } from "@dyffr/sdk";
+import { Store, type StoreAutoOptions, dyffr } from "@dyffr/sdk";
 import { createStoreApi } from "./store-api.core";
 import type { Order } from "./store-api.types";
 
@@ -12,9 +12,9 @@ interface UpdateOrderArgs extends EntityRecord {
   readonly id: string;
   readonly status?: Order["status"] | undefined;
   readonly city?: string | undefined;
+  readonly addSku?: string | undefined;
+  readonly qty?: number | undefined;
 }
-
-const storeApi = createStoreApi();
 
 const FiltersSchema: JsonSchemaSpec<OrderFilterArgs> = {
   type: "object",
@@ -33,6 +33,8 @@ const UpdateSchema: JsonSchemaSpec<UpdateOrderArgs> = {
     id: { type: "string" },
     status: { type: "string", enum: ["pending", "packed", "shipped", "canceled"] },
     city: { type: "string" },
+    addSku: { type: "string" },
+    qty: { type: "integer" },
   },
   required: ["id"],
   decode: (v: JsonObject): StandardSchemaResult<UpdateOrderArgs> => {
@@ -40,7 +42,15 @@ const UpdateSchema: JsonSchemaSpec<UpdateOrderArgs> = {
     if (typeof id !== "string" || id.length === 0) return { issues: [{ message: "id is required", path: ["id"] }] };
     const s = v["status"];
     const status = s === "pending" || s === "packed" || s === "shipped" || s === "canceled" ? s : undefined;
-    return { value: { id, status, city: typeof v["city"] === "string" ? v["city"] : undefined } };
+    return {
+      value: {
+        id,
+        status,
+        city: typeof v["city"] === "string" ? v["city"] : undefined,
+        addSku: typeof v["addSku"] === "string" ? v["addSku"] : undefined,
+        qty: typeof v["qty"] === "number" && Number.isInteger(v["qty"]) && v["qty"] > 0 ? v["qty"] : undefined,
+      },
+    };
   },
 };
 
@@ -57,31 +67,37 @@ const OrderPolicy = dyffr.bind<Order>(
   ["id", "customer", "tier", "status", "ship", "items", "etaMin", "updatedAt", "cardToken", "reqId"],
 );
 
-export const shopApp: TransportApp = dyffr
-  .app({ name: "shop", version: 1, store: Store.auto("shop") })
-  .authz(async (ctx) => ({
-    principal: ctx.headers["x-staff-id"] ?? "staff-default",
-    scope: ctx.headers["x-warehouse-role"] ?? "fulfillment",
-  }))
-  .entity(OrderPolicy)
-  .query("orders", {
-    filters: FiltersSchema,
-    priority: (o) => (o.tier === "vip" ? 0 : 1),
-    fetch: async ({ filters, keys, ifNoneMatchCas }) => {
-      const res = await storeApi.listOrders(filters, keys, { ifNoneMatchCas });
-      if (res.notModified === true) return { notModified: true };
-      return { entities: res.items, cas: res.etag };
-    },
-  })
-  .mutate("updateOrder", {
-    args: UpdateSchema,
-    readScope: "orders",
-    writeScope: (a) => ({ status: a.status }),
-    targetKey: (a) => a.id,
-    requireOpId: true,
-    run: async ({ args, cas, opId }) => storeApi.patchOrder(args.id, args, { ifMatch: cas, idempotencyKey: opId }),
-    reconcile: async ({ opId }) => {
-      const found = await storeApi.findOrderByOpId(opId);
-      return found !== null ? { entities: [found.order], cas: found.etag } : null;
-    },
-  });
+export function createShopApp(storeOptions?: StoreAutoOptions): TransportApp {
+  const storeApi = createStoreApi();
+  return dyffr
+    .app({ name: "shop", version: 1, store: Store.auto("shop", storeOptions) })
+    .authz(async (ctx) => ({
+      principal: ctx.headers["x-staff-id"] ?? "staff-default",
+      scope: ctx.headers["x-warehouse-role"] ?? "fulfillment",
+    }))
+    .entity(OrderPolicy)
+    .query("orders", {
+      filters: FiltersSchema,
+      priority: (o) => (o.tier === "vip" ? 0 : 1),
+      fetch: async ({ filters, keys, ifNoneMatchCas }) => {
+        const res = await storeApi.listOrders(filters, keys, { ifNoneMatchCas });
+        if (res.notModified === true) return { notModified: true };
+        return { entities: res.items, cas: res.etag };
+      },
+    })
+    .mutate("updateOrder", {
+      args: UpdateSchema,
+      readScope: "orders",
+      writeScope: (a) => ({ status: a.status }),
+      targetKey: (a) => a.id,
+      requireOpId: true,
+      plan: ({ args }) => storeApi.previewPatchOrder(args.id, args),
+      run: async ({ args, cas, opId }) => storeApi.patchOrder(args.id, args, { ifMatch: cas, idempotencyKey: opId }),
+      reconcile: async ({ opId }) => {
+        const found = await storeApi.findOrderByOpId(opId);
+        return found !== null ? { entities: [found.order], cas: found.etag } : null;
+      },
+    });
+}
+
+export const shopApp: TransportApp = createShopApp();

@@ -5,11 +5,9 @@ import {
   type ProtocolVersion,
   type ScopeMetadata,
   type StoreBundle,
-  blake3Digest,
-  encodeBase64Url,
-  encodeUtf8,
   findUniquePrefixHit,
 } from "@dyffr/contracts";
+import { createEphemeralCryptoProviderCore } from "./secrets.core";
 import type { MemoryBaselineStoreState, MemoryStoreOptions } from "./store.types";
 
 function stripVerScopeKeys(ver: ProtocolVersion, keys: readonly string[]): readonly string[] {
@@ -131,10 +129,7 @@ function createMemoryIntentStore(): IntentStore {
 
 export function createMemoryStoreCore(options?: MemoryStoreOptions): StoreBundle {
   const storeState = createMemoryStoreStateCore(64);
-  const crypto = options?.crypto ?? {
-    hmac: (val: string, fieldPath?: string): string =>
-      `hmac:${encodeBase64Url(blake3Digest(encodeUtf8(`dyffr:v1:${fieldPath ?? ""}\0${val}`), 16))}`,
-  };
+  const crypto = options?.crypto ?? createEphemeralCryptoProviderCore();
   return {
     baselines: {
       getBaseline: (ver, s, st) => memoryGetBaselineCore(storeState, ver, s, st),

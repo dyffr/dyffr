@@ -56,6 +56,7 @@
       "name": "@dyffr/gate",
       "version": "1.0.0",
       "dependencies": {
+        "@dyffr/codec": "workspace:*",
         "@dyffr/contracts": "workspace:*",
         "@dyffr/store": "workspace:*",
       },
@@ -123,6 +124,7 @@
       "version": "1.0.0",
       "dependencies": {
         "@dyffr/contracts": "workspace:*",
+        "@dyffr/store": "workspace:*",
       },
     },
   },

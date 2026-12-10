@@ -2,12 +2,15 @@ import {
   type CompiledEntityPolicy,
   type EntityPriority,
   type EntityRecord,
+  type EntityValue,
   type JsonObject,
   type JsonValue,
   type PriorityRankRule,
+  type ViewSig,
   compareUtf8,
   isJsonObject,
   jsonValuesEqual,
+  normalizeDotPath,
 } from "@dyffr/contracts";
 import { CodecError } from "../errors.types";
 import type { OrderedItem } from "./slicer.types";
@@ -44,13 +47,26 @@ function writeDotValue(target: Record<string, JsonValue>, path: string, value: J
   if (leaf !== undefined) curr[leaf] = value;
 }
 
+function writeKeyField(target: Record<string, JsonValue>, baseObj: JsonObject, keyField: string): void {
+  const keyVal = readDotValue(baseObj, keyField);
+  if (keyVal !== undefined) writeDotValue(target, keyField, keyVal);
+}
+
+export function decodePointerToDotPathCore(pointer: string): string {
+  if (!pointer.startsWith("/")) return normalizeDotPath(pointer);
+  return pointer
+    .slice(1)
+    .split("/")
+    .map((seg) => seg.replaceAll("~1", "/").replaceAll("~0", "~"))
+    .join(".");
+}
+
 export function selectFieldsOnEntityCore(keyField: string, baseObj: JsonObject, fields: readonly string[] | undefined): JsonObject {
   if (fields === undefined || fields.length === 0) return baseObj;
   const out: Record<string, JsonValue> = {};
-  const keyVal = baseObj[keyField];
-  if (keyVal !== undefined) out[keyField] = keyVal;
+  writeKeyField(out, baseObj, keyField);
   for (const field of fields) {
-    const norm = field.startsWith("/") ? field.slice(1).replaceAll("/", ".") : field;
+    const norm = normalizeDotPath(field, true);
     const val = readDotValue(baseObj, norm);
     if (val !== undefined) writeDotValue(out, norm, val);
   }
@@ -107,11 +123,35 @@ export function sliceToCutKeyCore<TEntity extends EntityRecord>(
 }
 
 export function extractEntityKeyCore<TEntity extends EntityRecord>(policy: CompiledEntityPolicy<TEntity>, entity: TEntity): string {
-  const keyVal = entity[policy.keyField];
+  const segments = policy.keyField.split(".");
+  let curr: EntityValue = entity[segments[0] ?? ""];
+  for (const seg of segments.slice(1)) {
+    if (curr === undefined || !isJsonObject(curr)) {
+      throw new CodecError("INVALID_ENTITY_KEY", `Entity missing primary key "${policy.keyField}"`);
+    }
+    curr = curr[seg];
+  }
+  const keyVal = curr;
   if (typeof keyVal !== "string" || keyVal.length === 0) {
     throw new CodecError("INVALID_ENTITY_KEY", `Entity missing primary key "${policy.keyField}"`);
   }
   return keyVal;
+}
+
+export function checkWindowMembershipCore<TEntity extends EntityRecord>(
+  sorted: readonly OrderedItem<TEntity>[],
+  viewSig: ViewSig | null,
+  targetKey: string,
+): "in" | "hidden" | "missing_bound" {
+  const afterIdx = viewSig?.afterKey !== undefined ? sorted.findIndex((item) => item.key === viewSig.afterKey) : -2;
+  if (afterIdx === -1) return "missing_bound";
+  const cutIdx = viewSig?.cutKey !== undefined ? sorted.findIndex((item) => item.key === viewSig.cutKey) : -2;
+  if (cutIdx === -1) return "missing_bound";
+  const targetIdx = sorted.findIndex((item) => item.key === targetKey);
+  if (targetIdx === -1) return "hidden";
+  if (afterIdx >= 0 && targetIdx <= afterIdx) return "hidden";
+  if (cutIdx >= 0 && targetIdx > cutIdx) return "hidden";
+  return "in";
 }
 
 export function slicesEqualCore(a: readonly JsonObject[], b: readonly JsonObject[]): boolean {

@@ -5,11 +5,11 @@ import {
   type EntityRecord,
   type JsonObject,
   type JsonValue,
+  PROTOCOL_VERSION,
   type ProtocolVersion,
   blake3Digest,
   compareUtf8,
   encodeBase64Url,
-  isJsonArray,
 } from "@dyffr/contracts";
 
 type EncodeCborFn = (value: JsonValue) => Uint8Array;
@@ -49,7 +49,7 @@ export function computeSchemaHashCore<TEntity extends EntityRecord>(
         ? { path: rule.path, map: rule.map, defaultRank: rule.defaultRank }
         : { path: rule.path, map: rule.map },
     );
-  const tuple: JsonValue = [1, policy.name, policy.keyField, classPairs, mapPairs, rankObjs];
+  const tuple: JsonValue = [PROTOCOL_VERSION, policy.name, policy.keyField, classPairs, mapPairs, rankObjs];
   return toBase64UrlPrefixCore(hashCbor(tuple, encodeCbor, hasher), 22);
 }
 
@@ -62,8 +62,7 @@ export function computeScopeCore(
   encodeCbor: EncodeCborFn,
   hasher?: Blake3Hasher,
 ): string {
-  const scopeVal: JsonValue = isJsonArray(authz.scope) ? authz.scope : authz.scope;
-  const tuple: JsonValue = [protocolVer, cmd, filters, { principal: authz.principal, scope: scopeVal }, schemaHash];
+  const tuple: JsonValue = [protocolVer, cmd, filters, { principal: authz.principal, scope: authz.scope }, schemaHash];
   return toBase64UrlPrefixCore(hashCbor(tuple, encodeCbor, hasher), 22);
 }
 

@@ -39,16 +39,39 @@ function applyDeltaFrame(
 ): ReadonlyMap<string, JsonObject> {
   const next = new Map(prev);
   for (const line of lines.slice(1)) {
+    if (line.startsWith("... ") || line.startsWith("< ")) continue;
     if (line.startsWith("- ")) {
       const k = line.slice(2).trim();
-      if (!k.includes("*")) next.delete(k);
+      const collapseMatch = /^(.*)\*\s+\([0-9]+\)$/.exec(k);
+      if (collapseMatch?.[1] !== undefined) {
+        for (const existingKey of [...next.keys()]) {
+          if (existingKey.startsWith(collapseMatch[1])) next.delete(existingKey);
+        }
+      } else if (!k.includes("*")) {
+        next.delete(k);
+      }
     } else if (line.startsWith("+ ") || line.startsWith("> ")) {
       const rest = line.slice(2);
       const key = entityKey(rest);
       next.set(key, { [keyField]: key, raw: rest });
+    } else if (line.startsWith("~ ")) {
+      const rest = line.slice(2);
+      const key = entityKey(rest);
+      const prevObj = next.get(key) ?? { [keyField]: key };
+      const prevRaw = typeof prevObj["raw"] === "string" ? prevObj["raw"] : "";
+      next.set(key, { ...prevObj, raw: `${prevRaw}|${rest.slice(key.length).trim()}` });
     }
   }
   return next;
+}
+
+function replaceTokenCas(token: string, newCas: string): string {
+  const tilde = token.indexOf("~");
+  const head = tilde === -1 ? token : token.slice(0, tilde);
+  const tail = tilde === -1 ? "" : token.slice(tilde);
+  const colon = head.lastIndexOf(":");
+  if (colon === -1) return token;
+  return `${head.slice(0, colon + 1)}${newCas}${tail}`;
 }
 
 function defaultApplyFrame(prev: ReadonlyMap<string, JsonObject>, frameText: string, keyField: string): ReadonlyMap<string, JsonObject> {
@@ -109,8 +132,7 @@ function updateProxyState(
   }
   if (!result.isError && text !== undefined && text.startsWith("=:") && existing !== undefined) {
     const newCas = text.slice(2).trim();
-    const colon = existing.token.lastIndexOf(":");
-    if (colon !== -1) states.set(name, { ...existing, token: `${existing.token.slice(0, colon + 1)}${newCas}` });
+    states.set(name, { ...existing, token: replaceTokenCas(existing.token, newCas) });
   }
 }
 

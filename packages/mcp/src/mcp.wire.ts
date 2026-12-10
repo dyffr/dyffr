@@ -71,7 +71,7 @@ export function serveMcpStdio(app: TransportApp, options?: McpStdioOptions): Pro
   return serveMcpStdioCore(app, options, transportDeps());
 }
 
-export function serveMcp(app: TransportApp, options?: ServeMcpOptions): Promise<void> {
+export function serveMcp(app: TransportApp, options?: ServeMcpOptions): Promise<McpHttpServerHandle | undefined> {
   return serveMcpCore(app, options, {
     serveStdio: (target: TransportApp, opts?: McpStdioOptions) => serveMcpStdioCore(target, opts, transportDeps()),
     serveHttp: (target: TransportApp, opts?: McpHttpOptions) => serveMcpHttpCore(target, opts, transportDeps()),

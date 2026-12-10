@@ -1,4 +1,4 @@
-import { type DiffOp, type JsonObject, type JsonValue, isJsonObject, jsonValuesEqual } from "@dyffr/contracts";
+import { type DiffOp, type JsonObject, type JsonValue, compareUtf8, isJsonArray, isJsonObject, jsonValuesEqual } from "@dyffr/contracts";
 
 function escapePointerSegment(seg: string): string {
   return seg.replaceAll("~", "~0").replaceAll("/", "~1");
@@ -22,13 +22,12 @@ function diffChildValue(key: string, pointer: string, prevVal: JsonValue | undef
 }
 
 function diffJsonObject(key: string, basePointer: string, prevObj: JsonObject, currObj: JsonObject): readonly DiffOp[] {
-  const orderedKeys: string[] = [];
-  for (const k of Object.keys(currObj)) orderedKeys.push(k);
+  const keySet = new Set<string>(Object.keys(currObj));
   for (const k of Object.keys(prevObj)) {
-    if (!Object.hasOwn(currObj, k)) orderedKeys.push(k);
+    if (!keySet.has(k)) keySet.add(k);
   }
   const ops: DiffOp[] = [];
-  for (const prop of orderedKeys) {
+  for (const prop of [...keySet].toSorted(compareUtf8)) {
     const pointer = `${basePointer}/${escapePointerSegment(prop)}`;
     ops.push(...diffChildValue(key, pointer, prevObj[prop], currObj[prop]));
   }
@@ -47,7 +46,7 @@ function indexByKey(entities: readonly JsonObject[], keyField: string): Readonly
 function findBestCollapsePrefix(removedKeys: readonly string[], survivingKeys: readonly string[]): string | null {
   const counts = new Map<string, number>();
   for (const key of removedKeys) {
-    for (let len = 2; len < key.length; len++) {
+    for (let len = 1; len < key.length; len++) {
       const prefix = key.slice(0, len);
       counts.set(prefix, (counts.get(prefix) ?? 0) + 1);
     }
@@ -64,11 +63,32 @@ function findBestCollapsePrefix(removedKeys: readonly string[], survivingKeys: r
   return bestPrefix;
 }
 
+function normalizeKeyedMaps(entity: JsonObject, keyedMaps?: Readonly<Record<string, string>>): JsonObject {
+  if (keyedMaps === undefined) return entity;
+  const entries: [string, JsonValue][] = [];
+  for (const [k, v] of Object.entries(entity)) {
+    const subKeyField = keyedMaps[k];
+    if (subKeyField !== undefined && isJsonArray(v)) {
+      const mapEntries: [string, JsonValue][] = [];
+      for (const item of v) {
+        if (!isJsonObject(item)) continue;
+        const subKey = item[subKeyField];
+        if (typeof subKey !== "string" || subKey.length === 0) continue;
+        mapEntries.push([subKey, stripKeyAttr(item, subKeyField)]);
+      }
+      entries.push([k, Object.fromEntries(mapEntries)]);
+      continue;
+    }
+    entries.push([k, v]);
+  }
+  return Object.fromEntries(entries);
+}
+
 export function computeEntityDiffsCore(
   prevEntities: readonly JsonObject[],
   currEntities: readonly JsonObject[],
   keyField: string,
-  _keyedMaps?: Readonly<Record<string, string>>,
+  keyedMaps?: Readonly<Record<string, string>>,
 ): readonly DiffOp[] {
   const prevMap = indexByKey(prevEntities, keyField);
   const currMap = indexByKey(currEntities, keyField);
@@ -76,10 +96,17 @@ export function computeEntityDiffsCore(
   for (const [key, curr] of currMap) {
     const prev = prevMap.get(key);
     if (prev === undefined) {
-      ops.push({ kind: "add", key, attrs: stripKeyAttr(curr, keyField) });
+      ops.push({ kind: "add", key, attrs: normalizeKeyedMaps(stripKeyAttr(curr, keyField), keyedMaps) });
       continue;
     }
-    ops.push(...diffJsonObject(key, "", stripKeyAttr(prev, keyField), stripKeyAttr(curr, keyField)));
+    ops.push(
+      ...diffJsonObject(
+        key,
+        "",
+        normalizeKeyedMaps(stripKeyAttr(prev, keyField), keyedMaps),
+        normalizeKeyedMaps(stripKeyAttr(curr, keyField), keyedMaps),
+      ),
+    );
   }
   for (const key of prevMap.keys()) {
     if (!currMap.has(key)) ops.push({ kind: "remove", key });

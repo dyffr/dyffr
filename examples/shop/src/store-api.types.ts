@@ -54,4 +54,5 @@ export interface StoreApi {
     opts: { readonly ifMatch: string | null; readonly idempotencyKey: string | null },
   ): Promise<MutateOutcome>;
   findOrderByOpId(opId: string): Promise<{ readonly order: Order; readonly etag: string } | null>;
+  previewPatchOrder(id: string, input: UpdateOrderInput): readonly Order[];
 }

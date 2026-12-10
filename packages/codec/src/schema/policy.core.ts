@@ -1,10 +1,29 @@
-import type { CompiledEntityPolicy, EntityPolicyConfig, EntityPolicyIr, EntityRecord, FieldClass } from "@dyffr/contracts";
+import {
+  type CompiledEntityPolicy,
+  type EntityPolicyConfig,
+  type EntityPolicyIr,
+  type EntityRecord,
+  type FieldClass,
+  PROTOCOL_VERSION,
+  type PriorityRankRule,
+  normalizeDotPath,
+} from "@dyffr/contracts";
 import { CodecError } from "../errors.types";
 
-function normalizeDotPath(path: string): string {
-  const stripped = path.startsWith("/") ? path.slice(1) : path;
-  return stripped.replaceAll("/", ".");
-}
+const IR_ALLOWED_KEYS: readonly string[] = [
+  "version",
+  "name",
+  "key",
+  "identity",
+  "volatile",
+  "writableVolatile",
+  "secret",
+  "noise",
+  "keyedMaps",
+  "knownPaths",
+  "isClosedSchema",
+  "priorityRanks",
+];
 
 function registerClassList(
   target: Readonly<Record<string, FieldClass>>,
@@ -13,7 +32,7 @@ function registerClassList(
 ): Record<string, FieldClass> {
   const additions: Record<string, FieldClass> = {};
   for (const rawPath of paths ?? []) {
-    const path = normalizeDotPath(rawPath);
+    const path = normalizeDotPath(rawPath, true);
     const existing = target[path];
     if (existing !== undefined && existing !== fieldClass) {
       throw new CodecError("INVALID_POLICY", `Conflicting field classifications for path "${path}": ${existing} vs ${fieldClass}`);
@@ -45,7 +64,7 @@ export function bindEntityPolicyCore<TEntity extends EntityRecord>(
   if (!name || !config.key) {
     throw new CodecError("INVALID_POLICY", "Entity policy requires non-empty name and key field");
   }
-  const keyField = normalizeDotPath(config.key);
+  const keyField = normalizeDotPath(config.key, true);
   const base: Record<string, FieldClass> = { [keyField]: "key" };
   const withIdentity = registerClassList(base, config.identity, "identity");
   const withVolatile = registerClassList(withIdentity, config.volatile, "volatile");
@@ -56,9 +75,9 @@ export function bindEntityPolicyCore<TEntity extends EntityRecord>(
     name,
     keyField,
     config,
-    knownPaths: (knownPaths ?? []).map(normalizeDotPath),
+    knownPaths: (knownPaths ?? []).map((p) => normalizeDotPath(p, true)),
     fieldClasses,
-    writableVolatile: (config.writableVolatile ?? []).map(normalizeDotPath),
+    writableVolatile: (config.writableVolatile ?? []).map((p) => normalizeDotPath(p, true)),
     keyedMaps: config.keyedMaps ?? {},
     isClosedSchema: knownPaths !== undefined,
     priorityRanks: config.priorityRanks ?? [],
@@ -82,10 +101,47 @@ export function exportPolicyIrCore<TEntity extends EntityRecord>(policy: Compile
   };
 }
 
+function isStringList(value: readonly string[]): boolean {
+  return value.every((x) => typeof x === "string");
+}
+
+function isPriorityRankRuleValid(rule: PriorityRankRule): boolean {
+  return (
+    typeof rule === "object" &&
+    rule !== null &&
+    typeof rule.path === "string" &&
+    rule.path.length > 0 &&
+    typeof rule.map === "object" &&
+    rule.map !== null &&
+    Object.values(rule.map).every((v) => typeof v === "number")
+  );
+}
+
+function allRulesValid(rules: readonly PriorityRankRule[]): boolean {
+  return rules.every(isPriorityRankRuleValid);
+}
+
+function assertValidIrArraysAndRanks(ir: EntityPolicyIr): void {
+  const lists = [ir.identity, ir.volatile, ir.writableVolatile, ir.secret, ir.noise, ir.knownPaths];
+  if (!lists.every(isStringList)) {
+    throw new CodecError("INVALID_POLICY", "Invalid EntityPolicyIr field lists");
+  }
+  if (typeof ir.isClosedSchema !== "boolean" || typeof ir.keyedMaps !== "object" || ir.keyedMaps === null) {
+    throw new CodecError("INVALID_POLICY", "Invalid EntityPolicyIr metadata");
+  }
+  if (Object.values(ir.keyedMaps).some((v) => typeof v !== "string")) {
+    throw new CodecError("INVALID_POLICY", "Invalid EntityPolicyIr keyedMaps");
+  }
+  if (!allRulesValid(ir.priorityRanks)) {
+    throw new CodecError("INVALID_POLICY", "Invalid priorityRank rule in EntityPolicyIr");
+  }
+}
+
 export function importPolicyIrCore(ir: EntityPolicyIr): CompiledEntityPolicy<EntityRecord> {
-  if (ir.version !== 1 || !ir.name || !ir.key) {
+  if (ir.version !== PROTOCOL_VERSION || !ir.name || !ir.key || Object.keys(ir).some((k) => !IR_ALLOWED_KEYS.includes(k))) {
     throw new CodecError("INVALID_POLICY", "Invalid EntityPolicyIr header");
   }
+  assertValidIrArraysAndRanks(ir);
   return bindEntityPolicyCore(
     ir.name,
     {

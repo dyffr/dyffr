@@ -5,8 +5,10 @@ import {
   type JsonValue,
   type ViewSig,
   ViewSigError,
+  compareUtf8,
   isJsonObject,
   jsonValuesEqual,
+  normalizeDotPath,
 } from "@dyffr/contracts";
 import type { DecodeFieldsFn, MatchPrefixFn, ScopeValidationInput, VisibilityCheckInput } from "./occ.types";
 
@@ -29,14 +31,19 @@ function filtersContain(readFilters: JsonValue, writeFilters: JsonValue): boolea
 }
 
 function isFieldVisible(visibleFields: readonly string[], requiredField: string): boolean {
-  const normalized = requiredField.startsWith("/") ? requiredField.slice(1).replaceAll("/", ".") : requiredField;
+  const normalized = normalizeDotPath(requiredField);
   for (const field of visibleFields) {
     if (field === normalized || normalized.startsWith(`${field}.`)) return true;
   }
   return false;
 }
 
-function assertInWindowBounds(targetKey: string, viewSig: ViewSig, inWindow: VisibilityCheckInput["inWindow"]): void {
+function assertInWindowBounds(
+  targetKey: string,
+  viewSig: ViewSig,
+  inWindow: VisibilityCheckInput["inWindow"],
+  compareKeys: (a: string, b: string) => number,
+): void {
   if (viewSig.afterKey === undefined && viewSig.cutKey === undefined) return;
   if (inWindow !== undefined) {
     const allowed = typeof inWindow === "function" ? inWindow(viewSig.afterKey, viewSig.cutKey) : inWindow;
@@ -47,10 +54,10 @@ function assertInWindowBounds(targetKey: string, viewSig: ViewSig, inWindow: Vis
     }
     return;
   }
-  if (viewSig.afterKey !== undefined && targetKey <= viewSig.afterKey) {
+  if (viewSig.afterKey !== undefined && compareKeys(targetKey, viewSig.afterKey) <= 0) {
     throw new ViewSigError("HIDDEN_TARGET", `target ${targetKey} at or before afterKey ${viewSig.afterKey}`);
   }
-  if (viewSig.cutKey !== undefined && targetKey > viewSig.cutKey) {
+  if (viewSig.cutKey !== undefined && compareKeys(targetKey, viewSig.cutKey) > 0) {
     throw new ViewSigError("HIDDEN_TARGET", `target ${targetKey} beyond cutKey ${viewSig.cutKey}`);
   }
 }
@@ -93,5 +100,5 @@ export function assertVisibleCore<TEntity extends EntityRecord>(
       }
     }
   }
-  assertInWindowBounds(input.targetKey, viewSig, input.inWindow);
+  assertInWindowBounds(input.targetKey, viewSig, input.inWindow, input.compareKeys ?? compareUtf8);
 }

@@ -1,40 +1,13 @@
 import { type JsonObject, type JsonValue, type TransportApp, decodeUtf8, isJsonObject, parseJsonValue } from "@dyffr/contracts";
 import type { McpStdioOptions, McpTransportDeps } from "./mcp.types";
+import { executeToolCallRpcCore, extractCallParamsCore, handleStaticRpcCore, rpcErrPayload, rpcOkPayload } from "./rpc.core";
 
 function rpcOk(id: JsonValue, result: object): string {
-  return JSON.stringify({ jsonrpc: "2.0", id, result });
+  return JSON.stringify(rpcOkPayload(id, result));
 }
 
 function rpcErr(id: JsonValue, code: number, message: string): string {
-  return JSON.stringify({ jsonrpc: "2.0", id, error: { code, message } });
-}
-
-async function handleToolCallRpc(
-  app: TransportApp,
-  rawMsg: JsonObject,
-  id: JsonValue,
-  deps: McpTransportDeps,
-  options: McpStdioOptions | undefined,
-  emitLine: (line: string) => void,
-): Promise<string> {
-  const params = rawMsg["params"];
-  if (params === undefined || !isJsonObject(params)) return rpcErr(id, -32602, "Invalid tools/call params");
-  const name = params["name"];
-  if (typeof name !== "string") return rpcErr(id, -32602, "Invalid tools/call params");
-  const rawArgs = params["arguments"] !== undefined && isJsonObject(params["arguments"]) ? params["arguments"] : {};
-  const meta = params["_meta"];
-  const progTok = meta !== undefined && isJsonObject(meta) ? meta["progressToken"] : undefined;
-  const { args, sync } = deps.extractSync(rawArgs, app.capabilities);
-  const result = await app.invoke(
-    { command: name, args, sync, traceId: crypto.randomUUID(), authHeader: options?.authHeader, headers: options?.headers },
-    (ev) => {
-      if (typeof progTok === "string" || typeof progTok === "number") {
-        emitLine(JSON.stringify({ jsonrpc: "2.0", ...deps.formatProgress(progTok, ev) }));
-      }
-    },
-  );
-  const mapped = deps.mapOutcome(result);
-  return rpcOk(id, { isError: mapped.isError, content: mapped.content, ...(mapped._meta ? { _meta: mapped._meta } : {}) });
+  return JSON.stringify(rpcErrPayload(id, code, message));
 }
 
 async function handleRpcMessage(
@@ -48,15 +21,16 @@ async function handleRpcMessage(
   const id = rawMsg["id"];
   if (typeof method !== "string") return id !== undefined ? rpcErr(id, -32600, "Invalid Request") : null;
   if (id === undefined) return null;
-  if (method === "initialize") {
-    return rpcOk(id, {
-      protocolVersion: options?.protocolVersion ?? "2024-11-05",
-      capabilities: { tools: {} },
-      serverInfo: { name: app.name, version: String(app.version) },
-    });
+  const staticRes = handleStaticRpcCore(app, method, options?.protocolVersion ?? "2024-11-05", deps);
+  if (staticRes !== null) return rpcOk(id, staticRes);
+  if (method === "tools/call") {
+    const params = extractCallParamsCore(rawMsg);
+    if (params === null) return rpcErr(id, -32602, "Invalid tools/call params");
+    const res = await executeToolCallRpcCore(app, params, deps, options?.authHeader, options?.headers, (ev) =>
+      emitLine(JSON.stringify(ev)),
+    );
+    return rpcOk(id, res);
   }
-  if (method === "tools/list") return rpcOk(id, { tools: deps.buildTools(app) });
-  if (method === "tools/call") return handleToolCallRpc(app, rawMsg, id, deps, options, emitLine);
   return rpcErr(id, -32601, `Method not found: ${method}`);
 }
 

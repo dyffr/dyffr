@@ -8,10 +8,10 @@ import {
   type TransportCapabilities,
   isJsonArray,
   isJsonObject,
+  parseDurationMs,
+  validateAxisRequest,
 } from "@dyffr/contracts";
 import type { ExtractedMcpArgs, McpToolDefinition } from "./mcp.types";
-
-const DURATION_RE = /^([0-9]+)(ms|s|m)?$/;
 
 interface SyncFlagValues {
   readonly since: string | undefined;
@@ -62,13 +62,8 @@ function parseTimeoutMs(val: JsonObject[string] | undefined): number | undefined
   if (val === undefined) return undefined;
   if (typeof val === "number" && Number.isFinite(val)) return val;
   if (typeof val === "string") {
-    const m = DURATION_RE.exec(val);
-    if (m !== null) {
-      const n = Number(m[1]);
-      if (m[2] === "s") return n * 1000;
-      if (m[2] === "m") return n * 60_000;
-      return n;
-    }
+    const ms = parseDurationMs(val);
+    if (ms !== null) return ms;
   }
   throw new DyffrDomainError("McpProtocolError", "INVALID_SYNC_ARG", "Invalid _sync.timeout");
 }
@@ -86,18 +81,6 @@ function stripSyncKey(rawArgs: JsonObject): JsonObject {
     if (k !== "_sync") domainEntries.push([k, v]);
   }
   return Object.fromEntries(domainEntries);
-}
-
-function assertSyncCapabilities(caps: TransportCapabilities, values: SyncFlagValues): void {
-  if (!caps.baseline && values.since !== undefined)
-    throw new DyffrDomainError("McpProtocolError", "CAPABILITY_DISABLED", "_sync.since disabled");
-  if (!caps.merkle && (values.have !== undefined || values.repair !== undefined)) {
-    throw new DyffrDomainError("McpProtocolError", "CAPABILITY_DISABLED", "merkle _sync flags disabled");
-  }
-  if (!caps.wal && values.opId !== undefined) throw new DyffrDomainError("McpProtocolError", "CAPABILITY_DISABLED", "_sync.op_id disabled");
-  if (!caps.gate && (values.until !== undefined || values.timeoutMs !== undefined)) {
-    throw new DyffrDomainError("McpProtocolError", "CAPABILITY_DISABLED", "gate _sync flags disabled");
-  }
 }
 
 function readSyncStringFields(rawSync: JsonObject): SyncFlagValues {
@@ -138,6 +121,8 @@ export function extractSyncArgsCore(rawArgs: JsonObject, capabilities: Transport
   if (rawSync === undefined) return { args, sync: { format: "compact" } };
   if (!isJsonObject(rawSync)) throw new DyffrDomainError("McpProtocolError", "INVALID_SYNC_ARG", "_sync must be an object");
   const values = readSyncStringFields(rawSync);
-  assertSyncCapabilities(capabilities, values);
-  return { args, sync: buildSyncFlags(rawSync, values) };
+  const sync = buildSyncFlags(rawSync, values);
+  const err = validateAxisRequest(capabilities, null, sync);
+  if (err !== null) throw new DyffrDomainError("McpProtocolError", err.code, err.message);
+  return { args, sync };
 }

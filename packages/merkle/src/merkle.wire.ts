@@ -36,6 +36,6 @@ export function verifyHaveAttestation(expected: MerkleAttestation, actual: Merkl
   return verifyHaveAttestationCore(expected, actual);
 }
 
-export function extractRepairSubtree(trie: MerkleTrie, prefix: string): MerkleRepairResult {
-  return extractRepairSubtreeCore(trie, prefix, encodeCanonicalCbor);
+export function extractRepairSubtree(trie: MerkleTrie, prefix: string, hasher?: Blake3Hasher): MerkleRepairResult {
+  return extractRepairSubtreeCore(trie, prefix, encodeCanonicalCbor, hasher);
 }
