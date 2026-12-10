@@ -1,11 +1,21 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
+import { existsSync, readFileSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { assertDomainErrorCode, assertIdempotent, assertProperty, assertRoundTrip } from "../../../scripts/test-invariants";
 import {
+  BIN_FORMAT_VERSION,
+  DYFI_MAGIC,
+  DYFR_MAGIC,
   DyffrDomainError,
+  type EntityPolicyIr,
   type JsonValue,
+  OUTCOME_TO_EXIT_CODE,
+  PROTOCOL_VERSION,
+  StoreError,
+  type StoreErrorCode,
+  type TransportOutcome,
   ViewSigError,
+  type ViewSigErrorCode,
   blake3Digest,
   bytesEqual,
   decodeBase64Url,
@@ -38,6 +48,136 @@ function assertBase64UrlVector(item: JsonValue): void {
   expect(bytesEqual(decoded, bytes)).toBe(true);
   expect(toHex(bytes)).toBe(hex);
 }
+
+function assertPolicyIrAgainstSchema(schemaObj: JsonObject, ir: JsonObject): string | null {
+  const req = schemaObj["required"];
+  if (req !== undefined && isJsonArray(req)) {
+    for (const key of req) {
+      if (typeof key === "string" && !(key in ir)) return `missing required property ${key}`;
+    }
+  }
+  const props = schemaObj["properties"];
+  if (props !== undefined && isJsonObject(props)) {
+    for (const key of Object.keys(ir)) {
+      if (schemaObj["additionalProperties"] === false && !(key in props)) return `unexpected property ${key}`;
+    }
+    const verSchema = props["version"];
+    if (verSchema !== undefined && isJsonObject(verSchema) && "const" in verSchema && ir["version"] !== verSchema["const"]) {
+      return "invalid version";
+    }
+  }
+  for (const fieldListKey of ["identity", "volatile", "writableVolatile", "secret", "noise", "knownPaths"]) {
+    const val = ir[fieldListKey];
+    if (!isJsonArray(val)) return `${fieldListKey} must be array`;
+    for (const item of val) {
+      if (typeof item !== "string" || item.length === 0 || /^\/\w+\/\d+$/.test(item) || /\.\d+(\.|$)/.test(item)) {
+        return `invalid field path in ${fieldListKey}`;
+      }
+    }
+  }
+  if (typeof ir["key"] !== "string" || ir["key"].length === 0) return "missing key";
+  return null;
+}
+
+describe("CONTRACTS-IR-AND-MAPPINGS", () => {
+  test("[CONTRACT-001] OUTCOME_TO_EXIT_CODE enforces canonical exit lattice without codes 2 or 3", () => {
+    const expected: Readonly<Record<TransportOutcome, number>> = {
+      OK: 0,
+      ERROR: 1,
+      CONFLICT: 4,
+      GATE_TIMEOUT: 5,
+      AMBIGUOUS_COMMIT: 6,
+    };
+    expect(OUTCOME_TO_EXIT_CODE).toStrictEqual(expected);
+    const mappedCodes = new Set<number>(Object.values(OUTCOME_TO_EXIT_CODE));
+    expect(mappedCodes.has(2)).toBe(false);
+    expect(mappedCodes.has(3)).toBe(false);
+  });
+
+  test("[CONTRACT-002] ViewSigError codes carry typed metadata without transport exits", () => {
+    const viewSigCodes: readonly ViewSigErrorCode[] = [
+      "HIDDEN_TARGET",
+      "FIELD_MASKED",
+      "SCOPE_MISMATCH",
+      "CAS_CONFLICT",
+      "INVALID_TOKEN",
+      "INVALID_VIEWSIG",
+      "UNKNOWN_FIELDS_DIGEST",
+    ];
+    for (const code of viewSigCodes) {
+      const err = new ViewSigError(code, `err:${code}`, { details: { expected: "v1", actual: "v2", hint: "refresh" } });
+      expect(err instanceof Error).toBe(true);
+      expect(err instanceof DyffrDomainError).toBe(true);
+      expect(err.name).toBe("ViewSigError");
+      expect(err.code).toBe(code);
+      expect(err.retryable).toBe(code === "CAS_CONFLICT");
+      expect(Object.hasOwn(err, "exitCode")).toBe(false);
+      expect(JSON.parse(JSON.stringify({ name: err.name, code: err.code, details: err.details }))).toStrictEqual({
+        name: "ViewSigError",
+        code,
+        details: { expected: "v1", actual: "v2", hint: "refresh" },
+      });
+    }
+  });
+
+  test("[CONTRACT-002] StoreError codes inherit DyffrDomainError with retryable metadata", () => {
+    const storeCodes: readonly StoreErrorCode[] = ["CORRUPT_RECORD", "AMBIGUOUS_PREFIX", "LOCK_CONTENTION", "IO_ERROR", "UNSUPPORTED"];
+    for (const code of storeCodes) {
+      const err = new StoreError(code, `store:${code}`, { retryable: code === "LOCK_CONTENTION" });
+      expect(err instanceof Error).toBe(true);
+      expect(err instanceof DyffrDomainError).toBe(true);
+      expect(err.name).toBe("StoreError");
+      expect(err.code).toBe(code);
+      expect(err.retryable).toBe(code === "LOCK_CONTENTION");
+    }
+  });
+
+  test("[CONTRACT-003] DYFR / DYFI binary magic and ProtocolVersion=1 constants match spec", () => {
+    expect(PROTOCOL_VERSION).toBe(1);
+    expect(BIN_FORMAT_VERSION).toBe(1);
+    expect(DYFR_MAGIC).toBe("DYFR");
+    expect(DYFI_MAGIC).toBe("DYFI");
+    expect(encodeUtf8(DYFR_MAGIC)).toStrictEqual(new Uint8Array([0x44, 0x59, 0x46, 0x52]));
+    expect(encodeUtf8(DYFI_MAGIC)).toStrictEqual(new Uint8Array([0x44, 0x59, 0x46, 0x49]));
+  });
+
+  test("[CONTRACT-004] EntityPolicyIr validates deterministically against spec/v1/policy.schema.json", () => {
+    const schemaPath = join(import.meta.dir, "../../../spec/v1/policy.schema.json");
+    expect(existsSync(schemaPath)).toBe(true);
+    const parsedSchema = parseJsonValue(readFileSync(schemaPath, "utf8"));
+    expect(parsedSchema !== null && isJsonObject(parsedSchema)).toBe(true);
+    if (parsedSchema === null || !isJsonObject(parsedSchema)) return;
+    const validIr: EntityPolicyIr = {
+      version: 1,
+      name: "order",
+      key: "id",
+      identity: ["id", "tenantId"],
+      volatile: ["etaMin"],
+      writableVolatile: ["note"],
+      secret: ["cardToken"],
+      noise: ["reqId"],
+      keyedMaps: { items: "sku" },
+      knownPaths: ["id", "tenantId", "status", "etaMin", "note", "cardToken", "reqId", "items"],
+      isClosedSchema: true,
+      priorityRanks: [{ path: "tier", map: { vip: 0, std: 1 }, defaultRank: 2 }],
+    };
+    const validRaw = parseJsonValue(JSON.stringify(validIr));
+    expect(validRaw !== null && isJsonObject(validRaw)).toBe(true);
+    if (validRaw !== null && isJsonObject(validRaw)) {
+      expect(assertPolicyIrAgainstSchema(parsedSchema, validRaw)).toBeNull();
+    }
+    const missingKey = parseJsonValue(JSON.stringify({ ...validIr, key: "" }));
+    const arrayIndexPath = parseJsonValue(JSON.stringify({ ...validIr, volatile: ["/items/0"] }));
+    const unknownClass = parseJsonValue(JSON.stringify({ ...validIr, bogusClass: ["x"] }));
+    if (missingKey !== null && isJsonObject(missingKey)) expect(assertPolicyIrAgainstSchema(parsedSchema, missingKey)).not.toBeNull();
+    if (arrayIndexPath !== null && isJsonObject(arrayIndexPath)) {
+      expect(assertPolicyIrAgainstSchema(parsedSchema, arrayIndexPath)).not.toBeNull();
+    }
+    if (unknownClass !== null && isJsonObject(unknownClass)) {
+      expect(assertPolicyIrAgainstSchema(parsedSchema, unknownClass)).not.toBeNull();
+    }
+  });
+});
 
 describe("@dyffr/contracts primitives", () => {
   test("errors inherit Error and carry domain fields", () => {
