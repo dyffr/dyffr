@@ -8,6 +8,8 @@ import {
   DYFR_MAGIC,
   DyffrDomainError,
   type EntityPolicyIr,
+  type ExitCode,
+  type JsonObject,
   type JsonValue,
   OUTCOME_TO_EXIT_CODE,
   PROTOCOL_VERSION,
@@ -72,7 +74,7 @@ function assertSchemaShape(schemaObj: JsonObject, ir: JsonObject): string | null
 function assertFieldListPaths(ir: JsonObject): string | null {
   for (const fieldListKey of ["identity", "volatile", "writableVolatile", "secret", "noise", "knownPaths"]) {
     const val = ir[fieldListKey];
-    if (!isJsonArray(val)) return `${fieldListKey} must be array`;
+    if (val === undefined || !isJsonArray(val)) return `${fieldListKey} must be array`;
     for (const item of val) {
       if (typeof item !== "string" || item.length === 0 || /^\/\w+\/\d+$/.test(item) || /\.\d+(\.|$)/.test(item)) {
         return `invalid field path in ${fieldListKey}`;
@@ -93,7 +95,7 @@ function assertPolicyIrAgainstSchema(schemaObj: JsonObject, ir: JsonObject): str
 
 describe("CONTRACTS-IR-AND-MAPPINGS", () => {
   test("[CONTRACT-001] OUTCOME_TO_EXIT_CODE enforces canonical exit lattice without codes 2 or 3", () => {
-    const expected: Readonly<Record<TransportOutcome, number>> = {
+    const expected: Readonly<Record<TransportOutcome, ExitCode>> = {
       OK: 0,
       ERROR: 1,
       CONFLICT: 4,

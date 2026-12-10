@@ -126,6 +126,9 @@
       "dependencies": {
         "@dyffr/contracts": "workspace:*",
       },
+      "devDependencies": {
+        "@dyffr/store": "workspace:*",
+      },
     },
   },
   "packages": {

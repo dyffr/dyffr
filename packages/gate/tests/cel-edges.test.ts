@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import type { JsonObject } from "@dyffr/contracts";
 import { assertDomainErrorCode } from "../../../scripts/test-invariants";
 import { evaluateCelSubset, parseCelSubset } from "../src/index";
 
@@ -72,7 +73,7 @@ describe("@dyffr/gate CEL lexer and evaluator edges", () => {
     const vec = JSON.parse(await Bun.file("spec/v1/vectors/core-v1.json").text()) as {
       readonly cel: {
         readonly maxFuel: number;
-        readonly cases: readonly { readonly expr: string; readonly context: Record<string, unknown>; readonly expected: boolean }[];
+        readonly cases: readonly { readonly expr: string; readonly context: JsonObject; readonly expected: boolean }[];
       };
     };
     for (const c of vec.cel.cases) {

@@ -2,8 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { type CodecInstance, bindEntityPolicy, computeScope, createCodec } from "@dyffr/codec";
 import {
   type AuthzIdentity,
-  type DriverFetchParams,
-  type DriverFetchResult,
   type EntityRecord,
   type JsonObject,
   type JsonSchemaSpec,
@@ -17,7 +15,7 @@ import {
   encodeUtf8,
 } from "@dyffr/contracts";
 import { createMemoryStore } from "@dyffr/store";
-import { dyffr } from "../src/index";
+import { type DriverFetchParams, type DriverFetchResult, dyffr } from "../src/index";
 
 const ItemPolicy = bindEntityPolicy<EntityRecord>("Item", { key: "id", volatile: ["rev"] }, ["id", "rev", "etaMin", "status"]);
 
@@ -138,14 +136,15 @@ describe("sdk axioms", () => {
   test("[AXIOM-005] v1 isolates writes under states/1 and degrades foreign-version --since to snapshot", async () => {
     const store = createMemoryStore();
     const spy = spyBaselineReads(store);
-    const v2Codec = createCodec<EntityRecord>(ItemPolicy, { crypto: itemCrypto, protocolVer: 2 });
+    const foreignVer = 2 as ProtocolVersion;
+    const v2Codec = createCodec<EntityRecord>(ItemPolicy, { crypto: itemCrypto, protocolVer: foreignVer });
     const v1Scope = computeScope(PROTOCOL_VERSION, "items", {}, IDENTITY, itemCodec.schemaHash);
-    const v2Scope = computeScope(2, "items", {}, IDENTITY, v2Codec.schemaHash);
+    const v2Scope = computeScope(foreignVer, "items", {}, IDENTITY, v2Codec.schemaHash);
     expect(v1Scope).not.toBe(v2Scope);
     const foreign = v2Codec.frame({
       scope: v2Scope,
       prev: null,
-      curr: { state: v2Codec.hashState(2, ITEMS), cas: "v2", entities: ITEMS },
+      curr: { state: v2Codec.hashState(foreignVer, ITEMS), cas: "v2", entities: ITEMS },
       view: {},
     });
     const { app } = buildAxApp(spy.bundle);

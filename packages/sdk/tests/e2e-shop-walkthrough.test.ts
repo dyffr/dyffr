@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import type { TransportInvocationResult } from "@dyffr/contracts";
+import type { JsonObject, TransportInvocationResult } from "@dyffr/contracts";
 import { createShopApp } from "../../../examples/shop/src/shop.wire";
 import { withTempDir } from "../../../scripts/test-invariants";
 
@@ -21,7 +21,7 @@ async function fullToken(app: ReturnType<typeof createShopApp>, traceId: string)
 
 async function updateOrder(
   app: ReturnType<typeof createShopApp>,
-  args: Record<string, unknown>,
+  args: JsonObject,
   sync: Sync,
   traceId: string,
 ): Promise<TransportInvocationResult> {

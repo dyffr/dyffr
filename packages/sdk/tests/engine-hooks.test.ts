@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { type CodecInstance, bindEntityPolicy, computeScope, createCodec } from "@dyffr/codec";
 import {
   type AuthzIdentity,
-  type DriverFetchResult,
   type EntityRecord,
   type JsonObject,
   type JsonSchemaSpec,
@@ -15,7 +14,7 @@ import {
   encodeUtf8,
 } from "@dyffr/contracts";
 import { createMemoryStore } from "@dyffr/store";
-import { dyffr } from "../src/index";
+import { type DriverFetchResult, dyffr } from "../src/index";
 
 const ItemPolicy = bindEntityPolicy<EntityRecord>("Item", { key: "id", volatile: ["rev"] }, ["id", "rev", "etaMin", "status"]);
 

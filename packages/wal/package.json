@@ -13,5 +13,8 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     }
+  },
+  "devDependencies": {
+    "@dyffr/store": "workspace:*"
   }
 }

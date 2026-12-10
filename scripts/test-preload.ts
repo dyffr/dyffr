@@ -11,7 +11,7 @@ export function getTestTempPrefix(): string {
   return `dyffr-test-${process.pid}-`;
 }
 
-export function captureIsolationSnapshot(tempPrefix = getTestTempPrefix()): IsolationSnapshot {
+export function captureIsolationSnapshot(tempPrefix: string = getTestTempPrefix()): IsolationSnapshot {
   const env = new Map<string, string>();
   for (const key of Object.keys(process.env)) {
     const value = process.env[key];
@@ -35,7 +35,7 @@ function diffEnvKeys(base: ReadonlyMap<string, string>): readonly string[] {
   return diffs.toSorted();
 }
 
-export function detectIsolationLeaks(snapshot: IsolationSnapshot, baseTmpDir = tmpdir()): readonly string[] {
+export function detectIsolationLeaks(snapshot: IsolationSnapshot, baseTmpDir: string = tmpdir()): readonly string[] {
   const leaks: string[] = [];
   const currCwd = process.cwd();
   if (currCwd !== snapshot.cwd) leaks.push(`cwd mutated from ${snapshot.cwd} to ${currCwd}`);

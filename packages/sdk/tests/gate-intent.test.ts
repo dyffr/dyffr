@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { bindEntityPolicy } from "@dyffr/codec";
 import {
   type AuthzIdentity,
-  type DriverFetchResult,
   type EntityRecord,
   type JsonObject,
   type JsonSchemaSpec,
@@ -10,7 +9,7 @@ import {
   type StandardSchemaResult,
   type TransportApp,
 } from "@dyffr/contracts";
-import { dyffr } from "../src/index";
+import { type DriverFetchResult, dyffr } from "../src/index";
 
 const TaskPolicy = bindEntityPolicy<EntityRecord>("Task", { key: "id", volatile: ["updatedAt"] }, ["id", "etaMin", "status", "updatedAt"]);
 

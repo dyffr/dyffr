@@ -62,7 +62,7 @@ describe("@dyffr/gate waiter", () => {
     expect(timedOut.satisfied).toBe(false);
     expect(polls).toBeGreaterThanOrEqual(2);
     expect(timedOut.cas).toBe("v9");
-    expect(timedOut.entities[0]?.etaMin).toBe(50);
+    expect(timedOut.entities[0]?.["etaMin"]).toBe(50);
   });
 
   test("[GATE-003] flock caps concurrent waiters at MaxConcurrentWaiters=8 with fail-fast and slot reuse", async () => {
