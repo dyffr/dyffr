@@ -12,7 +12,7 @@ function syncOf(args: JsonObject | undefined): Record<string, unknown> {
 }
 
 describe("@dyffr/mcp client proxy state", () => {
-  test("tracks tokens, attestations, and cas refresh across queries and mutations", async () => {
+  test("[MCP-003] tracks tokens, attestations, and cas refresh across queries and mutations", async () => {
     const calls: { name: string; args: JsonObject }[] = [];
     const listFrame = ["@tok:5", "+ e1 a=1", "+ e2 b=2"].join("\n");
     let listCalls = 0;

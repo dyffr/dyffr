@@ -90,7 +90,7 @@ function baselineFor(entities: readonly EntityRecord[], cas: string): BaselineEn
 const fullCaps: TransportCapabilities = { baseline: true, merkle: true, wal: true, gate: true };
 
 describe("sdk query pipeline helpers", () => {
-  test("validateAxisCapabilities reports disabled and misapplied axis flags", () => {
+  test("[AXIOM-004] validateAxisCapabilities reports disabled and misapplied axis flags", () => {
     const disabled = validateAxisCapabilities(
       { baseline: false, merkle: true, wal: true, gate: true },
       "query",
@@ -103,6 +103,9 @@ describe("sdk query pipeline helpers", () => {
     const misapplied = validateAxisCapabilities(fullCaps, "mutate", sampleInput({ since: "ignored" }));
     expect(misapplied?.error?.code).toBe("AXIS_VIOLATION");
     expect(misapplied?.error?.hint ?? "").toContain("Baseline flags invalid");
+    const intentOnRead = validateAxisCapabilities(fullCaps, "query", sampleInput({ ifState: "aa:bb", opId: "op-x", plan: true }));
+    expect(intentOnRead?.error?.code).toBe("AXIS_VIOLATION");
+    expect(intentOnRead?.error?.hint ?? "").toContain("Intent/gate flags invalid");
     expect(validateAxisCapabilities(fullCaps, "query", sampleInput())).toBe(null);
   });
 
@@ -214,7 +217,7 @@ describe("sdk query snapshot decisions", () => {
     expect(shouldForceSnapshot(sampleCtx(), sampleCodec, null, tok, false, null, registry, undefined)).toBe(true);
   });
 
-  test("verifies have attestations against the cached baseline slice", () => {
+  test("[MERKLE-002] verifies have attestations against the cached baseline slice", () => {
     const tok = parseOf(tokenFor([SAMPLE_A, SAMPLE_B], "v1"));
     const prev = baselineFor([SAMPLE_A, SAMPLE_B], "v1");
     const registry = createFieldsRegistry(undefined);

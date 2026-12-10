@@ -16,7 +16,14 @@ import {
 } from "@dyffr/contracts";
 import { parseToken } from "@dyffr/viewsig";
 import { withTempDir } from "../../../scripts/test-invariants";
-import { assertTokenScope, resolveIfToken, resolveMutateRequest, runGateStep, runPlanMode } from "../src/mutate-pipeline.core";
+import {
+  assertTokenScope,
+  checkVisibilityAndCas,
+  resolveIfToken,
+  resolveMutateRequest,
+  runGateStep,
+  runPlanMode,
+} from "../src/mutate-pipeline.core";
 import type { DriverFetchResult, MutateHandlerDef, MutateStep, PipelineContext, RegisteredQueryAccessor } from "../src/sdk.types";
 
 function stepValue<T>(step: MutateStep<T>): T | undefined {
@@ -55,6 +62,7 @@ const widgetCodec: CodecInstance<EntityRecord> = createCodec<EntityRecord>(Widge
 });
 
 const WIDGET_A = { id: "w-1", kind: "alpha", note: "secret-a", updatedAt: "t1" };
+const WIDGET_B = { id: "w-2", kind: "beta", note: "secret-b", updatedAt: "t2" };
 
 const widgetScope = computeScope(PROTOCOL_VERSION, "putWidget", {}, { principal: "p-widget", scope: "staff" }, widgetCodec.schemaHash);
 
@@ -211,6 +219,62 @@ describe("sdk mutate-pipeline gate step", () => {
       );
       await expect(rejected).rejects.toThrow("driver exploded");
     });
+  });
+});
+
+describe("sdk live window write guard", () => {
+  test("[VSIG-011] priority windows pass in-bound targets and fail closed past the cut key", async () => {
+    const f = makeAcc();
+    const prioAcc: RegisteredQueryAccessor = { ...f.acc, priority: (e) => (e["kind"] === "alpha" ? 0 : 1) };
+    const windowed = tokenFor([WIDGET_A, WIDGET_B], "v1", { after: "w-1", budget: 1 });
+    expect(windowed.viewSig?.afterKey).toBe("w-1");
+    f.setFetch({ entities: [WIDGET_A, WIDGET_B], cas: "v1" });
+    const inside = await checkVisibilityAndCas(
+      makeCtx(),
+      prioAcc,
+      widgetCodec,
+      windowed,
+      widgetScope,
+      {},
+      null,
+      "w-2",
+      [],
+      null,
+      widgetInput(),
+    );
+    expect(inside).toBe(null);
+    const hidden = await checkVisibilityAndCas(
+      makeCtx(),
+      prioAcc,
+      widgetCodec,
+      windowed,
+      widgetScope,
+      {},
+      null,
+      "w-1",
+      [],
+      null,
+      widgetInput(),
+    );
+    expect(hidden?.outcome).toBe("CONFLICT");
+    expect(hidden?.exitCode).toBe(4);
+    expect(hidden?.error?.code).toBe("HIDDEN_TARGET");
+    const unbound = tokenFor([WIDGET_A], "v1", { after: "w-9" });
+    f.setFetch({ entities: [WIDGET_A], cas: "v1" });
+    const missing = await checkVisibilityAndCas(
+      makeCtx(),
+      prioAcc,
+      widgetCodec,
+      unbound,
+      widgetScope,
+      {},
+      null,
+      "w-1",
+      [],
+      null,
+      widgetInput(),
+    );
+    expect(missing?.error?.code).toBe("CAS_CONFLICT");
   });
 });
 

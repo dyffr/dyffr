@@ -208,7 +208,7 @@ describe("sdk direct mutate execution", () => {
 });
 
 describe("sdk WAL-backed mutate execution", () => {
-  test("reconciles an expired pending intent into a committed frame", async () => {
+  test("[AXIOM-001] reconciles an expired pending intent into a committed frame", async () => {
     const f = makeEnv(async () => commit("v5", [GADGET_A]), {
       reconcile: async () => ({ entities: [GADGET_B], cas: "v6" }),
       caps: walCaps,

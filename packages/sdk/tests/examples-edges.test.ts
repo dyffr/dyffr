@@ -33,7 +33,7 @@ describe("stateful-sqlite example edges", () => {
     expect(badSince.error?.code).toBe("INVALID_TOKEN");
   });
 
-  test("filters tasks by state and serves unchanged fast frames", async () => {
+  test("[E2E-SQLITE-001] filters tasks by state and serves unchanged fast frames", async () => {
     const app = createStatefulSqliteApp();
     const openOnly = await app.invoke({ command: "tasks", args: { state: "open" }, sync: { format: "compact" }, traceId: "sq-open" });
     expect(openOnly.exitCode).toBe(0);
@@ -59,7 +59,7 @@ describe("stateful-sqlite example edges", () => {
     expect(after.frame?.text).not.toBe("=");
   });
 
-  test("rejects malformed and mismatched --if-state tokens on completeTask", async () => {
+  test("[E2E-SQLITE-001] rejects malformed and mismatched --if-state tokens on completeTask", async () => {
     const app = createStatefulSqliteApp();
     const badToken = await app.invoke({ command: "completeTask", args: { id: "task-1" }, sync: { ifState: "garbage" }, traceId: "sq-c1" });
     expect(badToken.outcome).toBe("CONFLICT");

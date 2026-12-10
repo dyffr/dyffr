@@ -74,7 +74,7 @@ describe("@dyffr/mcp serve modes", () => {
     expect(calls[calls.length - 1]).toBe("stopped");
   });
 
-  test("serves the stdio jsonrpc loop end to end through an in-process stdin adapter", async () => {
+  test("[MCP-001] serves the stdio jsonrpc loop end to end through an in-process stdin adapter", async () => {
     const requests = [
       JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
       "glarb!",

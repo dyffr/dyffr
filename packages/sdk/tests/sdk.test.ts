@@ -6,7 +6,7 @@ import { createStatefulSqliteApp } from "../../../examples/stateful-sqlite/src/s
 import { assertMetamorphic, withTempDir } from "../../../scripts/test-invariants";
 
 describe("@dyffr/sdk + examples integration", () => {
-  test("enforces presentation/plan orthogonality, cross-instance statelessness, and WAL idempotency + CAS conflict", async () => {
+  test("[AXIOM-001] [AXIOM-002] enforces presentation/plan orthogonality, cross-instance statelessness, and WAL idempotency + CAS conflict", async () => {
     await withTempDir(async (dir) => {
       const storeOpts = { cacheDir: join(dir, "cache"), stateDir: join(dir, "state") };
       const shopApp = createShopApp(storeOpts);
@@ -86,7 +86,7 @@ describe("@dyffr/sdk + examples integration", () => {
     });
   });
 
-  test("enforces sqlite OCC stale-token conflict without polyfills", async () => {
+  test("[E2E-SQLITE-001] enforces sqlite OCC stale-token conflict without polyfills", async () => {
     const sqlite = createStatefulSqliteApp();
     const sq1 = await sqlite.invoke({ command: "tasks", args: {}, sync: { format: "compact" }, traceId: "s1" });
     expect(sq1.exitCode).toBe(0);

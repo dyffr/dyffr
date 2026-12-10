@@ -109,7 +109,7 @@ describe("@dyffr/mcp wire frame parsing", () => {
     expect(parseHeaderToken("@")).toBe("");
   });
 
-  test("computes attestations over sorted entities including deep shared prefixes", () => {
+  test("[MCP-003] computes attestations over sorted entities including deep shared prefixes", () => {
     expect(defaultComputeAttestation([], "id", PROTOCOL_VERSION)).toBe("00000000:0");
     const single = defaultComputeAttestation([{ id: "e1", v: 1 }], "id", PROTOCOL_VERSION);
     expect(single.startsWith("00000000")).toBe(false);

@@ -17,7 +17,7 @@ async function callTool(
 }
 
 describe("@dyffr/mcp stdio transport", () => {
-  test("answers initialize, tools/list, tools/call, and rejects unknown methods over stdio", async () => {
+  test("[MCP-001] answers initialize, tools/list, tools/call, and rejects unknown methods over stdio", async () => {
     const script = `
       import { createShopApp } from "${import.meta.dir}/../../../examples/shop/src/shop.wire";
       import { serveMcpStdio } from "${import.meta.dir}/../src/index";

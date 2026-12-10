@@ -74,7 +74,7 @@ describe("@dyffr/mcp rpc core and http transport", () => {
     expect(handleStaticRpcCore(app, "no/such", "2024-11-05", deps)).toBe(null);
   });
 
-  test("streams progress notifications while a tool call runs", async () => {
+  test("[MCP-001] streams progress notifications while a tool call runs", async () => {
     const progressEvents: object[] = [];
     const app = fakeApp(async (_input, onProgress) => {
       onProgress?.({ progress: 1, total: 2, message: "half" });

@@ -84,7 +84,7 @@ function makePartStub(): PartStub {
 const PART_TOK: ParsedToken = { scope: null, state: "cafe0123", cas: "v1", viewSig: null };
 
 describe("sdk racy CAS precondition", () => {
-  test("demands --allow-racy-cas before touching the driver", async () => {
+  test("[SDK-003] demands --allow-racy-cas before touching the driver", async () => {
     const s = makePartStub();
     const res = await checkRacyCasPrecondition(s.ctx, s.acc, partCodec, partCrypto, PART_TOK, partScope, {}, null, "p-1", false, s.input());
     expect(res?.outcome).toBe("CONFLICT");
@@ -178,7 +178,7 @@ describe("sdk visibility and CAS checks", () => {
     expect(hidden?.error?.code).toBe("HIDDEN_TARGET");
   });
 
-  test("verifies live window bounds when no baseline is cached", async () => {
+  test("[VSIG-011] verifies live window bounds when no baseline is cached", async () => {
     const s = makePartStub();
     const live = [PART_A, PART_B, { id: "p-3", kind: "clip", token: "tok-c", rev: "r1" }];
     const tok = s.tokenFor([PART_A, PART_B], "v1", { after: "p-1" });

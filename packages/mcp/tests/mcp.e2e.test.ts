@@ -16,7 +16,7 @@ async function callMcpTool(url: string, name: string, args: Record<string, unkno
 }
 
 describe("@dyffr/mcp", () => {
-  test("HTTP notifications, replica oracle parity, --have compaction recovery, and failover conflict", async () => {
+  test("[MCP-002] HTTP notifications, replica oracle parity, --have compaction recovery, and failover conflict", async () => {
     await withTempDir(async (dir) => {
       const storeOpts = { cacheDir: join(dir, "cache"), stateDir: join(dir, "state") };
       const handleA = await serveMcp(createShopApp(storeOpts), { transport: "http", port: 0 });

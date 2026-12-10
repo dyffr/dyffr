@@ -54,7 +54,7 @@ async function expectConflict(result: Promise<TransportInvocationResult>, code: 
 }
 
 describe("sdk store factory", () => {
-  test("auto lazily wires fs baselines, intents, and crypto round the same store", async () => {
+  test("[AXIOM-001] auto lazily wires fs baselines, intents, and crypto round the same store", async () => {
     await withTempDir(async (dir) => {
       const bundle = Store.auto("edge-app", { cacheDir: `${dir}/cache`, stateDir: `${dir}/state` });
       const entry = {

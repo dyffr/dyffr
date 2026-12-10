@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import type { TransportInvocationResult } from "@dyffr/contracts";
+import { PROTOCOL_VERSION, type TransportApp, type TransportCommandSpec, type TransportInvocationResult } from "@dyffr/contracts";
 import { createShopApp } from "../../../examples/shop/src/shop.wire";
 import { assertDomainErrorCode } from "../../../scripts/test-invariants";
 import {
@@ -65,7 +65,7 @@ describe("@dyffr/mcp mapping and schema", () => {
     expect(resource.params.uri).toBe("dyffr://orders/1");
   });
 
-  test("builds per-capability tool schemas and validates _sync strictly", async () => {
+  test("[MCP-001] builds per-capability tool schemas and validates _sync strictly", async () => {
     const app = createShopApp();
     const tools = buildMcpTools(app);
     expect(tools.length).toBe(app.commands.length);
@@ -102,5 +102,33 @@ describe("@dyffr/mcp mapping and schema", () => {
     await assertDomainErrorCode(() => {
       extractSyncArgs({ _sync: { since: "t" } }, app.capabilities, "mutate");
     }, "AXIS_VIOLATION");
+  });
+
+  test("[MCP-001] omits capability-gated _sync fields for a zero-polyfill app", () => {
+    const echoSpec: TransportCommandSpec = {
+      name: "echo",
+      kind: "query",
+      requireOpId: false,
+      argKeys: ["msg"],
+      inputSchema: { type: "object", properties: { msg: { type: "string" } } },
+    };
+    const app: TransportApp = {
+      name: "zero-poly",
+      version: PROTOCOL_VERSION,
+      capabilities: { baseline: false, merkle: false, wal: false, gate: false },
+      commands: [echoSpec],
+      invoke: async () => ({ outcome: "OK", exitCode: 0 }),
+    };
+    const tools = buildMcpTools(app);
+    expect(tools.length).toBe(1);
+    const syncSchema = tools[0]?.inputSchema.properties["_sync"] as { properties?: Record<string, unknown> } | undefined;
+    expect(syncSchema?.properties?.["since"]).toBe(undefined);
+    expect(syncSchema?.properties?.["have"]).toBe(undefined);
+    expect(syncSchema?.properties?.["repair"]).toBe(undefined);
+    expect(syncSchema?.properties?.["op_id"]).toBe(undefined);
+    expect(syncSchema?.properties?.["until"]).toBe(undefined);
+    expect(syncSchema?.properties?.["timeout"]).toBe(undefined);
+    expect(syncSchema?.properties?.["fields"] !== undefined).toBe(true);
+    expect(syncSchema?.properties?.["if_state"] !== undefined).toBe(true);
   });
 });
