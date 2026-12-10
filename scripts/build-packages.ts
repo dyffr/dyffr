@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, rmSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync, rmSync } from "node:fs";
 import { extname, join, resolve } from "node:path";
 import ts from "typescript";
 import { loadBaseTsConfig } from "./shared";
@@ -29,10 +29,52 @@ function collectTsSources(dir: string, out: string[]): void {
     if (!entry.isFile()) {
       continue;
     }
-    if (extname(entry.name) === ".ts" && !entry.name.endsWith(".d.ts")) {
+    if (
+      extname(entry.name) === ".ts" &&
+      !entry.name.endsWith(".d.ts") &&
+      !entry.name.endsWith(".test.ts") &&
+      !entry.name.endsWith(".spec.ts")
+    ) {
       out.push(fullPath);
     }
   }
+}
+
+function collectDistExportPaths(node: ts.Expression, out: string[]): void {
+  if (ts.isStringLiteral(node)) {
+    if (node.text.startsWith("./dist/")) out.push(node.text);
+    return;
+  }
+  if (ts.isObjectLiteralExpression(node)) {
+    for (const prop of node.properties) {
+      if (ts.isPropertyAssignment(prop)) collectDistExportPaths(prop.initializer, out);
+    }
+    return;
+  }
+  if (ts.isArrayLiteralExpression(node)) {
+    for (const el of node.elements) collectDistExportPaths(el, out);
+  }
+}
+
+function verifyPackageExportsExist(pkgDir: string): boolean {
+  const pkgJsonPath = join(pkgDir, "package.json");
+  const sf = ts.parseJsonText(pkgJsonPath, readFileSync(pkgJsonPath, "utf8"));
+  const stmt = sf.statements[0];
+  if (stmt === undefined || !ts.isExpressionStatement(stmt) || !ts.isObjectLiteralExpression(stmt.expression)) return false;
+  const targets: string[] = [];
+  for (const prop of stmt.expression.properties) {
+    if (ts.isPropertyAssignment(prop) && ts.isStringLiteral(prop.name) && prop.name.text === "exports") {
+      collectDistExportPaths(prop.initializer, targets);
+    }
+  }
+  let ok = true;
+  for (const relTarget of targets) {
+    if (!existsSync(resolve(pkgDir, relTarget))) {
+      console.error(`build-packages: missing export target ${relTarget} in ${pkgDir}`);
+      ok = false;
+    }
+  }
+  return ok;
 }
 
 function discoverPackageDirs(packagesRoot: string): string[] {
@@ -95,6 +137,7 @@ async function buildPackage(rootDir: string, pkgDir: string, baseOptions: ts.Com
   const dtsOptions: ts.CompilerOptions = {
     ...baseOptions,
     customConditions: [],
+    isolatedDeclarations: true,
     noEmit: false,
     declaration: true,
     declarationMap: true,
@@ -117,7 +160,7 @@ async function buildPackage(rootDir: string, pkgDir: string, baseOptions: ts.Com
     return false;
   }
 
-  return true;
+  return verifyPackageExportsExist(pkgDir);
 }
 
 async function main(): Promise<number> {

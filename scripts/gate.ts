@@ -9,6 +9,7 @@ import { checkPureAndPolymorphism, reportMultiFileUnionSwitches } from "./gate/p
 import { checkQualityInSourceFile } from "./gate/quality-checks";
 import { checkCycles, collectScaffoldsAndCheckPkgJson, getJsonProp, parseJsonObject } from "./gate/scaffolds";
 import { checkTestsInSourceFile } from "./gate/test-checks";
+import { checkTestPlanCoherence } from "./gate/test-plan";
 import { checkTypesAndPromises } from "./gate/type-checks";
 import type { GateIssue } from "./gate/types";
 import { loadBaseTsConfig } from "./shared";
@@ -163,6 +164,7 @@ function runGate(): number {
   checkNonTsComments(rootDir, allFiles, issues);
   const scaffoldDirs = collectScaffoldsAndCheckPkgJson(rootDir, allFiles, strictMode, issues);
   checkPackageTestsExist(rootDir, allFiles, issues);
+  checkTestPlanCoherence(rootDir, allFiles, issues);
   checkKnipIgnoreOnlyScaffolds(rootDir, scaffoldDirs, issues);
   const tsFileCount = runProgramChecks(rootDir, allFiles, scaffoldDirs, issues);
   if (issues.length > 0) {

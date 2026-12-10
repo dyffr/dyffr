@@ -2,7 +2,8 @@ import { expect } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { DyffrDomainError, type JsonValue } from "@dyffr/contracts";
+import { DyffrDomainError, type FrameKind, type JsonObject, type JsonValue, isJsonObject, parseJsonValue } from "@dyffr/contracts";
+import { getTestTempPrefix } from "./test-preload";
 
 export function deepFreeze<T extends object>(value: T): T {
   if (ArrayBuffer.isView(value)) return value;
@@ -16,11 +17,39 @@ export function deepFreeze<T extends object>(value: T): T {
 }
 
 export async function withTempDir<T>(fn: (dir: string) => T | Promise<T>): Promise<T> {
-  const dir = mkdtempSync(join(tmpdir(), "dyffr-test-"));
+  const dir = mkdtempSync(join(tmpdir(), getTestTempPrefix()));
   try {
     return await fn(dir);
   } finally {
     rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+export async function withEnv<T>(overrides: Readonly<Record<string, string | undefined>>, fn: () => T | Promise<T>): Promise<T> {
+  const prev = new Map<string, string | undefined>();
+  for (const key of Object.keys(overrides)) {
+    prev.set(key, process.env[key]);
+    const nextValue = overrides[key];
+    if (nextValue === undefined) Reflect.deleteProperty(process.env, key);
+    else process.env[key] = nextValue;
+  }
+  try {
+    return await fn();
+  } finally {
+    for (const [key, oldValue] of prev) {
+      if (oldValue === undefined) Reflect.deleteProperty(process.env, key);
+      else process.env[key] = oldValue;
+    }
+  }
+}
+
+export async function withCwd<T>(dir: string, fn: () => T | Promise<T>): Promise<T> {
+  const prev = process.cwd();
+  process.chdir(dir);
+  try {
+    return await fn();
+  } finally {
+    process.chdir(prev);
   }
 }
 
@@ -148,8 +177,80 @@ export interface CliCapture {
   readonly stderr: string;
 }
 
+export interface SpawnCliOptions {
+  readonly env?: Readonly<Record<string, string | undefined>> | undefined;
+  readonly cwd?: string | undefined;
+  readonly stdin?: string | undefined;
+  readonly timeoutMs?: number | undefined;
+}
+
+function mergeSpawnEnv(overrides: Readonly<Record<string, string | undefined>> | undefined): Record<string, string | undefined> {
+  const env: Record<string, string | undefined> = { ...process.env };
+  if (overrides === undefined) return env;
+  for (const key of Object.keys(overrides)) {
+    const value = overrides[key];
+    if (value === undefined) Reflect.deleteProperty(env, key);
+    else env[key] = value;
+  }
+  return env;
+}
+
+export async function spawnCliWithOptions(cmd: readonly string[], options: SpawnCliOptions = {}): Promise<CliCapture> {
+  const env = mergeSpawnEnv(options.env);
+  const baseOpts = options.cwd !== undefined ? { cwd: options.cwd, env } : { env };
+  const proc =
+    options.stdin !== undefined
+      ? Bun.spawn([...cmd], { ...baseOpts, stdin: new TextEncoder().encode(options.stdin), stdout: "pipe", stderr: "pipe" })
+      : Bun.spawn([...cmd], { ...baseOpts, stdout: "pipe", stderr: "pipe" });
+  let timedOut = false;
+  const timer =
+    options.timeoutMs !== undefined
+      ? setTimeout((): void => {
+          timedOut = true;
+          proc.kill();
+        }, options.timeoutMs)
+      : null;
+  try {
+    const [stdout, stderr, exitCode] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+    if (timedOut) throw new Error(`spawnCliWithOptions timed out after ${options.timeoutMs ?? 0}ms: ${cmd.join(" ")}`);
+    return { exitCode, stdout, stderr };
+  } finally {
+    if (timer !== null) clearTimeout(timer);
+  }
+}
+
 export async function spawnCli(cmd: readonly string[], envOverrides: Record<string, string> = {}): Promise<CliCapture> {
-  const proc = Bun.spawn([...cmd], { stdout: "pipe", stderr: "pipe", env: { ...process.env, ...envOverrides } });
-  const [stdout, stderr, exitCode] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
-  return { exitCode, stdout, stderr };
+  return spawnCliWithOptions(cmd, { env: envOverrides });
+}
+
+export async function spawnCliRace(
+  specs: readonly { readonly cmd: readonly string[]; readonly options?: SpawnCliOptions | undefined }[],
+): Promise<readonly CliCapture[]> {
+  return Promise.all(specs.map((spec) => spawnCliWithOptions(spec.cmd, spec.options)));
+}
+
+export function assertErrorPayload(stderrText: string, expectedCode: string): JsonObject {
+  const lines = stderrText.trim().split("\n");
+  const jsonLine = [...lines].reverse().find((line) => line.trim().startsWith("{")) ?? "";
+  const parsed = parseJsonValue(jsonLine);
+  if (parsed === null || !isJsonObject(parsed)) throw new TypeError(`expected JSON error payload on stderr, got: ${stderrText}`);
+  expect(parsed["code"]).toBe(expectedCode);
+  expect(typeof parsed["retryable"]).toBe("boolean");
+  expect(typeof parsed["trace_id"]).toBe("string");
+  return parsed;
+}
+
+export function assertFrameJsonShape(jsonText: string, expectedKind: FrameKind): JsonObject {
+  const parsed = parseJsonValue(jsonText);
+  if (parsed === null || !isJsonObject(parsed)) throw new TypeError(`expected frame JSON object, got: ${jsonText}`);
+  expect(parsed["kind"]).toBe(expectedKind);
+  if (expectedKind === "plan") expect(parsed["token"]).toBeNull();
+  if (expectedKind === "snapshot") expect(Array.isArray(parsed["entities"])).toBe(true);
+  if (expectedKind === "delta" || expectedKind === "plan") expect(Array.isArray(parsed["ops"])).toBe(true);
+  return parsed;
+}
+
+export function assertNoSecretLeak(payload: string | JsonValue, plaintextSecret: string): void {
+  const serialized = typeof payload === "string" ? payload : JSON.stringify(payload);
+  expect(serialized.includes(plaintextSecret)).toBe(false);
 }

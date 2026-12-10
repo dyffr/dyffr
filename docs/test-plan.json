@@ -9,7 +9,7 @@
       "description": "Static dependency graph, zero-I/O pure-core isolation, isolatedDeclarations, and CI quality gates",
       "cases": [
         {
-          "id": "GATE-001",
+          "id": "DAG-001",
           "area": "pure-core-isolation",
           "title": "Zero I/O, timer, or FFI imports in pure core packages",
           "type": "static",
@@ -19,12 +19,10 @@
             "Parse all imports and global identifiers across contracts, viewsig, codec, and merkle src trees",
             "Check against forbidden list: node:*, Bun.*, fetch, WebSocket, bun:ffi, setTimeout, setInterval, setImmediate, process.env, process.cwd"
           ],
-          "expected": [
-            "Zero forbidden imports or runtime global I/O references in any pure-core package"
-          ]
+          "expected": ["Zero forbidden imports or runtime global I/O references in any pure-core package"]
         },
         {
-          "id": "GATE-002",
+          "id": "DAG-002",
           "area": "dependency-dag",
           "title": "Strict acyclic workspace dependency graph",
           "type": "static",
@@ -33,16 +31,14 @@
           "steps": [
             "Verify @dyffr/contracts has zero internal or external runtime dependencies",
             "Verify @dyffr/viewsig depends only on @dyffr/contracts (never @dyffr/codec)",
-            "Verify @dyffr/wal depends only on @dyffr/contracts (zero codec/viewsig/store/gate deps)",
+            "Verify @dyffr/wal depends only on @dyffr/contracts (zero @dyffr/store manifest dep and zero direct @dyffr/store source imports; the IntentStore boundary is injected)",
             "Verify @dyffr/cli and @dyffr/mcp have zero direct or transitive imports from codec, viewsig, merkle, store, wal, gate, or sdk",
             "Verify examples/stateful-sqlite has zero imports from store, wal, gate, or sdk"
           ],
-          "expected": [
-            "DAG checks pass with zero cycles and zero boundary violations"
-          ]
+          "expected": ["DAG checks pass with zero cycles and zero boundary violations"]
         },
         {
-          "id": "GATE-003",
+          "id": "DAG-003",
           "area": "isolated-declarations",
           "title": "TypeScript isolatedDeclarations and workspace build",
           "type": "static",
@@ -52,23 +48,22 @@
             "Run isolated .d.ts + ESM dist emitter across all workspace packages",
             "Verify exported APIs (dyffr.app, dyffr.bind, createCodec, serveCli, serveMcp, parseToken, assertVisible) emit clean .d.ts"
           ],
-          "expected": [
-            "Zero TS9007/TS9010 isolatedDeclarations errors; dist/*.js and dist/*.d.ts match package.json exports"
-          ]
+          "expected": ["Zero TS9007/TS9010 isolatedDeclarations errors; dist/*.js and dist/*.d.ts match package.json exports"]
         },
         {
-          "id": "GATE-004",
+          "id": "DAG-004",
           "area": "toolchain-gates",
           "title": "Lint, dead-code, duplication, AST gates, coverage, and test-preload leak checks",
           "type": "static",
           "target": "biome.json, knip.json, .jscpd.json, scripts/gate.ts, scripts/test-preload.ts, bunfig.toml",
           "preconditions": ["Full repo workspace"],
           "steps": [
-            "Execute biome check, knip dead export/file/dep check, jscpd duplication gate, and scripts/gate.ts AST checks",
+            "Execute biome check, knip dead export/file/dep check, jscpd duplication gate, and scripts/gate.ts AST + test-plan.json registry checks",
             "Verify scripts/test-preload.ts enforces TZ=UTC and fails tests mutating cwd, process.env, or leaking tmp files",
             "Verify bunfig.toml enforces >=90% line/branch coverage threshold across workspaces"
           ],
           "expected": [
+            "Every case in docs/test-plan.json maps to an active [CASE-ID] test in codebase with zero skipped/unregistered tests",
             "All static gates exit 0; leak detector trips on intentional test pollution in harness self-test"
           ]
         }
@@ -118,13 +113,8 @@
           "type": "integration",
           "target": "packages/sdk, packages/wal, packages/merkle",
           "preconditions": ["Backend driver call spy + IntentStore inspection"],
-          "steps": [
-            "Invoke queries with --since, --have, and --repair <prefix> (including forced mismatches and missing baselines)"
-          ],
-          "expected": [
-            "Zero calls to driver.run()",
-            "Zero records created or modified in intents/<ProtocolVer>/<Scope>/"
-          ]
+          "steps": ["Invoke queries with --since, --have, and --repair <prefix> (including forced mismatches and missing baselines)"],
+          "expected": ["Zero calls to driver.run()", "Zero records created or modified in intents/<ProtocolVer>/<Scope>/"]
         },
         {
           "id": "AXIOM-004",
@@ -133,9 +123,7 @@
           "type": "integration",
           "target": "packages/sdk, packages/cli, packages/mcp",
           "preconditions": ["Read query defined without mutation handler"],
-          "steps": [
-            "Execute read query with/without --if-state, --op-id, --plan, --allow-racy-cas"
-          ],
+          "steps": ["Execute read query with/without --if-state, --op-id, --plan, --allow-racy-cas"],
           "expected": [
             "Read-only query never invokes mutation/WAL paths; unsupported intent axes on pure reads either no-op cleanly or reject per transport schema without altering returned Scope/State/entities"
           ]
@@ -167,10 +155,7 @@
             "Drop --since completely (cold read) after context compaction",
             "Retry --since with stale/wiped caller trie --have 0000dead:0"
           ],
-          "expected": [
-            "Cold read emits full Snapshot without error",
-            "Wiped --have triggers immediate Snapshot self-heal"
-          ]
+          "expected": ["Cold read emits full Snapshot without error", "Wiped --have triggers immediate Snapshot self-heal"]
         }
       ]
     },
@@ -185,9 +170,7 @@
           "type": "unit",
           "target": "packages/contracts/src/transport.types.ts",
           "preconditions": [],
-          "steps": [
-            "Assert mapping for OK, ERROR, CONFLICT, GATE_TIMEOUT, AMBIGUOUS_COMMIT"
-          ],
+          "steps": ["Assert mapping for OK, ERROR, CONFLICT, GATE_TIMEOUT, AMBIGUOUS_COMMIT"],
           "expected": [
             "OK -> 0, ERROR -> 1, CONFLICT -> 4, GATE_TIMEOUT -> 5, AMBIGUOUS_COMMIT -> 6",
             "No exit codes 2 or 3 mapped in protocol lattice"
@@ -196,14 +179,14 @@
         {
           "id": "CONTRACT-002",
           "area": "domain-errors",
-          "title": "DyffrDomainError, ViewSigError, StoreError, and UnimplementedError semantics",
+          "title": "DyffrDomainError, ViewSigError, and StoreError semantics",
           "type": "unit",
           "target": "packages/contracts/src/{errors,store}.types.ts",
           "preconditions": [],
           "steps": [
             "Instantiate ViewSigError with HIDDEN_TARGET, FIELD_MASKED, SCOPE_MISMATCH, CAS_CONFLICT, STALE_BASELINE",
             "Check instanceof DyffrDomainError / Error, name, code, and structured metadata serialization",
-            "Verify UnimplementedError and StoreError carry typed codes"
+            "Verify StoreError carries typed codes"
           ],
           "expected": [
             "All errors inherit Error cleanly, expose deterministic code strings, and contain zero transport-specific exit numbers inside pure contracts"
@@ -220,9 +203,7 @@
             "Assert ProtocolVersion constant === 1",
             "Assert baseline binary magic === 'DYFR' (4 bytes) and intent magic === 'DYFI' (4 bytes)"
           ],
-          "expected": [
-            "Exact byte/constant match against Architecture P3 spec"
-          ]
+          "expected": ["Exact byte/constant match against Architecture P3 spec"]
         },
         {
           "id": "CONTRACT-004",
@@ -235,9 +216,7 @@
             "Validate valid EntityPolicyIr documents (with key, identity, volatile, writableVolatile, secret, noise, keyedMaps, knownPaths, priorityRanks, wildcards) against policy.schema.json",
             "Validate invalid IRs (missing key, unknown field class, array index path '/items/0') fail schema check"
           ],
-          "expected": [
-            "Valid IRs pass; invalid IRs fail validation deterministically"
-          ]
+          "expected": ["Valid IRs pass; invalid IRs fail validation deterministically"]
         }
       ]
     },
@@ -322,7 +301,7 @@
           "area": "digest-prefix-matching",
           "title": "matchesDigestPrefix supports 8-char wire prefixes and 22-char Base64url digests",
           "type": "unit",
-          "target": "packages/viewsig/src/token.core.ts",
+          "target": "packages/contracts/src/bytes.core.ts",
           "preconditions": [],
           "steps": [
             "Compare 22-char digest 'k7m2p9x1ABCDEF12345678' against 8-char prefix 'k7m2p9x1'",
@@ -346,7 +325,7 @@
           "area": "field-bitset-64bit",
           "title": "f<Fields> Base64url bitset handles up to 64 attributes without 32-bit bitwise overflow",
           "type": "unit",
-          "target": "packages/viewsig/src/token.core.ts",
+          "target": "packages/viewsig/src/{token,token-tag}.core.ts",
           "preconditions": ["Closed schema with exactly 64 canonical attribute paths"],
           "steps": [
             "Encode attribute subset containing index 0, index 31, index 32, and index 63",
@@ -362,7 +341,7 @@
           "area": "field-digest-fallback",
           "title": "Open schemas and >64-attribute schemas emit d<Fields4> and distinguish statelessly",
           "type": "unit",
-          "target": "packages/viewsig/src/token.core.ts",
+          "target": "packages/viewsig/src/{token,token-tag}.core.ts",
           "preconditions": [
             "Schema A: closed with 65 attributes",
             "Schema B: open schema (additional/unknown paths allowed) with 5 attributes"
@@ -390,9 +369,7 @@
           "title": "--if-state resolves Scope across explicit prefix, ReadScope default, and ScopeMetadata",
           "type": "unit",
           "target": "packages/viewsig/src/occ.core.ts",
-          "preconditions": [
-            "Write command bound to ReadScope='orders' with writeScope={ status: 'canceled' }"
-          ],
+          "preconditions": ["Write command bound to ReadScope='orders' with writeScope={ status: 'canceled' }"],
           "steps": [
             "Validate --if-state with matching explicit <Scope>/ prefix",
             "Validate bare delta --if-state (no <Scope>/) resolving against ReadScope default hash",
@@ -428,9 +405,7 @@
           "title": "assertVisible enforces half-open (afterKey, cutKey] bounds in (priority, key) order",
           "type": "unit",
           "target": "packages/viewsig/src/occ.core.ts",
-          "preconditions": [
-            "Order ranking: (0,'ord-001'), (0,'ord-004'), (1,'ord-002'), (1,'ord-003')"
-          ],
+          "preconditions": ["Order ranking: (0,'ord-001'), (0,'ord-004'), (1,'ord-002'), (1,'ord-003')"],
           "steps": [
             "With a='ord-001', c='ord-002': check target 'ord-001' (equal to afterKey), 'ord-004' (strictly inside), 'ord-002' (equal to cutKey), and 'ord-003' (past cutKey)",
             "With only c='ord-004' (page 1): check 'ord-001', 'ord-004', and 'ord-002'",
@@ -448,10 +423,8 @@
           "area": "occ-cache-miss-fallback",
           "title": "Cache-miss targeted fetch verifies CAS and all declared bound keys fail-closed",
           "type": "integration",
-          "target": "packages/viewsig/src/occ.core.ts, packages/sdk/src/pipeline.core.ts",
-          "preconditions": [
-            "BaselineStore miss for StateDigest; token carries CAS='v3', a='ord-001', c='ord-004', target='ord-002'"
-          ],
+          "target": "packages/viewsig/src/occ.core.ts, packages/sdk/src/{pipeline.wire,mutate-guards.core}.ts",
+          "preconditions": ["BaselineStore miss for StateDigest; token carries CAS='v3', a='ord-001', c='ord-004', target='ord-002'"],
           "steps": [
             "Invoke write guard when driver.fetch({ filters, keys: ['ord-002','ord-001','ord-004'] }) returns CAS='v4'",
             "Invoke write guard when CAS matches 'v3' but 'ord-004' (cutKey) is missing from backend response",
@@ -495,12 +468,8 @@
           "title": "Four derived projections (pi_sync, pi_pred, pi_cas, pi_render) enforce field isolation",
           "type": "unit",
           "target": "packages/codec/src/schema/projections.core.ts",
-          "preconditions": [
-            "Policy with key, identity, semantic, volatile (read-only + writableVolatile), secret, and noise"
-          ],
-          "steps": [
-            "Project sample entity through pi_sync, pi_pred, pi_cas, and pi_render"
-          ],
+          "preconditions": ["Policy with key, identity, semantic, volatile (read-only + writableVolatile), secret, and noise"],
+          "steps": ["Project sample entity through pi_sync, pi_pred, pi_cas, and pi_render"],
           "expected": [
             "pi_sync strips volatile and noise; HMACs secret",
             "pi_pred retains volatile; strips noise; HMACs secret",
@@ -532,12 +501,8 @@
           "type": "unit",
           "target": "packages/codec/src/schema/standard.core.ts",
           "preconditions": [],
-          "steps": [
-            "Normalize Zod args schema (strings, enums, optionals, ints, nested objects) and raw StandardSchemaLike fixture"
-          ],
-          "expected": [
-            "Emits valid JSON Schema Draft 2020-12 usable identically by CLI flags and MCP tool.inputSchema"
-          ]
+          "steps": ["Normalize Zod args schema (strings, enums, optionals, ints, nested objects) and raw StandardSchemaLike fixture"],
+          "expected": ["Emits valid JSON Schema Draft 2020-12 usable identically by CLI flags and MCP tool.inputSchema"]
         }
       ]
     },
@@ -632,7 +597,7 @@
           "area": "unchanged-fast-path-and-volatile-cas",
           "title": "tryFrameUnchanged O(1) fast path and loaded-baseline volatile slice fallback",
           "type": "unit",
-          "target": "packages/codec/src/frame/framer.core.ts",
+          "target": "packages/codec/src/frame/{framer,delta,slicer}.core.ts",
           "preconditions": ["Baseline state S1 (CAS v1) with volatile etaMin=25 and updatedAt=100"],
           "steps": [
             "Call tryFrameUnchanged when State==S1, CAS==v1, unmasked/untruncated",
@@ -651,10 +616,8 @@
           "area": "windowing-priority-budget-and-big",
           "title": "Deterministic (priority, key) windowing, > reveal, < displacement, off-window suppression, !big rule, and upstreamTruncated '+'",
           "type": "unit",
-          "target": "packages/codec/src/frame/framer.core.ts",
-          "preconditions": [
-            "20 orders: ord-001 (vip), ord-002..004 (std), spam-01..16 (std); priority via policy.priorityRanks and fn"
-          ],
+          "target": "packages/codec/src/frame/{framer,delta,slicer}.core.ts",
+          "preconditions": ["20 orders: ord-001 (vip), ord-002..004 (std), spam-01..16 (std); priority via policy.priorityRanks and fn"],
           "steps": [
             "Frame with --budget 75 -> verifies cut at ord-002",
             "Mutate: purge spam-01..16 off-window, upgrade ord-004 to vip, widen --fields to include etaMin; frame with --since prior cut",
@@ -675,7 +638,7 @@
           "area": "self-heal-compaction-thresholds",
           "title": "Snapshot promotion at MaxDepth=5, touched>=0.30, DeltaTokens>=0.7*SnapshotTokens, and uninvertible d<Fields4>",
           "type": "unit",
-          "target": "packages/codec/src/frame/framer.core.ts",
+          "target": "packages/codec/src/frame/{framer,delta}.core.ts",
           "preconditions": ["100-entity dataset; MaxDepth=5"],
           "steps": [
             "Step sequential deltas h1..h4 (stays delta), then h5 (reaches MaxDepth=5)",
@@ -734,24 +697,21 @@
           "area": "have-compaction-recovery",
           "title": "--have mismatch forces Snapshot self-heal while matching --have allows Delta",
           "type": "integration",
-          "target": "packages/merkle/src/merkle.core.ts, packages/sdk/src/pipeline.core.ts",
+          "target": "packages/merkle/src/merkle.core.ts, packages/sdk/src/{pipeline.wire,query-steps.core}.ts",
           "preconditions": ["Baseline cached for State S1 with slice root R1 and count=2"],
           "steps": [
             "Query --since S1 with matching --have R1:2",
             "Query --since S1 with wiped/stale --have dead0000:0",
             "Query --since S1 with right count but corrupted root badroot0:2"
           ],
-          "expected": [
-            "Matching --have emits Delta (or '=')",
-            "Mismatched root or count forces full Snapshot self-heal (never Delta)"
-          ]
+          "expected": ["Matching --have emits Delta (or '=')", "Mismatched root or count forces full Snapshot self-heal (never Delta)"]
         },
         {
           "id": "MERKLE-003",
           "area": "subtree-repair",
           "title": "--repair <prefix> emits scoped subtree snapshot without setting full-slice anchor",
           "type": "integration",
-          "target": "packages/merkle/src/merkle.core.ts, packages/sdk/src/pipeline.core.ts",
+          "target": "packages/merkle/src/merkle.core.ts, packages/sdk/src/{pipeline.wire,query-pipeline.core}.ts",
           "preconditions": ["Dataset with ord-001..ord-004 and alt-001"],
           "steps": [
             "Invoke query with --repair ord-001",
@@ -781,10 +741,7 @@
             "Encode intent .bin: verify magic 'DYFI' and ProtocolVer u16 BE 1",
             "Decode inputs with bad magic ('XXXX'), ver=2, truncated header, or CASLen > buffer"
           ],
-          "expected": [
-            "Exact byte layout matches Architecture P3",
-            "Malformed buffers fail safely with StoreError / null degrade"
-          ]
+          "expected": ["Exact byte layout matches Architecture P3", "Malformed buffers fail safely with StoreError / null degrade"]
         },
         {
           "id": "STORE-002",
@@ -886,9 +843,7 @@
             "Put states/1/<Scope>/<State>.bin and scope.json via S3 adapter",
             "Read via 8-char prefix, inject bit-flip object corruption, and test ambiguous prefix listing"
           ],
-          "expected": [
-            "Matches DYFR .bin integrity and degrades safely to null/Snapshot on corruption or prefix collision"
-          ]
+          "expected": ["Matches DYFR .bin integrity and degrades safely to null/Snapshot on corruption or prefix collision"]
         }
       ]
     },
@@ -1012,11 +967,9 @@
           "area": "gate-then-intent-composition",
           "title": "--until converges then immediately re-verifies --if-state CAS prior to mutation",
           "type": "integration",
-          "target": "packages/sdk/src/pipeline.core.ts, packages/gate/src/waiter.core.ts",
+          "target": "packages/sdk/src/{pipeline.wire,mutate-guards.core}.ts, packages/gate/src/waiter.core.ts",
           "preconditions": ["Caller holds --if-state CAS='v3'; concurrent writer bumps CAS='v4' while flipping etaMin=12"],
-          "steps": [
-            "Invoke mutation with --until 'etaMin <= 15' --if-state CAS='v3' --op-id op-gate-race"
-          ],
+          "steps": ["Invoke mutation with --until 'etaMin <= 15' --if-state CAS='v3' --op-id op-gate-race"],
           "expected": [
             "Gate observes etaMin <= 15 (satisfied), THEN pre-commit OCC check detects CAS v3 != v4",
             "Mutation does NOT execute; returns CONFLICT (Exit 4) with divergence frame"
@@ -1033,7 +986,7 @@
           "area": "if-none-match-cas-invariant",
           "title": "ifNoneMatchCas is passed ONLY when tryFrameUnchanged is eligible or BaselineCache holds baseline entities",
           "type": "integration",
-          "target": "packages/sdk/src/pipeline.core.ts",
+          "target": "packages/sdk/src/{pipeline.wire,query-pipeline.core}.ts",
           "preconditions": ["Spy driver.fetch recording ifNoneMatchCas argument"],
           "steps": [
             "Read with --since S1 (CAS v1) when BaselineCache is EMPTY and view is unmasked/untruncated",
@@ -1051,21 +1004,19 @@
           "area": "engine-override-hooks",
           "title": "Optional fetchBaseline?, assertVisibility?, and resolveScopeMeta? bypass dyffr-store cleanly",
           "type": "integration",
-          "target": "packages/sdk/src/pipeline.core.ts",
+          "target": "packages/sdk/src/{pipeline.wire,query-pipeline.core,mutate-guards.core}.ts",
           "preconditions": ["App configured with custom hooks and spied Store"],
           "steps": [
             "Execute --since read and cross-command --if-state write with engine hooks returning synthetic baseline, visibility, and scope metadata"
           ],
-          "expected": [
-            "Engine hooks supply baselines/visibility/scope metadata with zero reads to dyffr-store .bin or scope.json"
-          ]
+          "expected": ["Engine hooks supply baselines/visibility/scope metadata with zero reads to dyffr-store .bin or scope.json"]
         },
         {
           "id": "SDK-003",
           "area": "racy-cas-fallback",
           "title": "Backends lacking native CAS abort by default and use pi_cas pre-flight check under --allow-racy-cas",
           "type": "integration",
-          "target": "packages/sdk/src/pipeline.core.ts",
+          "target": "packages/sdk/src/{pipeline.wire,mutate-guards.core,mutate-execute.core}.ts",
           "preconditions": ["Driver marked without native atomic CAS; entity has read-only volatile + writableVolatile + noise"],
           "steps": [
             "Mutate with --if-state WITHOUT --allow-racy-cas",
@@ -1089,7 +1040,7 @@
           "area": "strict-channel-isolation",
           "title": "stdout emits ONLY frames; stderr receives JSON errors, TRACEPARENT, and progress",
           "type": "e2e",
-          "target": "packages/cli/src/{channel,flags}.core.ts",
+          "target": "packages/cli/src/{channel,flags,cli}.core.ts",
           "preconditions": ["Compiled or spawned CLI binary with TRACEPARENT env set"],
           "steps": [
             "Run successful query piped (isatty == false)",

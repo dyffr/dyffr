@@ -5,8 +5,7 @@
   "sideEffects": false,
   "files": ["dist"],
   "dependencies": {
-    "@dyffr/contracts": "workspace:*",
-    "@dyffr/store": "workspace:*"
+    "@dyffr/contracts": "workspace:*"
   },
   "exports": {
     ".": {
@@ -14,5 +13,8 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     }
+  },
+  "devDependencies": {
+    "@dyffr/store": "workspace:*"
   }
 }
