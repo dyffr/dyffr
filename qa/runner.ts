@@ -1,10 +1,9 @@
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
-import type { Subprocess } from "bun";
 import { runAudit } from "./bin/audit";
 import { jsonBool, jsonNum, jsonObjArr, jsonStr, jsonStrArr, readJsonObjFile } from "./bin/json-io";
 import { minimizeAndQuarantine } from "./bin/minimize";
-import { prepareWorld } from "./bin/world-seed";
+import { type DaemonProc, prepareWorld, startMcpHttpReplicas } from "./bin/world-seed";
 import type { PlanTargetType, QaPlan, RuntimeSlotCard, SlotCardSpec, SlotId, WorldPreset } from "./types";
 
 const REPO_ROOT = resolve(import.meta.dir, "..");
@@ -16,10 +15,17 @@ function toTargetType(val: string | null): PlanTargetType {
 }
 
 function toPreset(val: string | null): WorldPreset {
-  if (val === "aged_wal" || val === "corrupt_bin" || val === "wide_schema_65" || val === "stateful_sqlite" || val === "sdk_core_host") {
+  if (
+    val === "cold_20" ||
+    val === "aged_wal" ||
+    val === "corrupt_bin" ||
+    val === "wide_schema_65" ||
+    val === "stateful_sqlite" ||
+    val === "sdk_pack"
+  ) {
     return val;
   }
-  return "cold_20";
+  throw new Error(`runner: invalid world_preset ${String(val)}`);
 }
 
 function toSlotId(val: string | null): SlotId {
@@ -32,11 +38,13 @@ function loadPlanFile(planPath: string): QaPlan | null {
   if (obj === null) return null;
   const cards: SlotCardSpec[] = [];
   for (const c of jsonObjArr(obj, "cards")) {
+    const hasPkgs = c["install_packages"] !== undefined;
     cards.push({
       slot: toSlotId(jsonStr(c, "slot")),
       role: jsonStr(c, "role") ?? "agent",
       target_type: toTargetType(jsonStr(c, "target_type")),
       binary: jsonStr(c, "binary") ?? undefined,
+      ...(hasPkgs ? { install_packages: jsonStrArr(c, "install_packages") } : {}),
       starting_tokens: jsonStrArr(c, "starting_tokens"),
       allowed_axes: jsonStrArr(c, "allowed_axes"),
       focus: jsonStr(c, "focus") ?? "",
@@ -84,16 +92,24 @@ function claimNextPlan(
   return null;
 }
 
-async function installSdkTarballs(workDir: string, worldDir: string): Promise<void> {
+async function installSdkTarballs(workDir: string, worldDir: string, installPackages?: readonly string[]): Promise<void> {
   const packDir = join(worldDir, "npm-pack");
   if (!existsSync(packDir)) return;
-  const tarballs = readdirSync(packDir)
-    .filter((f) => f.endsWith(".tgz"))
-    .map((f) => join(packDir, f));
+  const tarballs =
+    installPackages !== undefined
+      ? installPackages.map((pkg) => {
+          const path = join(packDir, `dyffr-${pkg}.tgz`);
+          if (!existsSync(path)) throw new Error(`runner: missing tarball ${path}`);
+          return path;
+        })
+      : readdirSync(packDir)
+          .filter((f) => f.endsWith(".tgz"))
+          .map((f) => join(packDir, f));
   if (tarballs.length === 0) return;
   writeFileSync(join(workDir, "package.json"), JSON.stringify({ name: "qa-sdk-slot", private: true, type: "module" }, null, 2), "utf8");
   const proc = Bun.spawn([process.execPath, "add", "--no-save", ...tarballs], { cwd: workDir, stdout: "pipe", stderr: "pipe" });
-  await proc.exited;
+  const [stderr, exitCode] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
+  if (exitCode !== 0) throw new Error(`runner: bun add failed (${exitCode}): ${stderr}`);
 }
 
 async function prepareSlot(sessionDir: string, worldDir: string, plan: QaPlan, sid: string, cardSpec: SlotCardSpec): Promise<void> {
@@ -118,41 +134,7 @@ async function prepareSlot(sessionDir: string, worldDir: string, plan: QaPlan, s
   const agentsPath = join(workDir, "AGENTS.md");
   copyFileSync(join(QA_ROOT, "templates", "AGENTS.md"), agentsPath);
   chmodSync(agentsPath, 0o444);
-  if (plan.type === "sdk") await installSdkTarballs(workDir, worldDir);
-}
-
-type DaemonProc = Subprocess<"ignore" | "pipe", "pipe", "pipe">;
-
-function startMcpHttpReplicas(worldDir: string, enabled: boolean): readonly DaemonProc[] {
-  if (!enabled) return [];
-  const shopBin = join(worldDir, "bin", "shop");
-  if (!existsSync(shopBin)) return [];
-  const logPath = join(worldDir, "mcp-trace.jsonl");
-  writeFileSync(logPath, "", "utf8");
-  const procs: DaemonProc[] = [];
-  const urls: string[] = [];
-  for (const port of [18411, 18412]) {
-    const proc = Bun.spawn([shopBin, "mcp", "--http", "--port", String(port)], {
-      cwd: worldDir,
-      env: {
-        ...process.env,
-        XDG_CACHE_HOME: join(worldDir, "xdg-cache"),
-        XDG_STATE_HOME: join(worldDir, "xdg-state"),
-        DYFFR_QA_DB: join(worldDir, "db"),
-        DYFFR_QA_LOG: logPath,
-        TZ: "UTC",
-      },
-      stdout: "pipe",
-      stderr: "pipe",
-    });
-    procs.push(proc);
-    urls.push(`http://127.0.0.1:${port}/mcp`);
-  }
-  const endpointsObj = readJsonObjFile(join(worldDir, "endpoints.json"));
-  if (endpointsObj !== null) {
-    writeFileSync(join(worldDir, "endpoints.json"), JSON.stringify({ ...endpointsObj, http_urls: urls }, null, 2), "utf8");
-  }
-  return procs;
+  if (plan.type === "sdk") await installSdkTarballs(workDir, worldDir, cardSpec.install_packages);
 }
 
 async function spawnBlindAgent(agentBin: string, sessionDir: string, worldDir: string, card: SlotCardSpec): Promise<void> {

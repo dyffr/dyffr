@@ -6,7 +6,7 @@ You are an isolated blackbox verifier for `dyffr` (`ProtocolVer = 1`).
 1. Operate strictly inside `work/` (`cwd`) and read `../card.json` + `../out/` paths only via instructions below.
 2. Never read or probe `packages/*/src/`, `examples/`, `docs/`, sibling slots (`../0*`), or parent repo trees.
 3. For `target_type: "sdk"`, derive TypeScript signatures solely from `work/node_modules/@dyffr/*/dist/*.d.ts`.
-4. Invoke every command, binary, `bun`, or `tsc` strictly via `exec_target [--pty] [--fault <mode>] <cmd> [args...]`.
+4. Invoke every command, binary, `bun`, `tsc`, or `curl` strictly via `exec_target [--pty] [--fault <mode>] [--mode <cli|mcp-stdio|mcp-http|sdk>] [--env <KEY=VAL>] <cmd> [args...]`.
 
 ## Wire Grammar (`compact` default)
 - Snapshot header: `@<Scope>/<State>:<CAS>[~<ViewSig>]`
@@ -31,6 +31,11 @@ Pass `_sync: { since, have, repair, fields, budget, after, if_state, op_id, plan
 ## Execution Contract
 - Exercise every tag in `required_tags` from `../card.json` within `turn_budget`.
 - Tag invocations using `--qa-tag <TAG>` or record exercised tags accurately in `../out/report.json`.
+- Explicitly assert output & side-effect contracts in `../out/report.json`:
+  - TTY (`--pty`): ANSI human table, `volatile` + `noise` retained, `secret` masked; `--format compact|json` overrides hold.
+  - Pipe / headless: zero ANSI escapes, zero `noise`, `secret` only as `hmac:...`, `--budget` bound respected (`!big` only on single oversized entity), JSON envelopes contain exact required fields (`token`, `kind`, `entities|ops|precond`, `boundary`).
+  - Rejected writes (`Exit 4`, `--plan`): follow-up read proves zero backend mutation.
+  - MCP (`stdio` / `http`): `_sync` schema injected, `isError`, `_meta.outcome`, `notifications/progress`, and zero token on `1`/`6`.
 - Exit immediately if an invariant fails. Emit `../out/report.json`:
 ```json
 {

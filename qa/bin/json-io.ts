@@ -12,6 +12,11 @@ export function readJsonObjFile(filePath: string): JsonObject | null {
   return parseJsonObj(readFileSync(filePath, "utf8"));
 }
 
+export function jsonObj(obj: JsonObject, key: string): JsonObject | null {
+  const val = obj[key];
+  return val !== undefined && isJsonObject(val) ? val : null;
+}
+
 export function jsonStr(obj: JsonObject, key: string): string | null {
   const val = obj[key];
   return typeof val === "string" ? val : null;

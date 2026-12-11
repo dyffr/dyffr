@@ -1,0 +1,54 @@
+{
+  "protocol_version": 1,
+  "plan_id": "e2e_output_channels",
+  "type": "e2e",
+  "world_preset": "cold_20",
+  "canary_secret": "tok_CANARY_99182",
+  "http_mcp": true,
+  "cards": [
+    {
+      "slot": "01",
+      "role": "tty-human-verifier",
+      "target_type": "e2e",
+      "binary": "shop",
+      "starting_tokens": [],
+      "allowed_axes": ["baseline", "view"],
+      "focus": "Run --pty without --format and verify ANSI human table retains volatile/noise attributes and masks secrets; verify --pty with --format compact and --format json strips ANSI and emits valid frames.",
+      "required_tags": ["QA-PTY-HUMAN", "QA-PTY-OVERRIDE-COMPACT", "QA-PTY-OVERRIDE-JSON"],
+      "turn_budget": 15
+    },
+    {
+      "slot": "02",
+      "role": "headless-json-verifier",
+      "target_type": "e2e",
+      "binary": "shop",
+      "starting_tokens": [],
+      "allowed_axes": ["baseline", "view", "intent"],
+      "focus": "Verify piped compact omits ANSI and noise, keeps --budget byte/token bounds, and --format json emits exact token/kind/entities/ops/precond/boundary schemas across snapshot, delta, unchanged, and --plan.",
+      "required_tags": ["QA-PIPE-COMPACT", "QA-FORMAT-JSON-FULL", "QA-BUDGET-BOUND"],
+      "turn_budget": 15
+    },
+    {
+      "slot": "03",
+      "role": "stderr-progress-verifier",
+      "target_type": "e2e",
+      "binary": "shop",
+      "starting_tokens": [],
+      "allowed_axes": ["baseline", "intent", "gate"],
+      "focus": "Exercise --until with --progress-fd 3, --env TRACEPARENT=00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01, and verify zero log leakage onto stdout plus 0700/0600 store permissions.",
+      "required_tags": ["QA-PROGRESS-FD3", "QA-TRACEPARENT-STDERR", "QA-STORE-PERMS"],
+      "turn_budget": 15
+    },
+    {
+      "slot": "04",
+      "role": "mcp-dual-transport",
+      "target_type": "e2e",
+      "binary": "shop",
+      "starting_tokens": [],
+      "allowed_axes": ["baseline", "view", "intent", "gate"],
+      "focus": "Drive shop mcp over stdio (tools/list _sync schema, tools/call lattice 0/1/4/5/6, notifications/progress, zero token on 1/6) and failover across both Streamable HTTP endpoints in endpoints.json.",
+      "required_tags": ["QA-MCP-STDIO-FULL", "QA-MCP-PROGRESS", "QA-MCP-HTTP-FAILOVER"],
+      "turn_budget": 20
+    }
+  ]
+}

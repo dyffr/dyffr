@@ -1,17 +1,13 @@
 import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import type { AuditResult, AuditViolation, InvokeMode, TraceRecord } from "../types";
-import {
-  checkCanaryNonDisclosure,
-  checkChannelIsolation,
-  checkLinearizability,
-  checkOutcomeLattice,
-  checkZeroPolyfillIsolation,
-} from "./audit-checks";
-import { jsonBool, jsonNum, jsonStr, jsonStrArr, parseJsonObj, readJsonObjFile } from "./json-io";
+import { checkChannelIsolation, checkOutcomeLattice } from "./audit-checks";
+import { checkCanaryNonDisclosure, checkFilePermissions, checkLinearizability, checkZeroPolyfillIsolation } from "./audit-world";
+import { jsonBool, jsonNum, jsonObjArr, jsonStr, jsonStrArr, parseJsonObj, readJsonObjFile } from "./json-io";
 
 function toInvokeMode(val: string | null): InvokeMode {
   if (val === "mcp-stdio") return "mcp-stdio";
+  if (val === "mcp-http") return "mcp-http";
   if (val === "sdk") return "sdk";
   return "cli";
 }
@@ -57,9 +53,36 @@ export function loadMergedTrace(sessionDir: string): readonly TraceRecord[] {
   });
 }
 
+function checkAgentReports(sessionDir: string, violations: AuditViolation[]): Set<string> {
+  const slotsDir = join(sessionDir, "slots");
+  const seenTags = new Set<string>();
+  if (!existsSync(slotsDir)) return seenTags;
+  for (const slot of ["01", "02", "03", "04"]) {
+    const reportObj = readJsonObjFile(join(slotsDir, slot, "out", "report.json"));
+    if (reportObj === null) continue;
+    for (const t of jsonStrArr(reportObj, "exercised_tags")) seenTags.add(t);
+    const status = jsonStr(reportObj, "status");
+    if (status === "fail") {
+      violations.push({ rule: "agent-report", slot, ts_ns: "0", message: `agent ${slot} explicitly reported failure` });
+    }
+    for (const f of jsonObjArr(reportObj, "findings")) {
+      if (jsonStr(f, "status") === "fail") {
+        violations.push({
+          rule: "agent-report",
+          slot,
+          ts_ns: "0",
+          message: `finding failure in slot ${slot}: ${jsonStr(f, "detail") ?? jsonStr(f, "tag") ?? "unknown"}`,
+        });
+      }
+    }
+  }
+  return seenTags;
+}
+
 function checkSlotCompleteness(
   sessionDir: string,
   records: readonly TraceRecord[],
+  reportedTags: ReadonlySet<string>,
 ): { readonly incompleteSlots: readonly string[]; readonly missingTags: readonly string[] } {
   const slotsDir = join(sessionDir, "slots");
   const incompleteSlots: string[] = [];
@@ -67,6 +90,7 @@ function checkSlotCompleteness(
   for (const rec of records) {
     for (const tag of rec.tags) seenTags.add(tag);
   }
+  for (const t of reportedTags) seenTags.add(t);
   const missingTags: string[] = [];
   if (!existsSync(slotsDir)) return { incompleteSlots: ["01", "02", "03", "04"], missingTags };
   for (const slot of ["01", "02", "03", "04"]) {
@@ -102,7 +126,9 @@ export function runAudit(sessionDir: string): AuditResult {
   checkCanaryNonDisclosure(records, worldDir, meta.canary, violations);
   checkLinearizability(records, violations);
   checkZeroPolyfillIsolation(meta.preset, worldDir, records, violations);
-  const completeness = checkSlotCompleteness(sessionDir, records);
+  checkFilePermissions(worldDir, violations);
+  const reportedTags = checkAgentReports(sessionDir, violations);
+  const completeness = checkSlotCompleteness(sessionDir, records, reportedTags);
   if (violations.length > 0) {
     return {
       status: "FAIL",

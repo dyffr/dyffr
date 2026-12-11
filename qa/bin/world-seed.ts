@@ -1,6 +1,9 @@
 import { chmodSync, copyFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import type { Subprocess } from "bun";
 import type { WorldPreset } from "../types";
+import { buildTargetEnv } from "./exec-target";
+import { readJsonObjFile } from "./json-io";
 
 const PACK_PACKAGES: readonly string[] = [
   "contracts",
@@ -30,11 +33,24 @@ interface SeedOrder {
   readonly reqId: string;
 }
 
+async function spawnCapture(
+  cmd: readonly string[],
+  cwd: string,
+  env: Record<string, string | undefined>,
+): Promise<{ readonly stdout: string; readonly stderr: string; readonly exitCode: number }> {
+  const cleanEnv: Record<string, string> = {};
+  for (const [key, val] of Object.entries(env)) {
+    if (val !== undefined) cleanEnv[key] = val;
+  }
+  const proc = Bun.spawn([...cmd], { cwd, env: cleanEnv, stdout: "pipe", stderr: "pipe" });
+  const [stdout, stderr, exitCode] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+  return { stdout, stderr, exitCode };
+}
+
 async function runChecked(cmd: readonly string[], cwd: string, env?: Record<string, string>): Promise<void> {
-  const proc = Bun.spawn([...cmd], { cwd, env: { ...process.env, ...env }, stdout: "pipe", stderr: "pipe" });
-  const [stderr, exitCode] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
-  if (exitCode !== 0) {
-    process.stderr.write(`world-seed failed (${cmd.join(" ")}): ${stderr}\n`);
+  const res = await spawnCapture(cmd, cwd, { ...process.env, ...env });
+  if (res.exitCode !== 0) {
+    process.stderr.write(`world-seed failed (${cmd.join(" ")}): ${res.stderr}\n`);
     process.exit(1);
   }
 }
@@ -83,7 +99,7 @@ async function compileBinaries(repoRoot: string, binDir: string, preset: WorldPr
     chmodSync(outBin, 0o555);
     return;
   }
-  if (preset === "sdk_core_host") return;
+  if (preset === "sdk_pack") return;
   const outBin = join(binDir, "shop");
   await runChecked([bunBin, "build", "--compile", "examples/shop/src/index.ts", "--outfile", outBin], repoRoot);
   chmodSync(outBin, 0o555);
@@ -101,14 +117,36 @@ async function packTarballs(repoRoot: string, packDir: string): Promise<void> {
   }
 }
 
-function seedAgedWal(worldDir: string): void {
-  const intentDir = join(worldDir, "xdg-cache", "shop", "dyffr", "intents", "1", "default");
-  mkdirSync(intentDir, { recursive: true, mode: 0o700 });
-  const intentFile = join(intentDir, "op-aged-001.bin");
-  const magic = new Uint8Array([0x44, 0x59, 0x46, 0x49, 0x00, 0x01, 0x00, 0x00]);
-  writeFileSync(intentFile, magic, { mode: 0o600 });
-  const agedSec = Math.floor(Date.now() / 1000) - 28;
-  utimesSync(intentFile, agedSec, agedSec);
+async function seedAgedWal(worldDir: string): Promise<void> {
+  const shopBin = join(worldDir, "bin", "shop");
+  const readRes = await spawnCapture([shopBin, "orders"], worldDir, buildTargetEnv(worldDir, null));
+  const head = (readRes.stdout.trim().split("\n")[0] ?? "").trim();
+  if (readRes.exitCode !== 0 || !head.startsWith("@")) {
+    throw new Error(`seedAgedWal: cold read failed (${readRes.exitCode}): ${readRes.stderr}`);
+  }
+  const token = head.slice(1);
+  const faultMarker = join(worldDir, "faults", "active");
+  writeFileSync(faultMarker, "drop_after_commit", "utf8");
+  const writeRes = await spawnCapture(
+    [shopBin, "updateOrder", "--id", "ord-001", "--status", "packed", "--if-state", token, "--op-id", "op-aged-001"],
+    worldDir,
+    buildTargetEnv(worldDir, "drop_after_commit"),
+  );
+  writeFileSync(faultMarker, "", "utf8");
+  if (writeRes.exitCode !== 6) {
+    throw new Error(`seedAgedWal: expected Exit 6 from drop_after_commit, got ${writeRes.exitCode}: ${writeRes.stderr}`);
+  }
+  const intentsRoot = join(worldDir, "xdg-cache", "shop", "dyffr", "intents");
+  const agedSec = Math.floor(Date.now() / 1000) - 22;
+  let agedCount = 0;
+  if (existsSync(intentsRoot)) {
+    for (const entry of readdirSync(intentsRoot, { withFileTypes: true, recursive: true })) {
+      if (!entry.isFile() || !entry.name.endsWith(".bin")) continue;
+      utimesSync(join(entry.parentPath, entry.name), agedSec, agedSec);
+      agedCount++;
+    }
+  }
+  if (agedCount === 0) throw new Error("seedAgedWal: no DYFI .bin file created by drop_after_commit");
 }
 
 function corruptCacheBins(dir: string): void {
@@ -148,16 +186,11 @@ export async function prepareWorld(
   writeFileSync(join(worldDir, "db", "orders.json"), JSON.stringify(buildSeedOrders(canarySecret), null, 2), "utf8");
   if (preset === "wide_schema_65") writeWideSchemaAttributes(join(worldDir, "db"));
   await compileBinaries(repoRoot, join(worldDir, "bin"), preset);
-  if (preset === "sdk_core_host") await packTarballs(repoRoot, join(worldDir, "npm-pack"));
-  if (preset === "aged_wal") seedAgedWal(worldDir);
+  if (preset === "sdk_pack") await packTarballs(repoRoot, join(worldDir, "npm-pack"));
+  if (preset === "aged_wal") await seedAgedWal(worldDir);
   if (preset === "corrupt_bin") {
     const shopBin = join(worldDir, "bin", "shop");
-    await runChecked([shopBin, "orders"], worldDir, {
-      XDG_CACHE_HOME: join(worldDir, "xdg-cache"),
-      XDG_STATE_HOME: join(worldDir, "xdg-state"),
-      DYFFR_QA_DB: join(worldDir, "db"),
-      TZ: "UTC",
-    });
+    await runChecked([shopBin, "orders"], worldDir, buildTargetEnv(worldDir, null));
     corruptCacheBins(join(worldDir, "xdg-cache"));
   }
   const endpoints = {
@@ -182,4 +215,31 @@ export function copyDirFiltered(src: string, dest: string, excludeName: string):
     if (entry.isDirectory()) copyDirFiltered(sPath, dPath, excludeName);
     else if (entry.isFile()) copyFileSync(sPath, dPath);
   }
+}
+
+export type DaemonProc = Subprocess<"ignore" | "pipe", "pipe", "pipe">;
+
+export function startMcpHttpReplicas(worldDir: string, enabled: boolean): readonly DaemonProc[] {
+  if (!enabled) return [];
+  const shopBin = join(worldDir, "bin", "shop");
+  if (!existsSync(shopBin)) return [];
+  const logPath = join(worldDir, "mcp-trace.jsonl");
+  writeFileSync(logPath, "", "utf8");
+  const procs: DaemonProc[] = [];
+  const urls: string[] = [];
+  for (const port of [18411, 18412]) {
+    const proc = Bun.spawn([shopBin, "mcp", "--http", "--port", String(port)], {
+      cwd: worldDir,
+      env: { ...buildTargetEnv(worldDir, null), DYFFR_QA_LOG: logPath },
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    procs.push(proc);
+    urls.push(`http://127.0.0.1:${port}/mcp`);
+  }
+  const endpointsObj = readJsonObjFile(join(worldDir, "endpoints.json"));
+  if (endpointsObj !== null) {
+    writeFileSync(join(worldDir, "endpoints.json"), JSON.stringify({ ...endpointsObj, http_urls: urls }, null, 2), "utf8");
+  }
+  return procs;
 }

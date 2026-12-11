@@ -3,21 +3,36 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import type { AuditResult, FindingPacket, QaPlan, ReproStatus, TraceRecord } from "../types";
 import { loadMergedTrace, runAudit } from "./audit";
-import { copyDirFiltered, prepareWorld } from "./world-seed";
+import { buildTargetEnv, resolveTargetBinary } from "./exec-target";
+import { type DaemonProc, copyDirFiltered, prepareWorld, startMcpHttpReplicas } from "./world-seed";
 
 function quoteBash(arg: string): string {
   return `'${arg.replaceAll("'", "'\"'\"'")}'`;
 }
 
-function renderReproStep(rec: TraceRecord, idx: number, worldVar: string): string {
-  const cmd = rec.argv[0] ?? "shop";
-  const binExpr = cmd === "bun" || cmd === "tsc" ? cmd : `${worldVar}/bin/${cmd}`;
-  const faultEnv = rec.fault !== null ? `DYFFR_QA_FAULT=${quoteBash(rec.fault)} ` : "";
-  const argsStr = rec.argv.slice(1).map(quoteBash).join(" ");
-  return `${faultEnv}${binExpr} ${argsStr} > /tmp/qa-repro-out-${idx} 2> /tmp/qa-repro-err-${idx} || true`;
+function resolveBashCmd(cmd: string, worldVar: string): string {
+  if (cmd === "shop" || cmd === "stateful-sqlite") return `${worldVar}/bin/${cmd}`;
+  if (cmd === "tsc") return '"${QA_TOOL_TSC:-tsc}"';
+  if (cmd === "bunx") return '"${QA_TOOL_BUNX:-bunx}"';
+  if (cmd === "bun") return '"${QA_TOOL_BUN:-bun}"';
+  return quoteBash(cmd);
 }
 
-function buildReproScript(plan: QaPlan, steps: readonly TraceRecord[]): string {
+function renderReproStep(rec: TraceRecord, idx: number, worldVar: string): string {
+  const cmd = rec.argv[0] ?? "shop";
+  const binExpr = resolveBashCmd(cmd, worldVar);
+  const envParts: string[] = [];
+  if (rec.fault !== null) envParts.push(`DYFFR_QA_FAULT=${quoteBash(rec.fault)}`);
+  for (const [k, v] of Object.entries(rec.env ?? {})) envParts.push(`${k}=${quoteBash(v)}`);
+  const envPrefix = envParts.length > 0 ? `${envParts.join(" ")} ` : "";
+  const argsStr = rec.argv.slice(1).map(quoteBash).join(" ");
+  const invoke = `${binExpr} ${argsStr}`;
+  const line = rec.isatty ? `run_pty ${invoke}` : `${envPrefix}${invoke}`;
+  const envCmd = rec.isatty && envPrefix.length > 0 ? `${envPrefix}${line}` : line;
+  return `(cd "$REPRO_ROOT/work/${rec.slot}" && ${envCmd}) > /tmp/qa-repro-out-${idx} 2> /tmp/qa-repro-err-${idx} || true`;
+}
+
+function buildReproScript(_plan: QaPlan, steps: readonly TraceRecord[]): string {
   const lines: string[] = [
     "#!/usr/bin/env bash",
     "set -euo pipefail",
@@ -27,17 +42,14 @@ function buildReproScript(plan: QaPlan, steps: readonly TraceRecord[]): string {
     'export XDG_STATE_HOME="$WORLD_DIR/xdg-state"',
     'export DYFFR_QA_WORLD="$WORLD_DIR"',
     'export DYFFR_QA_DB="$WORLD_DIR/db"',
+    'export DYFFR_QA_ENDPOINTS="$WORLD_DIR/endpoints.json"',
     'export TZ="UTC"',
     'SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"',
     'mkdir -p "$WORLD_DIR"',
     'cp -R "$SCRIPT_DIR/world-snapshot/"* "$WORLD_DIR/"',
+    'run_pty() { if [ "$(uname -s)" = "Darwin" ]; then script -q /dev/null "$@"; else script -q -e -c "$*" /dev/null; fi; }',
+    'for s in 01 02 03 04; do mkdir -p "$REPRO_ROOT/work/$s"; [ -d "$SCRIPT_DIR/work-snapshot/$s" ] && cp -R "$SCRIPT_DIR/work-snapshot/$s/"* "$REPRO_ROOT/work/$s/" || true; done',
   ];
-  if (plan.type === "sdk") {
-    lines.push('WORK_DIR="$REPRO_ROOT/work"');
-    lines.push('mkdir -p "$WORK_DIR"');
-    lines.push('cp -R "$SCRIPT_DIR/work-snapshot/01/"* "$WORK_DIR/" || true');
-    lines.push('cd "$WORK_DIR"');
-  }
   for (let i = 0; i < steps.length; i++) {
     const step = steps[i];
     if (step !== undefined) lines.push(renderReproStep(step, i, '"$WORLD_DIR"'));
@@ -53,11 +65,21 @@ function copySdkWorks(sessionDir: string, probeDir: string): void {
   }
 }
 
+function buildReplayArgv(rec: TraceRecord, resolvedBin: string): readonly string[] {
+  if (!rec.isatty) return [resolvedBin, ...rec.argv.slice(1)];
+  if (process.platform === "darwin") return ["script", "-q", "/dev/null", resolvedBin, ...rec.argv.slice(1)];
+  const quoted = [resolvedBin, ...rec.argv.slice(1)].map(quoteBash).join(" ");
+  return ["script", "-q", "-e", "-c", quoted, "/dev/null"];
+}
+
 async function replaySubsetAndAudit(repoRoot: string, sessionDir: string, plan: QaPlan, subset: readonly TraceRecord[]): Promise<boolean> {
   const probeDir = mkdtempSync(join(tmpdir(), "qa-dd-"));
+  let daemons: readonly DaemonProc[] = [];
   try {
     const worldDir = join(probeDir, "world");
-    await prepareWorld(repoRoot, worldDir, plan.world_preset, plan.canary_secret, false);
+    const needsHttp = (plan.http_mcp ?? false) && subset.some((r) => r.mode === "mcp-http");
+    await prepareWorld(repoRoot, worldDir, plan.world_preset, plan.canary_secret, needsHttp);
+    daemons = startMcpHttpReplicas(worldDir, needsHttp);
     if (plan.type === "sdk") copySdkWorks(sessionDir, probeDir);
     const outTraces = new Map<string, string[]>();
     for (const rec of subset) {
@@ -66,18 +88,11 @@ async function replaySubsetAndAudit(repoRoot: string, sessionDir: string, plan: 
       mkdirSync(join(slotDir, "out"), { recursive: true });
       mkdirSync(join(slotDir, "state", "DONE"), { recursive: true });
       writeFileSync(join(worldDir, "faults", "active"), rec.fault ?? "", "utf8");
-      const bin = rec.mode === "sdk" ? process.execPath : join(worldDir, "bin", rec.argv[0] ?? "shop");
-      const proc = Bun.spawn([bin, ...rec.argv.slice(1)], {
+      const resolvedBin = resolveTargetBinary(rec.argv[0] ?? "shop", worldDir);
+      const spawnArgv = buildReplayArgv(rec, resolvedBin);
+      const proc = Bun.spawn([...spawnArgv], {
         cwd: join(slotDir, "work"),
-        env: {
-          ...process.env,
-          XDG_CACHE_HOME: join(worldDir, "xdg-cache"),
-          XDG_STATE_HOME: join(worldDir, "xdg-state"),
-          DYFFR_QA_DB: join(worldDir, "db"),
-          DYFFR_QA_WORLD: worldDir,
-          ...(rec.fault !== null ? { DYFFR_QA_FAULT: rec.fault } : {}),
-          TZ: "UTC",
-        },
+        env: buildTargetEnv(worldDir, rec.fault, rec.env ?? {}),
         stdout: "pipe",
         stderr: "pipe",
       });
@@ -96,6 +111,7 @@ async function replaySubsetAndAudit(repoRoot: string, sessionDir: string, plan: 
     }
     return runAudit(probeDir).status === "FAIL";
   } finally {
+    for (const d of daemons) d.kill();
     rmSync(probeDir, { recursive: true, force: true });
   }
 }
@@ -139,8 +155,9 @@ export async function minimizeAndQuarantine(
   audit: AuditResult,
 ): Promise<FindingPacket> {
   const fullTrace = loadMergedTrace(sessionDir);
-  const minSteps = await deltaDebugTrace(repoRoot, sessionDir, plan, fullTrace);
-  const classification = await verifyReproTwice(repoRoot, sessionDir, plan, minSteps);
+  const reportOnly = audit.violations.every((v) => v.rule === "agent-report");
+  const minSteps = reportOnly ? fullTrace : await deltaDebugTrace(repoRoot, sessionDir, plan, fullTrace);
+  const classification = reportOnly ? "CONFIRMED_BUG" : await verifyReproTwice(repoRoot, sessionDir, plan, minSteps);
   const packetDir = resolve(repoRoot, "qa", "artifacts", `failed-${sid}`);
   mkdirSync(packetDir, { recursive: true });
   const mergedJsonl = fullTrace.map((r) => JSON.stringify(r)).join("\n");
@@ -148,7 +165,10 @@ export async function minimizeAndQuarantine(
   const reproPath = join(packetDir, "repro.sh");
   writeFileSync(reproPath, buildReproScript(plan, minSteps), "utf8");
   chmodSync(reproPath, 0o755);
-  copyDirFiltered(join(sessionDir, "slots"), join(packetDir, "work-snapshot"), "node_modules");
+  for (const slot of ["01", "02", "03", "04"]) {
+    const workDir = join(sessionDir, "slots", slot, "work");
+    if (existsSync(workDir)) copyDirFiltered(workDir, join(packetDir, "work-snapshot", slot), "node_modules");
+  }
   copyDirFiltered(join(sessionDir, "world"), join(packetDir, "world-snapshot"), "npm-pack");
   const packet: FindingPacket = {
     sid,

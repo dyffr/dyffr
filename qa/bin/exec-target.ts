@@ -1,31 +1,77 @@
+import { spawn as nodeSpawn } from "node:child_process";
 import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import type { InvokeMode, TraceRecord } from "../types";
+import { extractFlagValue } from "./json-io";
 
 interface ParsedWrapperArgs {
   readonly pty: boolean;
   readonly fault: string | null;
+  readonly mode: InvokeMode | null;
+  readonly env: Readonly<Record<string, string>>;
   readonly tags: readonly string[];
   readonly cmd: string;
   readonly args: readonly string[];
 }
 
+const SAFE_ENV_KEYS: ReadonlySet<string> = new Set(["TRACEPARENT", "TRACESTATE", "NO_COLOR", "FORCE_COLOR", "TERM"]);
+
+function parseInvokeModeFlag(val: string): InvokeMode {
+  if (val === "cli" || val === "mcp-stdio" || val === "mcp-http" || val === "sdk") return val;
+  process.stderr.write(`exec_target: invalid --mode ${val}\n`);
+  process.exit(2);
+}
+
+function parseEnvFlag(pair: string, out: Record<string, string>): void {
+  const eq = pair.indexOf("=");
+  const key = eq > 0 ? pair.slice(0, eq) : "";
+  if (!SAFE_ENV_KEYS.has(key)) {
+    process.stderr.write(`exec_target: disallowed --env key ${key}\n`);
+    process.exit(2);
+  }
+  out[key] = pair.slice(eq + 1);
+}
+
+interface WrapperFlags {
+  pty: boolean;
+  fault: string | null;
+  mode: InvokeMode | null;
+  env: Record<string, string>;
+}
+
+function consumeWrapperFlag(argv: readonly string[], i: number, arg: string, flags: WrapperFlags): number | null {
+  if (arg === "--pty") {
+    flags.pty = true;
+    return i;
+  }
+  if (arg === "--fault" && argv[i + 1] !== undefined) {
+    flags.fault = argv[i + 1] ?? null;
+    return i + 1;
+  }
+  if (arg === "--mode" && argv[i + 1] !== undefined) {
+    flags.mode = parseInvokeModeFlag(argv[i + 1] ?? "");
+    return i + 1;
+  }
+  if (arg === "--env" && argv[i + 1] !== undefined) {
+    parseEnvFlag(argv[i + 1] ?? "", flags.env);
+    return i + 1;
+  }
+  return null;
+}
+
 function parseWrapperArgs(argv: readonly string[]): ParsedWrapperArgs {
-  let pty = false;
-  let fault: string | null = null;
+  const flags: WrapperFlags = { pty: false, fault: null, mode: null, env: {} };
   const tags: string[] = [];
   const rest: string[] = [];
   let seenCmd = false;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i] ?? "";
-    if (!seenCmd && arg === "--pty") {
-      pty = true;
-      continue;
-    }
-    if (!seenCmd && arg === "--fault" && argv[i + 1] !== undefined) {
-      fault = argv[i + 1] ?? null;
-      i++;
-      continue;
+    if (!seenCmd) {
+      const next = consumeWrapperFlag(argv, i, arg, flags);
+      if (next !== null) {
+        i = next;
+        continue;
+      }
     }
     if (arg === "--qa-tag" && argv[i + 1] !== undefined) {
       tags.push(argv[i + 1] ?? "");
@@ -40,17 +86,19 @@ function parseWrapperArgs(argv: readonly string[]): ParsedWrapperArgs {
     process.stderr.write("exec_target: missing command\n");
     process.exit(2);
   }
-  return { pty, fault, tags, cmd, args: rest.slice(1) };
+  return { pty: flags.pty, fault: flags.fault, mode: flags.mode, env: flags.env, tags, cmd, args: rest.slice(1) };
 }
 
-function detectMode(cmd: string, args: readonly string[]): InvokeMode {
+function detectMode(cmd: string, args: readonly string[], explicit: InvokeMode | null): InvokeMode {
+  if (explicit !== null) return explicit;
   const name = basename(cmd);
   if (name === "bun" || name === "tsc" || name === "bunx" || name === "node") return "sdk";
+  if (name === "curl" && args.some((a) => a.includes("/mcp") || a.includes("1841"))) return "mcp-http";
   if (args[0] === "mcp") return "mcp-stdio";
   return "cli";
 }
 
-function resolveTargetBinary(cmd: string, worldDir: string): string {
+export function resolveTargetBinary(cmd: string, worldDir: string): string {
   const name = basename(cmd);
   if (name === "shop" || name === "stateful-sqlite") return join(worldDir, "bin", name);
   if (name === "bun") return process.env["QA_TOOL_BUN"] ?? "bun";
@@ -59,7 +107,11 @@ function resolveTargetBinary(cmd: string, worldDir: string): string {
   return cmd;
 }
 
-function buildPinnedEnv(worldDir: string, fault: string | null): Record<string, string> {
+export function buildTargetEnv(
+  worldDir: string,
+  fault: string | null,
+  extraEnv: Readonly<Record<string, string>> = {},
+): Record<string, string> {
   const env: Record<string, string> = {};
   for (const key of Object.keys(process.env)) {
     const val = process.env[key];
@@ -71,6 +123,9 @@ function buildPinnedEnv(worldDir: string, fault: string | null): Record<string, 
   env["DYFFR_QA_DB"] = join(worldDir, "db");
   env["DYFFR_QA_ENDPOINTS"] = join(worldDir, "endpoints.json");
   env["TZ"] = "UTC";
+  for (const [k, v] of Object.entries(extraEnv)) {
+    if (SAFE_ENV_KEYS.has(k)) env[k] = v;
+  }
   if (fault !== null) env["DYFFR_QA_FAULT"] = fault;
   else Reflect.deleteProperty(env, "DYFFR_QA_FAULT");
   return env;
@@ -94,10 +149,6 @@ function buildSpawnArgv(parsed: ParsedWrapperArgs, resolvedBin: string): readonl
   return ["script", "-q", "-e", "-c", cmdLine, "/dev/null"];
 }
 
-async function readStreamText(stream: ReadableStream<Uint8Array>): Promise<string> {
-  return new Response(stream).text();
-}
-
 function resolveSlotDir(): string {
   const envSlot = process.env["QA_SLOT_DIR"];
   if (envSlot !== undefined && envSlot.length > 0) return envSlot;
@@ -111,7 +162,6 @@ function resolveWorldDir(slotDir: string): string {
 }
 
 function readStdinIfPiped(mode: InvokeMode): Promise<Uint8Array | undefined> {
-  if (mode !== "mcp-stdio" && process.stdin.isTTY) return Promise.resolve(undefined);
   if (process.stdin.isTTY) return Promise.resolve(undefined);
   return (async () => {
     const bytes = await Bun.readableStreamToBytes(Bun.stdin.stream());
@@ -125,10 +175,6 @@ function writeTraceRecord(slotDir: string, record: TraceRecord): void {
   appendFileSync(join(outDir, "trace.jsonl"), `${JSON.stringify(record)}\n`, "utf8");
 }
 
-function sanitizeArgvForLog(cmd: string, args: readonly string[]): readonly string[] {
-  return [cmd, ...args];
-}
-
 function extractInlineTags(args: readonly string[], extra: readonly string[]): readonly string[] {
   const tags = new Set<string>(extra);
   for (const arg of args) {
@@ -137,43 +183,94 @@ function extractInlineTags(args: readonly string[], extra: readonly string[]): r
   return [...tags];
 }
 
+interface ExecOutcome {
+  readonly stdout: string;
+  readonly stderr: string;
+  readonly exitCode: number;
+  readonly progressOut?: string | undefined;
+}
+
+async function spawnWithProgressFd3(
+  spawnArgv: readonly string[],
+  env: Record<string, string>,
+  stdinBytes: Uint8Array | undefined,
+): Promise<ExecOutcome> {
+  return new Promise((resolveDone, rejectDone) => {
+    const child = nodeSpawn(spawnArgv[0] ?? "", spawnArgv.slice(1), {
+      cwd: process.cwd(),
+      env,
+      stdio: [stdinBytes !== undefined ? "pipe" : "ignore", "pipe", "pipe", "pipe"],
+    });
+    const collect = (stream: NodeJS.ReadableStream | NodeJS.WritableStream | null): Promise<string> =>
+      stream === null
+        ? Promise.resolve("")
+        : new Promise((res, rej) => {
+            const chunks: Buffer[] = [];
+            stream.on("data", (c: Buffer) => chunks.push(c));
+            stream.on("end", () => res(Buffer.concat(chunks).toString("utf8")));
+            stream.on("error", rej);
+          });
+    if (stdinBytes !== undefined && child.stdin !== null) {
+      child.stdin.write(stdinBytes);
+      child.stdin.end();
+    }
+    const fd3 = child.stdio[3] ?? null;
+    const streamsP = Promise.all([collect(child.stdout), collect(child.stderr), collect(fd3)]);
+    child.on("error", rejectDone);
+    child.on("close", (code) => {
+      void streamsP.then(([stdout, stderr, progressOut]) => resolveDone({ stdout, stderr, exitCode: code ?? 1, progressOut }));
+    });
+  });
+}
+
 async function main(): Promise<number> {
   const parsed = parseWrapperArgs(process.argv.slice(2));
   const slotDir = resolveSlotDir();
   const worldDir = resolveWorldDir(slotDir);
   const slot = basename(slotDir);
-  const mode = detectMode(parsed.cmd, parsed.args);
+  const mode = detectMode(parsed.cmd, parsed.args, parsed.mode);
   const resolvedBin = resolveTargetBinary(parsed.cmd, worldDir);
-  const env = buildPinnedEnv(worldDir, parsed.fault);
+  const env = buildTargetEnv(worldDir, parsed.fault, parsed.env);
   applyFaultMarker(worldDir, parsed.fault);
   const spawnArgv = buildSpawnArgv(parsed, resolvedBin);
   const stdinBytes = await readStdinIfPiped(mode);
   const tsNs = process.hrtime.bigint().toString();
-  const proc = Bun.spawn([...spawnArgv], {
-    cwd: process.cwd(),
-    env,
-    stdin: stdinBytes !== undefined ? stdinBytes : "ignore",
-    stdout: "pipe",
-    stderr: "pipe",
-  });
-  const [stdout, stderr, exitCode] = await Promise.all([readStreamText(proc.stdout), readStreamText(proc.stderr), proc.exited]);
+  const usesFd3 = !parsed.pty && extractFlagValue(parsed.args, "--progress-fd") === "3";
+  let outcome: ExecOutcome;
+  if (usesFd3) {
+    outcome = await spawnWithProgressFd3(spawnArgv, env, stdinBytes);
+  } else {
+    const proc = Bun.spawn([...spawnArgv], {
+      cwd: process.cwd(),
+      env,
+      stdin: stdinBytes !== undefined ? stdinBytes : "ignore",
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [stdout, stderr, exitCode] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+    outcome = { stdout, stderr, exitCode };
+  }
   const record: TraceRecord = {
     ts_ns: tsNs,
     slot,
     mode,
     isatty: parsed.pty,
     fault: parsed.fault,
-    argv: sanitizeArgvForLog(parsed.cmd, parsed.args),
-    stdout,
-    stderr,
-    exit_code: exitCode,
+    argv: [parsed.cmd, ...parsed.args],
+    stdout: outcome.stdout,
+    stderr: outcome.stderr,
+    exit_code: outcome.exitCode,
     tags: extractInlineTags(parsed.args, parsed.tags),
+    ...(Object.keys(parsed.env).length > 0 ? { env: parsed.env } : {}),
+    ...(outcome.progressOut !== undefined ? { progress_out: outcome.progressOut } : {}),
   };
   writeTraceRecord(slotDir, record);
-  if (stdout.length > 0) process.stdout.write(stdout);
-  if (stderr.length > 0) process.stderr.write(stderr);
-  process.stdout.write(`\n[exit=${exitCode}]\n`);
-  return exitCode;
+  if (outcome.stdout.length > 0) process.stdout.write(outcome.stdout);
+  if (outcome.stderr.length > 0) process.stderr.write(outcome.stderr);
+  process.stdout.write(`\n[exit=${outcome.exitCode}]\n`);
+  return outcome.exitCode;
 }
 
-process.exit(await main());
+if (import.meta.main) {
+  process.exit(await main());
+}

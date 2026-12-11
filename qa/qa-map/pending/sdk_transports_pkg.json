@@ -1,0 +1,67 @@
+{
+  "protocol_version": 1,
+  "plan_id": "sdk_transports_pkg",
+  "type": "sdk",
+  "world_preset": "sdk_pack",
+  "canary_secret": "tok_CANARY_99182",
+  "http_mcp": false,
+  "cards": [
+    {
+      "slot": "01",
+      "role": "cli-transport-embedder",
+      "target_type": "sdk",
+      "install_packages": ["contracts", "viewsig", "codec", "merkle", "store", "wal", "gate", "sdk", "cli"],
+      "starting_tokens": [],
+      "allowed_axes": ["baseline", "view", "intent"],
+      "focus": "Invoke serveCli(app) with full and capability-gated TransportApps, verify static axis rejection and exit lattice mapping, and audit @dyffr/cli dist/*.js for zero imports from codec/viewsig/store/wal/gate/sdk.",
+      "required_tags": ["QA-SDK-CLI-SERVE", "QA-SDK-CLI-ZERO-DEPS"],
+      "turn_budget": 18
+    },
+    {
+      "slot": "02",
+      "role": "mcp-server-proxy",
+      "target_type": "sdk",
+      "install_packages": ["contracts", "viewsig", "codec", "merkle", "store", "wal", "gate", "sdk", "mcp"],
+      "starting_tokens": [],
+      "allowed_axes": ["baseline", "view", "intent", "gate"],
+      "focus": "Test serveMcp(app) stdio/HTTP (_sync schema injection, _meta.outcome, progress notifications), drive @dyffr/mcp client-proxy auto-have self-heal across simulated transcript resets, and audit @dyffr/mcp dist/*.js for zero polyfill/core imports.",
+      "required_tags": ["QA-SDK-MCP-SERVE", "QA-SDK-MCP-PROXY", "QA-SDK-MCP-ZERO-DEPS"],
+      "turn_budget": 20
+    },
+    {
+      "slot": "03",
+      "role": "distributed-store-adapters",
+      "target_type": "sdk",
+      "install_packages": ["contracts", "store", "store-redis", "store-s3"],
+      "starting_tokens": [],
+      "allowed_axes": ["baseline", "intent"],
+      "focus": "Exercise @dyffr/store-redis and @dyffr/store-s3 adapters against mock/unreachable endpoints, key namespacing by ProtocolVer/Scope/State, and verify-on-read/error propagation.",
+      "required_tags": ["QA-SDK-REDIS-ADAPTER", "QA-SDK-S3-ADAPTER"],
+      "turn_budget": 15
+    },
+    {
+      "slot": "04",
+      "role": "tsc-isolated-decl-audit",
+      "target_type": "sdk",
+      "install_packages": [
+        "contracts",
+        "viewsig",
+        "codec",
+        "merkle",
+        "store",
+        "wal",
+        "gate",
+        "sdk",
+        "cli",
+        "mcp",
+        "store-redis",
+        "store-s3"
+      ],
+      "starting_tokens": [],
+      "allowed_axes": ["baseline", "view"],
+      "focus": "Write consumer TypeScript touching all 12 @dyffr/* public entrypoints and pass tsc --noEmit --strict across shipped dist/*.d.ts.",
+      "required_tags": ["QA-SDK-TSC-STRICT"],
+      "turn_budget": 15
+    }
+  ]
+}

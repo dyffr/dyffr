@@ -1,8 +1,8 @@
 export type PlanTargetType = "e2e" | "sdk";
 
-export type WorldPreset = "cold_20" | "aged_wal" | "corrupt_bin" | "wide_schema_65" | "stateful_sqlite" | "sdk_core_host";
+export type WorldPreset = "cold_20" | "aged_wal" | "corrupt_bin" | "wide_schema_65" | "stateful_sqlite" | "sdk_pack";
 
-export type InvokeMode = "cli" | "mcp-stdio" | "sdk";
+export type InvokeMode = "cli" | "mcp-stdio" | "mcp-http" | "sdk";
 
 export type SlotId = "01" | "02" | "03" | "04";
 
@@ -11,6 +11,7 @@ export interface SlotCardSpec {
   readonly role: string;
   readonly target_type: PlanTargetType;
   readonly binary?: string | undefined;
+  readonly install_packages?: readonly string[] | undefined;
   readonly starting_tokens: readonly string[];
   readonly allowed_axes: readonly string[];
   readonly focus: string;
@@ -46,6 +47,8 @@ export interface TraceRecord {
   readonly stderr: string;
   readonly exit_code: number;
   readonly tags: readonly string[];
+  readonly env?: Readonly<Record<string, string>> | undefined;
+  readonly progress_out?: string | undefined;
 }
 
 export type ReproStatus = "CONFIRMED_BUG" | "CONFIRMED_RACE" | "HEISENBUG_INVESTIGATE";
