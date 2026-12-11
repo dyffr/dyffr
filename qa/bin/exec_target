@@ -1,3 +1,0 @@
-#!/usr/bin/env bash
-set -euo pipefail
-exec "${QA_BIN_BUN:-bun}" run "${QA_BIN_DIR:?}/exec-target.ts" "$@"
