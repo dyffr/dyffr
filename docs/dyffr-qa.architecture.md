@@ -17,7 +17,7 @@
 Merges `agents/*/trace.jsonl` by `ts_ns` and fails the run if any holds:
 1. Plaintext canary secret leaked in stdio, `world/xdg-cache*`, `world/xdg-state`, or `mcp-trace.jsonl`.
 2. Store/key modes deviate from `0700` (dirs) / `0600` (`*.bin`, `secret.key`).
-3. `stateful-sqlite` creates any `.bin` cache artifact or exits `0` on `--until`/`--op-id`/`--have`/`--repair`.
+3. `stateful-sqlite` creates any `.bin` cache artifact under `world/xdg-cache-sqlite` or exits `0` on `--until`/`--timeout`/`--progress-fd`/`--op-id`/`--have`/`--repair`.
 4. Any `shop` / `stateful-sqlite` CLI exit outside `{0, 1, 4, 5, 6}`.
 5. Cross-agent linearizability violation (across CLI or MCP `tools/call`) for distinct `op_id`s sharing `(targetKey, if_state CAS)` without `--allow-racy-cas`, or one `op_id` committing two different states.
 6. Non-empty `board/findings/`.

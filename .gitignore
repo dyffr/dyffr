@@ -11,3 +11,4 @@ core/target/
 qa/artifacts/
 qa/qa-map/claimed/*
 !qa/qa-map/claimed/.gitkeep
+repomix.md

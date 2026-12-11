@@ -1,10 +1,10 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { type AddressInfo, createConnection, createServer } from "node:net";
 import { join } from "node:path";
 import type { Subprocess } from "bun";
 
 export type WorldPreset = "default" | "cold_20" | "aged_wal" | "corrupt_bin" | "wide_schema_65" | "stateful_sqlite";
-export type DaemonProc = Subprocess<"ignore" | "pipe", "pipe", "pipe">;
+export type DaemonProc = Subprocess<"ignore" | "pipe", number | "pipe", number | "pipe">;
 
 const PACK_PACKAGES: readonly string[] = [
   "contracts",
@@ -125,10 +125,13 @@ function freePort(): Promise<number> {
   });
 }
 
-async function waitPort(port: number, proc: DaemonProc): Promise<void> {
+async function waitPort(port: number, proc: DaemonProc, errLogPath: string): Promise<void> {
   const deadline = Date.now() + 5000;
   while (Date.now() < deadline) {
-    if (proc.exitCode !== null) throw new Error(`mcp http exited early (${proc.exitCode}): ${await new Response(proc.stderr).text()}`);
+    if (proc.exitCode !== null) {
+      const errText = existsSync(errLogPath) ? readFileSync(errLogPath, "utf8") : "";
+      throw new Error(`mcp http exited early (${proc.exitCode}): ${errText}`);
+    }
     const ok = await new Promise<boolean>((res) => {
       const sock = createConnection({ host: "127.0.0.1", port }, () => {
         sock.destroy();
@@ -194,8 +197,6 @@ export async function prepareWorld(repoRoot: string, worldDir: string, preset: W
       {
         world_preset: preset,
         canary_secret: canary,
-        shop_bin: join(worldDir, "bin", "shop"),
-        sqlite_bin: join(worldDir, "bin", "stateful-sqlite"),
         npm_pack: join(worldDir, "npm-pack"),
         http_urls: [] as string[],
       },
@@ -217,14 +218,20 @@ export async function startMcpHttpReplicas(worldDir: string, enabled: boolean): 
   const urls: string[] = [];
   for (let i = 0; i < 2; i++) {
     const port = await freePort();
+    const outLog = join(worldDir, `mcp-http-${i}.stdout.log`);
+    const errLog = join(worldDir, `mcp-http-${i}.stderr.log`);
+    const outFd = openSync(outLog, "w");
+    const errFd = openSync(errLog, "w");
     const proc = Bun.spawn([shopBin, "mcp", "--http", "--port", String(port)], {
       cwd: worldDir,
       env: { ...targetEnv(worldDir, null), DYFFR_QA_LOG: logPath },
-      stdout: "pipe",
-      stderr: "pipe",
+      stdout: outFd,
+      stderr: errFd,
     });
+    closeSync(outFd);
+    closeSync(errFd);
     procs.push(proc);
-    await waitPort(port, proc);
+    await waitPort(port, proc, errLog);
     urls.push(`http://127.0.0.1:${port}/mcp`);
   }
 

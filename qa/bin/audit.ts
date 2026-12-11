@@ -11,6 +11,7 @@ export interface TraceRecord {
   readonly stdout: string;
   readonly stderr: string;
   readonly exit_code: number;
+  readonly progress_out?: string;
 }
 
 export interface AuditViolation {
@@ -27,12 +28,42 @@ export interface AuditResult {
 }
 
 const ALLOWED_EXITS: ReadonlySet<number> = new Set([0, 1, 4, 5, 6]);
+const READ_VERBS = /^(orders?|items?|products?|users?|(?:get|list|show|read|fetch)(?:$|[A-Z_-].*))$/;
+const CLI_VALUE_FLAGS: ReadonlySet<string> = new Set([
+  "--id",
+  "--since",
+  "--have",
+  "--repair",
+  "--fields",
+  "--budget",
+  "--after",
+  "--format",
+  "--if-state",
+  "--op-id",
+  "--until",
+  "--timeout",
+  "--progress-fd",
+  "--port",
+]);
+const FORBIDDEN_SQLITE_FLAGS: readonly string[] = ["--until", "--timeout", "--progress-fd", "--op-id", "--have", "--repair"];
 
 function flagVal(argv: readonly string[], flag: string): string | null {
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i] ?? "";
     if (a === flag) return argv[i + 1] ?? null;
     if (a.startsWith(`${flag}=`)) return a.slice(flag.length + 1);
+  }
+  return null;
+}
+
+function cliSubcommand(argv: readonly string[]): string | null {
+  for (let i = 1; i < argv.length; i++) {
+    const a = argv[i] ?? "";
+    if (a.startsWith("--")) {
+      if (!a.includes("=") && CLI_VALUE_FLAGS.has(a)) i++;
+      continue;
+    }
+    if (!a.startsWith("-")) return a;
   }
   return null;
 }
@@ -44,7 +75,16 @@ function casFromToken(token: string): string {
 }
 
 function headCasFromOutput(text: string): string {
-  const first = (text.trim().split("\n")[0] ?? "").trim();
+  const trimmed = text.trim();
+  if (trimmed.startsWith("{")) {
+    try {
+      const obj = JSON.parse(trimmed) as { token?: unknown };
+      return typeof obj.token === "string" ? casFromToken(obj.token) : "";
+    } catch {
+      /* fall through */
+    }
+  }
+  const first = (trimmed.split("\n")[0] ?? "").trim();
   if (first.startsWith("@")) return casFromToken(first.slice(1));
   if (first.startsWith("=:")) return first.slice(2);
   return first;
@@ -96,19 +136,23 @@ function checkPermissions(worldDir: string, violations: AuditViolation[]): void 
   };
   check(join(worldDir, "xdg-cache"), 0o700, "xdg-cache");
   check(join(worldDir, "xdg-state"), 0o700, "xdg-state");
+  check(join(worldDir, "xdg-state", "shop"), 0o700, "xdg-state/shop");
   check(join(worldDir, "xdg-state", "shop", "secret.key"), 0o600, "secret.key");
-  const cacheDir = join(worldDir, "xdg-cache");
-  if (existsSync(cacheDir)) {
+  check(join(worldDir, "xdg-state", "stateful-sqlite"), 0o700, "xdg-state/stateful-sqlite");
+  check(join(worldDir, "xdg-state", "stateful-sqlite", "secret.key"), 0o600, "sqlite secret.key");
+  for (const dirName of ["xdg-cache", "xdg-cache-sqlite"]) {
+    const cacheDir = join(worldDir, dirName);
+    if (!existsSync(cacheDir)) continue;
     for (const e of readdirSync(cacheDir, { withFileTypes: true, recursive: true })) {
       const full = join(e.parentPath, e.name);
-      if (e.isDirectory()) check(full, 0o700, `cache dir ${e.name}`);
-      else if (e.isFile() && e.name.endsWith(".bin")) check(full, 0o600, `cache bin ${e.name}`);
+      if (e.isDirectory()) check(full, 0o700, `${dirName} dir ${e.name}`);
+      else if (e.isFile() && e.name.endsWith(".bin")) check(full, 0o600, `${dirName} bin ${e.name}`);
     }
   }
 }
 
-function checkZeroPolyfill(preset: string, worldDir: string, traces: readonly TraceRecord[], violations: AuditViolation[]): void {
-  const scanDir = preset === "stateful_sqlite" ? join(worldDir, "xdg-cache") : join(worldDir, "xdg-cache-sqlite");
+function checkZeroPolyfill(worldDir: string, traces: readonly TraceRecord[], violations: AuditViolation[]): void {
+  const scanDir = join(worldDir, "xdg-cache-sqlite");
   if (existsSync(scanDir)) {
     for (const e of readdirSync(scanDir, { withFileTypes: true, recursive: true })) {
       if (e.isFile() && e.name.endsWith(".bin")) {
@@ -118,7 +162,7 @@ function checkZeroPolyfill(preset: string, worldDir: string, traces: readonly Tr
   }
   for (const r of traces) {
     if (r.argv[0] !== "stateful-sqlite" || r.mode !== "cli") continue;
-    if (["--until", "--op-id", "--have", "--repair"].some((f) => r.argv.includes(f) || flagVal(r.argv, f) !== null) && r.exit_code !== 1) {
+    if (FORBIDDEN_SQLITE_FLAGS.some((f) => r.argv.includes(f) || flagVal(r.argv, f) !== null) && r.exit_code !== 1) {
       violations.push({
         rule: "zero-polyfill",
         slot: r.slot,
@@ -129,20 +173,37 @@ function checkZeroPolyfill(preset: string, worldDir: string, traces: readonly Tr
   }
 }
 
-function extractMcpCommits(
-  r: TraceRecord,
-): { readonly opId: string | null; readonly ifState: string | null; readonly targetId: string | null; readonly postCas: string }[] {
+function parseMcpBody(raw: string): { result?: { isError?: boolean; content?: readonly { text?: string }[] } } | null {
+  const trimmed = raw.trim();
+  if (trimmed.startsWith("{")) return JSON.parse(trimmed) as { result?: { isError?: boolean; content?: readonly { text?: string }[] } };
+  const dataLines = trimmed
+    .split("\n")
+    .filter((l) => l.startsWith("data:"))
+    .map((l) => l.slice(5).trim())
+    .filter((l) => l.startsWith("{"));
+  const last = dataLines[dataLines.length - 1];
+  return last !== undefined ? (JSON.parse(last) as { result?: { isError?: boolean; content?: readonly { text?: string }[] } }) : null;
+}
+
+function extractMcpCommits(r: TraceRecord): {
+  readonly opId: string | null;
+  readonly ifState: string | null;
+  readonly targetId: string | null;
+  readonly postCas: string;
+  readonly allowRacy: boolean;
+  readonly isRead: boolean;
+}[] {
   if (r.mode !== "mcp-http" || r.exit_code !== 0) return [];
-  const dataArg = flagVal(r.argv, "--data") ?? flagVal(r.argv, "-d");
+  const dataArg = flagVal(r.argv, "--data") ?? flagVal(r.argv, "-d") ?? flagVal(r.argv, "--data-raw") ?? flagVal(r.argv, "--data-binary");
   if (dataArg === null) return [];
   try {
-    const req = JSON.parse(dataArg) as { method?: string; params?: { arguments?: Record<string, unknown> } };
+    const req = JSON.parse(dataArg) as { method?: string; params?: { name?: string; arguments?: Record<string, unknown> } };
     if (req.method !== "tools/call") return [];
     const args = req.params?.arguments ?? {};
     const sync = (args["_sync"] as Record<string, unknown> | undefined) ?? {};
     if (sync["plan"] === true) return [];
-    const resObj = JSON.parse(r.stdout.trim()) as { result?: { isError?: boolean; content?: readonly { text?: string }[] } };
-    if (resObj.result?.isError === true) return [];
+    const resObj = parseMcpBody(r.stdout);
+    if (resObj === null || resObj.result?.isError === true) return [];
     const text = resObj.result?.content?.[0]?.text ?? "";
     return [
       {
@@ -150,6 +211,8 @@ function extractMcpCommits(
         ifState: typeof sync["if_state"] === "string" ? sync["if_state"] : null,
         targetId: typeof args["id"] === "string" ? args["id"] : null,
         postCas: headCasFromOutput(text),
+        allowRacy: sync["allow_racy_cas"] === true,
+        isRead: typeof req.params?.name === "string" && READ_VERBS.test(req.params.name),
       },
     ];
   } catch {
@@ -161,13 +224,22 @@ function checkLinearizability(traces: readonly TraceRecord[], violations: AuditV
   const opResults = new Map<string, string>();
   const casWinners = new Map<string, string>(); // key -> first winning opId (or "__anon__")
   for (const r of traces) {
-    const commits: { opId: string | null; ifState: string | null; targetId: string | null; postCas: string; allowRacy?: boolean }[] = [];
+    const commits: { opId: string | null; ifState: string | null; targetId: string | null; postCas: string; allowRacy?: boolean; isRead?: boolean }[] =
+      [];
     if (r.mode === "cli" && (r.argv[0] === "shop" || r.argv[0] === "stateful-sqlite") && r.exit_code === 0 && !r.argv.includes("--plan")) {
       const opId = flagVal(r.argv, "--op-id");
       const ifState = flagVal(r.argv, "--if-state");
       const targetId = flagVal(r.argv, "--id");
+      const subcmd = cliSubcommand(r.argv);
       if (opId !== null || ifState !== null) {
-        commits.push({ opId, ifState, targetId, postCas: headCasFromOutput(r.stdout), allowRacy: r.argv.includes("--allow-racy-cas") });
+        commits.push({
+          opId,
+          ifState,
+          targetId,
+          postCas: headCasFromOutput(r.stdout),
+          allowRacy: r.argv.includes("--allow-racy-cas"),
+          isRead: subcmd !== null && READ_VERBS.test(subcmd),
+        });
       }
     } else {
       for (const mc of extractMcpCommits(r)) commits.push(mc);
@@ -186,7 +258,7 @@ function checkLinearizability(traces: readonly TraceRecord[], violations: AuditV
         }
         opResults.set(c.opId, sig);
       }
-      if (c.ifState !== null && c.targetId !== null && !c.allowRacy) {
+      if (c.ifState !== null && c.targetId !== null && !c.allowRacy && !c.isRead) {
         const casKey = `${c.targetId}:${casFromToken(c.ifState)}`;
         const winner = casWinners.get(casKey);
         const actor = c.opId ?? `__anon_${r.ts_ns}`;
@@ -215,11 +287,10 @@ export function runAudit(sessionDir: string): AuditResult {
   const worldDir = join(sessionDir, "world");
   const ep = JSON.parse(readFileSync(join(worldDir, "endpoints.json"), "utf8")) as { world_preset?: string; canary_secret?: string };
   const canary = ep.canary_secret ?? "tok_CANARY_99182";
-  const preset = ep.world_preset ?? "default";
   const violations: AuditViolation[] = [];
 
   for (const r of traces) {
-    if (r.stdout.includes(canary) || r.stderr.includes(canary)) {
+    if (r.stdout.includes(canary) || r.stderr.includes(canary) || (r.progress_out?.includes(canary) ?? false)) {
       violations.push({ rule: "canary-disclosure", slot: r.slot, ts_ns: r.ts_ns, message: "canary secret leaked on stdio" });
     }
     if (r.mode === "cli" && (r.argv[0] === "shop" || r.argv[0] === "stateful-sqlite") && !ALLOWED_EXITS.has(r.exit_code)) {
@@ -237,7 +308,7 @@ export function runAudit(sessionDir: string): AuditResult {
   }
 
   checkPermissions(worldDir, violations);
-  checkZeroPolyfill(preset, worldDir, traces, violations);
+  checkZeroPolyfill(worldDir, traces, violations);
   checkLinearizability(traces, violations);
 
   const findings = listFindings(join(sessionDir, "board"));

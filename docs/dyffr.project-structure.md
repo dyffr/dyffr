@@ -32,18 +32,17 @@ dyffr/
 ├── docs/
 │   ├── dyffr.architecture.md         # Canonical v1 protocol & kernel spec
 │   ├── dyffr-qa.architecture.md      # Blackbox QA harness spec (runner cwd = qa/)
-│   ├── dyffr.project-structure.md    # Monorepo layout & DAG spec
-│   └── dyffr.demo.md                 # E2E shop CLI + MCP reference walkthrough
+│   └── dyffr.project-structure.md    # Monorepo layout & DAG spec
 ├── spec/                             # Language-neutral protocol IR & conformance suite (polyglot SDK contract)
 │   └── v1/
 │       ├── policy.schema.json        # EntityPolicyIr JSON Schema
 │       └── vectors/                  # Golden CBOR, .bin, ViewSig, Merkle, diff, CEL, Redis/S3 fixtures
 ├── core/                             # Shared Rust pure-core workspace (dyffr-core + dyffr-ffi C-ABI/WASM for Python/Rust/Go)
-├── qa/                               # Autonomous blackbox QA harness workdir (agents jailed in /tmp/qa-sessions/*/slots/0N/work/)
-│   ├── qa-map/                       # Central coverage map: pending/ claimed/ passed/ failed/
+├── qa/                               # Autonomous blackbox QA harness workdir (agents run in /tmp/qa-sessions/*/agents/0N/work/)
 │   ├── artifacts/                    # Quarantined failed-<sid>/ repro packets
-│   ├── bin/                          # exec_target wrapper & post-exit auditor
-│   └── runner.ts                     # Ephemeral world/, MCP daemon supervisor, fault trigger & 4-slot spawner
+│   ├── bin/                          # shim.ts wrapper, world-seed.ts, audit.ts
+│   ├── templates/                    # Agent AGENTS.md contract
+│   └── runner.ts                     # Ephemeral world/, board/ coordinator, MCP daemon supervisor & N-agent spawner
 │
 ├── packages/
 │   ├── contracts/                    # @dyffr/contracts — Zero-dep canonical contracts, IRs, constants, errors

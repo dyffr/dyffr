@@ -62,7 +62,7 @@ function setupAgent(sessionDir: string, worldDir: string, slot: string): string 
   const overrides = existsSync(overridesPath) ? (JSON.parse(readFileSync(overridesPath, "utf8")) as Record<string, string>) : {};
   writeFileSync(
     join(workDir, "package.json"),
-    JSON.stringify({ name: `qa-slot-${slot}`, private: true, type: "module", overrides }, null, 2),
+    JSON.stringify({ name: `qa-slot-${slot}`, private: true, type: "module", dependencies: overrides, overrides }, null, 2),
     "utf8",
   );
   return workDir;
@@ -71,6 +71,7 @@ function setupAgent(sessionDir: string, worldDir: string, slot: string): string 
 async function runAgent(agentCmd: string, sessionDir: string, worldDir: string, slot: string): Promise<number> {
   const agentDir = join(sessionDir, "agents", slot);
   const workDir = join(agentDir, "work");
+  const timeoutMs = Math.max(1000, Number(process.env["QA_AGENT_TIMEOUT_MS"] ?? "600000"));
   const proc = Bun.spawn(["bash", "-lc", agentCmd], {
     cwd: workDir,
     env: {
@@ -91,8 +92,20 @@ async function runAgent(agentCmd: string, sessionDir: string, worldDir: string, 
     stdout: "pipe",
     stderr: "pipe",
   });
-  const [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
-  writeFileSync(join(agentDir, "agent.log"), `${stdout}\n${stderr}`, "utf8");
+  let timedOut = false;
+  const timer = setTimeout(() => {
+    timedOut = true;
+    proc.kill();
+  }, timeoutMs);
+  let stdout = "";
+  let stderr = "";
+  let code = 1;
+  try {
+    [stdout, stderr, code] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
+  } finally {
+    clearTimeout(timer);
+  }
+  writeFileSync(join(agentDir, "agent.log"), `${stdout}\n${stderr}${timedOut ? `\n[runner: timed out after ${timeoutMs}ms]\n` : ""}`, "utf8");
   return code;
 }
 

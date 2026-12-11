@@ -1,5 +1,5 @@
 import { spawn as nodeSpawn } from "node:child_process";
-import { appendFileSync, mkdirSync } from "node:fs";
+import { appendFileSync, mkdirSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 type InvokeMode = "cli" | "mcp-stdio" | "mcp-http" | "sdk";
@@ -23,8 +23,8 @@ function quotePosix(arg: string): string {
   return `'${arg.replaceAll("'", "'\"'\"'")}'`;
 }
 
-function buildArgv(realBin: string, args: readonly string[], isPty: boolean): readonly string[] {
-  if (!isPty) return [realBin, ...args];
+function buildArgv(cmd: string, realBin: string, args: readonly string[], isPty: boolean): readonly string[] {
+  if (!isPty || (cmd !== "shop" && cmd !== "stateful-sqlite")) return [realBin, ...args];
   if (process.platform === "darwin") return ["script", "-q", "/dev/null", realBin, ...args];
   return ["script", "-q", "-e", "-c", [realBin, ...args].map(quotePosix).join(" "), "/dev/null"];
 }
@@ -34,8 +34,8 @@ function buildEnv(cmd: string, worldDir: string): Record<string, string> {
   for (const [k, v] of Object.entries(process.env)) {
     if (v !== undefined) env[k] = v;
   }
-  env["XDG_CACHE_HOME"] = cmd === "stateful-sqlite" ? join(worldDir, "xdg-cache-sqlite") : join(worldDir, "xdg-cache");
-  env["XDG_STATE_HOME"] = join(worldDir, "xdg-state");
+  env["XDG_CACHE_HOME"] ??= cmd === "stateful-sqlite" ? join(worldDir, "xdg-cache-sqlite") : join(worldDir, "xdg-cache");
+  env["XDG_STATE_HOME"] ??= join(worldDir, "xdg-state");
   env["DYFFR_QA_WORLD"] = worldDir;
   env["DYFFR_QA_DB"] = join(worldDir, "db");
   env["DYFFR_QA_ENDPOINTS"] = join(worldDir, "endpoints.json");
@@ -84,7 +84,7 @@ async function main(): Promise<number> {
   const slot = process.env["QA_SLOT"] ?? "00";
   const isPty = Boolean(process.stdout.isTTY);
   const realBin = resolveRealBin(cmd, worldDir);
-  const spawnArgv = buildArgv(realBin, args, isPty);
+  const spawnArgv = buildArgv(cmd, realBin, args, isPty);
   const env = buildEnv(cmd, worldDir);
   const tsNs = process.hrtime.bigint().toString();
 
@@ -99,6 +99,13 @@ async function main(): Promise<number> {
     stderr = res.stderr;
     exitCode = res.exitCode;
     progressOut = res.progressOut;
+    if (progressOut.length > 0) {
+      try {
+        writeSync(3, progressOut);
+      } catch {
+        /* caller did not open fd 3 */
+      }
+    }
   } else {
     const proc = Bun.spawn([...spawnArgv], { cwd: process.cwd(), env, stdin: "inherit", stdout: "pipe", stderr: "pipe" });
     [stdout, stderr, exitCode] = await Promise.all([new Response(proc.stdout).text(), new Response(proc.stderr).text(), proc.exited]);
