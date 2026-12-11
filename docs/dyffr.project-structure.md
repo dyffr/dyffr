@@ -10,7 +10,7 @@
 ```text
 dyffr/
 ├── package.json                      # Bun workspaces + root scripts
-├── .gitignore                        # Ignores node_modules, dist, coverage
+├── .gitignore                        # Ignores node_modules, dist, coverage, qa/artifacts, qa/qa-map/claimed
 ├── .gitattributes                    # Enforces LF line endings
 ├── bunfig.toml                       # Test runner, coverage threshold, preload
 ├── knip.json                         # Dead export/file/dependency gate
@@ -31,6 +31,7 @@ dyffr/
 │   └── test-preload.ts               # UTC + cwd/env/tmp leak detector
 ├── docs/
 │   ├── dyffr.architecture.md         # Canonical v1 protocol & kernel spec
+│   ├── dyffr-qa.architecture.md      # Blackbox QA harness spec (runner cwd = qa/)
 │   ├── dyffr.project-structure.md    # Monorepo layout & DAG spec
 │   └── dyffr.demo.md                 # E2E shop CLI + MCP reference walkthrough
 ├── spec/                             # Language-neutral protocol IR & conformance suite (polyglot SDK contract)
@@ -38,6 +39,11 @@ dyffr/
 │       ├── policy.schema.json        # EntityPolicyIr JSON Schema
 │       └── vectors/                  # Golden CBOR, .bin, ViewSig, Merkle, diff, CEL, Redis/S3 fixtures
 ├── core/                             # Shared Rust pure-core workspace (dyffr-core + dyffr-ffi C-ABI/WASM for Python/Rust/Go)
+├── qa/                               # Autonomous blackbox QA harness workdir (agents jailed in /tmp/qa-sessions/*/slots/0N/work/)
+│   ├── qa-map/                       # Central coverage map: pending/ claimed/ passed/ failed/
+│   ├── artifacts/                    # Quarantined failed-<sid>/ repro packets
+│   ├── bin/                          # exec_target wrapper & post-exit auditor
+│   └── runner.ts                     # Ephemeral world/, MCP daemon supervisor, fault trigger & 4-slot spawner
 │
 ├── packages/
 │   ├── contracts/                    # @dyffr/contracts — Zero-dep canonical contracts, IRs, constants, errors
@@ -176,7 +182,7 @@ dyffr/
     │   └── src/
     │       ├── index.ts              # Dual-mode CLI / MCP entrypoint
     │       ├── shop.wire.ts          # Schema overlay, Zod args, app wiring
-    │       └── store-api.{types,core}.ts             # Simulated backend with ETag CAS, ifNoneMatchCas & op_id index
+    │       └── store-api.{types,core}.ts             # Simulated backend with ETag CAS, ifNoneMatchCas, op_id index & QA fault hook
     └── stateful-sqlite/              # Zero-polyfill stateful engine (@dyffr/codec + @dyffr/viewsig)
         ├── package.json
         └── src/
