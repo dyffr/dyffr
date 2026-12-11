@@ -112,7 +112,7 @@ async function packTarballs(repoRoot: string, packDir: string): Promise<void> {
     const pkgDir = join(repoRoot, "packages", pkg);
     if (!existsSync(pkgDir)) continue;
     const dest = join(packDir, `dyffr-${pkg}.tgz`);
-    await runChecked([bunBin, "pm", "pack", "--destination", packDir, "--filename", dest], pkgDir);
+    await runChecked([bunBin, "pm", "pack", "--filename", dest], pkgDir);
     if (existsSync(dest)) chmodSync(dest, 0o444);
   }
 }

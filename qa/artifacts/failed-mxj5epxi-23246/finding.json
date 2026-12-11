@@ -1,0 +1,88 @@
+{
+  "sid": "mxj5epxi-23246",
+  "plan_id": "sdk_transports_pkg",
+  "world_preset": "sdk_pack",
+  "classification": "CONFIRMED_BUG",
+  "violations": [
+    {
+      "rule": "agent-report",
+      "slot": "01",
+      "ts_ns": "0",
+      "message": "agent 01 explicitly reported failure"
+    },
+    {
+      "rule": "agent-report",
+      "slot": "01",
+      "ts_ns": "0",
+      "message": "finding failure in slot 01: sdk import probe (9 pkgs): exit=1 stdout={\"code\":\"SDK_IMPORT_FAIL\",\"pkg\":\"@dyffr/contracts\",\"msg\":\"ResolveMessage: Cannot find module '@dyffr/contracts' from '/t"
+    },
+    {
+      "rule": "agent-report",
+      "slot": "01",
+      "ts_ns": "0",
+      "message": "finding failure in slot 01: sdk import probe (9 pkgs): exit=1 stdout={\"code\":\"SDK_IMPORT_FAIL\",\"pkg\":\"@dyffr/contracts\",\"msg\":\"ResolveMessage: Cannot find module '@dyffr/contracts' from '/t"
+    },
+    {
+      "rule": "agent-report",
+      "slot": "02",
+      "ts_ns": "0",
+      "message": "agent 02 explicitly reported failure"
+    },
+    {
+      "rule": "agent-report",
+      "slot": "02",
+      "ts_ns": "0",
+      "message": "finding failure in slot 02: sdk import probe (9 pkgs): exit=1 stdout={\"code\":\"SDK_IMPORT_FAIL\",\"pkg\":\"@dyffr/contracts\",\"msg\":\"ResolveMessage: Cannot find module '@dyffr/contracts' from '/t"
+    },
+    {
+      "rule": "agent-report",
+      "slot": "02",
+      "ts_ns": "0",
+      "message": "finding failure in slot 02: sdk import probe (9 pkgs): exit=1 stdout={\"code\":\"SDK_IMPORT_FAIL\",\"pkg\":\"@dyffr/contracts\",\"msg\":\"ResolveMessage: Cannot find module '@dyffr/contracts' from '/t"
+    },
+    {
+      "rule": "agent-report",
+      "slot": "02",
+      "ts_ns": "0",
+      "message": "finding failure in slot 02: sdk import probe (9 pkgs): exit=1 stdout={\"code\":\"SDK_IMPORT_FAIL\",\"pkg\":\"@dyffr/contracts\",\"msg\":\"ResolveMessage: Cannot find module '@dyffr/contracts' from '/t"
+    },
+    {
+      "rule": "agent-report",
+      "slot": "03",
+      "ts_ns": "0",
+      "message": "agent 03 explicitly reported failure"
+    },
+    {
+      "rule": "agent-report",
+      "slot": "03",
+      "ts_ns": "0",
+      "message": "finding failure in slot 03: sdk import probe (4 pkgs): exit=1 stdout={\"code\":\"SDK_IMPORT_FAIL\",\"pkg\":\"@dyffr/contracts\",\"msg\":\"ResolveMessage: Cannot find module '@dyffr/contracts' from '/t"
+    },
+    {
+      "rule": "agent-report",
+      "slot": "03",
+      "ts_ns": "0",
+      "message": "finding failure in slot 03: sdk import probe (4 pkgs): exit=1 stdout={\"code\":\"SDK_IMPORT_FAIL\",\"pkg\":\"@dyffr/contracts\",\"msg\":\"ResolveMessage: Cannot find module '@dyffr/contracts' from '/t"
+    },
+    {
+      "rule": "agent-report",
+      "slot": "04",
+      "ts_ns": "0",
+      "message": "agent 04 explicitly reported failure"
+    },
+    {
+      "rule": "agent-report",
+      "slot": "04",
+      "ts_ns": "0",
+      "message": "finding failure in slot 04: sdk import probe (12 pkgs): exit=1 stdout={\"code\":\"SDK_IMPORT_FAIL\",\"pkg\":\"@dyffr/contracts\",\"msg\":\"ResolveMessage: Cannot find module '@dyffr/contracts' from '/t"
+    },
+    {
+      "rule": "agent-report",
+      "slot": "04",
+      "ts_ns": "0",
+      "message": "finding failure in slot 04: tsc --noEmit --strict over shipped dist/*.d.ts: exit=2 stderr="
+    }
+  ],
+  "repro_steps": 9,
+  "original_steps": 9
+}

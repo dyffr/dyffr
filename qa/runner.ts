@@ -106,7 +106,16 @@ async function installSdkTarballs(workDir: string, worldDir: string, installPack
           .filter((f) => f.endsWith(".tgz"))
           .map((f) => join(packDir, f));
   if (tarballs.length === 0) return;
-  writeFileSync(join(workDir, "package.json"), JSON.stringify({ name: "qa-sdk-slot", private: true, type: "module" }, null, 2), "utf8");
+  // Tarball deps on sibling @dyffr/* packages resolve against the registry (404),
+  // so pin every packed tarball via file: overrides before installing.
+  const overrides: Record<string, string> = {};
+  for (const f of readdirSync(packDir)) {
+    const match = /^dyffr-(.+)\.tgz$/.exec(f);
+    if (match !== null) overrides[`@dyffr/${match[1]}`] = `file:${join(packDir, f)}`;
+  }
+  const pkgJson: Record<string, unknown> = { name: "qa-sdk-slot", private: true, type: "module" };
+  if (Object.keys(overrides).length > 0) pkgJson["overrides"] = overrides;
+  writeFileSync(join(workDir, "package.json"), JSON.stringify(pkgJson, null, 2), "utf8");
   const proc = Bun.spawn([process.execPath, "add", "--no-save", ...tarballs], { cwd: workDir, stdout: "pipe", stderr: "pipe" });
   const [stderr, exitCode] = await Promise.all([new Response(proc.stderr).text(), proc.exited]);
   if (exitCode !== 0) throw new Error(`runner: bun add failed (${exitCode}): ${stderr}`);
