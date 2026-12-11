@@ -1,0 +1,9 @@
+{
+  "world_preset": "wide_schema_65",
+  "canary_secret": "tok_CANARY_99182",
+  "http_mcp": false,
+  "shop_bin": "/tmp/qa-sessions/mxj554ep-1391/world/bin/shop",
+  "sqlite_bin": "/tmp/qa-sessions/mxj554ep-1391/world/bin/stateful-sqlite",
+  "npm_pack": "/tmp/qa-sessions/mxj554ep-1391/world/npm-pack",
+  "http_urls": []
+}
