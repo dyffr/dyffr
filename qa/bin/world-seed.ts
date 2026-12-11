@@ -124,11 +124,13 @@ async function seedAgedWal(worldDir: string): Promise<void> {
   if (readRes.exitCode !== 0 || !head.startsWith("@")) {
     throw new Error(`seedAgedWal: cold read failed (${readRes.exitCode}): ${readRes.stderr}`);
   }
-  const token = head.slice(1);
   const faultMarker = join(worldDir, "faults", "active");
   writeFileSync(faultMarker, "drop_after_commit", "utf8");
+  // No --if-state: the aged intent must be reconcilable by a bare op-id retry
+  // (expectedCas null matches the retry's null; a pinned CAS would make the
+  // retry OP_ID_CONFLICT by design, which is not what this plan probes).
   const writeRes = await spawnCapture(
-    [shopBin, "updateOrder", "--id", "ord-001", "--status", "packed", "--if-state", token, "--op-id", "op-aged-001"],
+    [shopBin, "updateOrder", "--id", "ord-001", "--status", "packed", "--op-id", "op-aged-001"],
     worldDir,
     buildTargetEnv(worldDir, "drop_after_commit"),
   );

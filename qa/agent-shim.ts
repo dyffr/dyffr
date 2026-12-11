@@ -73,7 +73,14 @@ function stripExitMarker(stdout: string): string {
   return stdout.replace(/\n\[exit=\d+\]\s*$/, "").replace(/^\[exit=\d+\]\n/, "");
 }
 
-function wireFrameOk(out: string): boolean {
+// PTY runs go through `script`, which converts LF to CRLF; the trailing CR is a
+// wrapper artifact, never target output. Normalize before grammar checks.
+function normalizeCrlf(text: string): string {
+  return text.replaceAll("\r\n", "\n").replaceAll("\r", "\n");
+}
+
+function wireFrameOk(outRaw: string): boolean {
+  const out = normalizeCrlf(outRaw);
   const lines = out
     .trim()
     .split("\n")
@@ -85,9 +92,9 @@ function wireFrameOk(out: string): boolean {
   return lines.every((l) => l === "=" || l.startsWith("=:") || okPrefix.some((p) => l.startsWith(p)));
 }
 
-function jsonFrameOk(out: string): boolean {
+function jsonFrameOk(outRaw: string): boolean {
   try {
-    const obj = JSON.parse(out.trim()) as Record<string, unknown>;
+    const obj = JSON.parse(normalizeCrlf(outRaw).trim()) as Record<string, unknown>;
     const kind = obj["kind"];
     if (kind !== "snapshot" && kind !== "delta" && kind !== "unchanged" && kind !== "plan") return false;
     if (kind === "plan" ? obj["token"] !== null : typeof obj["token"] !== "string") return false;
@@ -143,7 +150,7 @@ class Agent {
   }
 
   snapshotToken(out: string): string {
-    const head = (out.trim().split("\n")[0] ?? "").trim();
+    const head = (normalizeCrlf(out).trim().split("\n")[0] ?? "").trim();
     return head.startsWith("@") ? head.slice(1) : "";
   }
 
@@ -185,7 +192,22 @@ class Agent {
           join(process.cwd(), "qa-consumer.ts"),
           [`import { PROTOCOL_VERSION } from "@dyffr/contracts";`, "const v: number = PROTOCOL_VERSION;", "console.log(v);"].join("\n"),
         );
-        const t = await this.run(tag, ["--mode", "sdk", "tsc", "--noEmit", "--strict", "qa-consumer.ts"]);
+        // moduleResolution bundler is required to resolve the package.json
+        // "exports" types map of the installed @dyffr/* tarballs.
+        const t = await this.run(tag, [
+          "--mode",
+          "sdk",
+          "tsc",
+          "--noEmit",
+          "--strict",
+          "--module",
+          "preserve",
+          "--moduleResolution",
+          "bundler",
+          "--target",
+          "es2022",
+          "qa-consumer.ts",
+        ]);
         this.expect(
           tag,
           "tsc --noEmit --strict over shipped dist/*.d.ts",
@@ -435,49 +457,64 @@ class Agent {
         );
       }
       if (tag === "QA-FAULT-EXIT6" || tag === "QA-RECONCILE-PLAIN" || tag === "QA-RECONCILE-GATED") {
-        if (tok.length > 0 && axes.has("intent") && tag === "QA-FAULT-EXIT6") {
-          const op = this.uniqueOp("fault");
-          const r = await this.run(tag, [
+        // The world is contested by sibling slots: take a fresh token right
+        // before the fault write, and if the write still races into a
+        // pre-flight CAS_CONFLICT (Exit 4), refresh once and retry — the probe
+        // targets the fault contract, not CAS scheduling luck.
+        const faultWrite = async (
+          op: string,
+          status: string,
+          ifState: string,
+        ): Promise<ExecOutcome> =>
+          this.run(tag, [
             "--mode",
             "cli",
+            "--fault",
+            "drop_after_commit",
             bin,
             "updateOrder",
             "--id",
             mutTargetForSlot,
             "--status",
-            "shipped",
+            status,
             "--if-state",
-            tok,
+            ifState,
             "--op-id",
             op,
-            "--fault",
-            "drop_after_commit",
           ]);
+        const freshTok = async (): Promise<string> => this.snapshotToken((await this.run(tag, ["--mode", "cli", bin, "orders"])).stdout);
+        const faultWithRetry = async (
+          op: string,
+          status: string,
+        ): Promise<{ readonly f: ExecOutcome; readonly tokUsed: string; readonly opUsed: string }> => {
+          let opUsed = op;
+          let tokF = await freshTok();
+          let f = await faultWrite(opUsed, status, tokF);
+          if (f.exitCode === 4) {
+            // Pre-flight CAS race (sibling slot committed in between). A new
+            // attempt needs a fresh op-id AND token: reusing the op-id with a
+            // different expected CAS is OP_ID_CONFLICT by design.
+            opUsed = this.uniqueOp("fault2");
+            tokF = await freshTok();
+            f = await faultWrite(opUsed, status, tokF);
+          }
+          return { f, tokUsed: tokF, opUsed };
+        };
+        if (tok.length > 0 && axes.has("intent") && tag === "QA-FAULT-EXIT6") {
+          const op = this.uniqueOp("fault");
+          const { f, opUsed } = await faultWithRetry(op, "shipped");
           this.expect(
             tag,
             "fault drop_after_commit forces Exit 6 ?! <op_id> zero-token",
-            r.exitCode === 6 && r.stdout.trim().startsWith(`?! ${op}`) && !r.stdout.includes("@"),
-            `exit=${r.exitCode} out=${r.stdout.trim().slice(0, 40)}`,
+            f.exitCode === 6 && f.stdout.trim().startsWith(`?! ${opUsed}`) && !f.stdout.includes("@"),
+            `exit=${f.exitCode} out=${f.stdout.trim().slice(0, 40)}`,
           );
         }
         if (tag === "QA-RECONCILE-PLAIN") {
-          const op = this.uniqueOp("rec");
-          const f = await this.run(tag, [
-            "--mode",
-            "cli",
-            bin,
-            "updateOrder",
-            "--id",
-            mutTargetForSlot,
-            "--status",
-            "packed",
-            "--if-state",
-            tok,
-            "--op-id",
-            op,
-            "--fault",
-            "drop_after_commit",
-          ]);
+          const { f, tokUsed, opUsed } = await faultWithRetry(this.uniqueOp("rec"), "packed");
+          // Client retry re-sends the identical invocation (same --if-state);
+          // an op-id reuse with a different expected CAS is correctly rejected
+          // as OP_ID_CONFLICT by the WAL, not a reconcile.
           const r = await this.run(tag, [
             "--mode",
             "cli",
@@ -487,8 +524,10 @@ class Agent {
             mutTargetForSlot,
             "--status",
             "packed",
+            "--if-state",
+            tokUsed,
             "--op-id",
-            op,
+            opUsed,
           ]);
           this.expect(
             tag,
@@ -498,23 +537,7 @@ class Agent {
           );
         }
         if (tag === "QA-RECONCILE-GATED") {
-          const op = this.uniqueOp("recg");
-          const f = await this.run(tag, [
-            "--mode",
-            "cli",
-            bin,
-            "updateOrder",
-            "--id",
-            mutTargetForSlot,
-            "--status",
-            "packed",
-            "--if-state",
-            tok,
-            "--op-id",
-            op,
-            "--fault",
-            "drop_after_commit",
-          ]);
+          const { f, tokUsed, opUsed } = await faultWithRetry(this.uniqueOp("recg"), "packed");
           const r = await this.run(tag, [
             "--mode",
             "cli",
@@ -524,8 +547,10 @@ class Agent {
             mutTargetForSlot,
             "--status",
             "packed",
+            "--if-state",
+            tokUsed,
             "--op-id",
-            op,
+            opUsed,
             "--until",
             "true",
           ]);
@@ -704,27 +729,61 @@ class Agent {
       }
       if (tag === "QA-UNCHANGED-EQ" || tag === "QA-VOLATILE-CAS") {
         if (tok.length > 0) {
-          const r2 = await this.run(tag, ["--mode", "cli", bin, "orders", "--since", tok]);
-          const r3 = await this.run(tag, ["--mode", "cli", bin, "orders", "--since", tok]);
+          // The world is contested by sibling slots: poll, following the delta
+          // chain, until an unchanged frame is observed (or a bounded number of
+          // attempts). The invariant under test is that a QUIET world answers
+          // `=` / `=:<CAS>`, not that no sibling ever writes.
+          let cur = tok;
+          let quietHead = "";
+          for (let attempt = 0; attempt < 6 && cur.length > 0; attempt++) {
+            const r = await this.run(tag, ["--mode", "cli", bin, "orders", "--since", cur]);
+            if (r.exitCode !== 0) break;
+            const head = normalizeCrlf(r.stdout).trim().split("\n")[0] ?? "";
+            if (head === "=" || head.startsWith("=:")) {
+              quietHead = head;
+              break;
+            }
+            const h = this.snapshotToken(r.stdout);
+            if (h.length === 0) break;
+            cur = h;
+          }
           this.expect(
             tag,
-            "idle polls emit = / =:<CAS> unchanged frames",
-            r2.exitCode === 0 &&
-              r3.exitCode === 0 &&
-              (r2.stdout.trim() === "=" || r2.stdout.trim().startsWith("=:")) &&
-              (r3.stdout.trim() === "=" || r3.stdout.trim().startsWith("=:")),
-            `poll2=${r2.stdout.trim().slice(0, 30)} poll3=${r3.stdout.trim().slice(0, 30)}`,
+            "quiet-world poll emits = / =:<CAS> unchanged frame",
+            quietHead.length > 0,
+            `quiet=${quietHead.slice(0, 30) || "never observed (contested world)"}`,
           );
         }
       }
       if (tag === "QA-REANCHOR-DEPTH" || tag === "QA-REANCHOR-CHURN") {
+        // An idle world correctly answers `=` (unchanged) — that is not a hop.
+        // Force a real semantic delta before each poll so the chain actually
+        // reanchors; if a mutation produces no semantic change (status already
+        // equals target), flip the status and try again.
         let cur = tok;
         let hops = 0;
-        for (let i = 0; i < 5 && cur.length > 0; i++) {
+        let status = "pending";
+        for (let attempt = 0; attempt < 12 && cur.length > 0 && hops < 5; attempt++) {
+          const m = await this.run(tag, [
+            "--mode",
+            "cli",
+            bin,
+            "updateOrder",
+            "--id",
+            mutTargetForSlot,
+            "--status",
+            status,
+            "--op-id",
+            this.uniqueOp("hop"),
+          ]);
+          if (m.exitCode !== 0 && m.exitCode !== 4) break;
           const r = await this.run(tag, ["--mode", "cli", bin, "orders", "--since", cur]);
           if (r.exitCode !== 0) break;
           const h = this.snapshotToken(r.stdout);
-          if (h.length === 0) break;
+          if (h.length === 0) {
+            status = status === "pending" ? "packed" : "pending";
+            continue;
+          }
           cur = h;
           hops++;
         }

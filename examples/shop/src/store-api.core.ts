@@ -1,4 +1,61 @@
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import type { Order, OrderFilters, StoreApi, UpdateOrderInput } from "./store-api.types";
+
+// Durable simulated-API-backend state (docs/dyffr-qa.architecture.md: world/db
+// holds "Seeded SQLite / simulated API backend state"). The harness seeds
+// $DYFFR_QA_DB/orders.json; the backend must load it and persist commits so
+// CAS epochs, idempotency keys, and reconcile survive process restarts.
+interface PersistedOpEntry {
+  readonly orderId: string;
+  readonly etag: string;
+}
+
+interface BackendState {
+  rev: number;
+  ops: Record<string, PersistedOpEntry>;
+}
+
+function dbDir(): string | null {
+  const dir = process.env["DYFFR_QA_DB"];
+  return dir !== undefined && dir.length > 0 ? dir : null;
+}
+
+function loadSeedOrders(): Map<string, Order> {
+  const dir = dbDir();
+  if (dir !== null) {
+    try {
+      const parsed: unknown = JSON.parse(readFileSync(join(dir, "orders.json"), "utf8"));
+      if (Array.isArray(parsed) && parsed.length > 0) {
+        return new Map((parsed as Order[]).map((o) => [o.id, o]));
+      }
+    } catch {
+      // Fall back to the in-memory seed below.
+    }
+  }
+  return seedOrders();
+}
+
+function loadBackendState(): BackendState {
+  const dir = dbDir();
+  if (dir !== null) {
+    try {
+      const parsed = JSON.parse(readFileSync(join(dir, "backend-state.json"), "utf8")) as BackendState;
+      if (
+        typeof parsed.rev === "number" &&
+        Number.isInteger(parsed.rev) &&
+        parsed.rev >= 1 &&
+        typeof parsed.ops === "object" &&
+        parsed.ops !== null
+      ) {
+        return parsed;
+      }
+    } catch {
+      // Fresh state below.
+    }
+  }
+  return { rev: 1, ops: {} };
+}
 
 function seedOrders(): Map<string, Order> {
   const base: Order[] = [
@@ -90,9 +147,25 @@ function applyOrderPatch(existing: Order, input: UpdateOrderInput, nextRev: numb
 }
 
 export function createStoreApi(): StoreApi {
-  const orders = seedOrders();
+  const orders = loadSeedOrders();
+  const saved = loadBackendState();
   const opIndex = new Map<string, { readonly order: Order; readonly etag: string }>();
-  let rev = 1;
+  for (const [opId, entry] of Object.entries(saved.ops)) {
+    const order = orders.get(entry.orderId);
+    if (order !== undefined) opIndex.set(opId, { order, etag: entry.etag });
+  }
+  let rev = Math.max(1, saved.rev);
+
+  const persist = (): void => {
+    const dir = dbDir();
+    if (dir === null) return;
+    const ops: Record<string, PersistedOpEntry> = {};
+    for (const [opId, entry] of opIndex) ops[opId] = { orderId: entry.order.id, etag: entry.etag };
+    const tmp = join(dir, "backend-state.json.tmp");
+    writeFileSync(tmp, `${JSON.stringify({ rev, ops })}\n`, "utf8");
+    renameSync(tmp, join(dir, "backend-state.json"));
+    writeFileSync(join(dir, "orders.json"), `${JSON.stringify([...orders.values()], null, 2)}\n`, "utf8");
+  };
 
   return {
     listOrders: async (filters: OrderFilters, keys?: readonly string[], opts?: { readonly ifNoneMatchCas?: string | undefined }) => {
@@ -126,6 +199,14 @@ export function createStoreApi(): StoreApi {
       orders.set(id, next);
       const nextEtag = `v${String(rev)}`;
       if (opts.idempotencyKey !== null) opIndex.set(opts.idempotencyKey, { order: next, etag: nextEtag });
+      persist();
+      // Simulated backend fault: the commit lands (durably), but the response is
+      // dropped before it reaches the caller (docs/dyffr-qa.architecture.md,
+      // Slot 03). The WAL intent stays PENDING, forcing Exit 6 `?! <op_id>`; a
+      // retry with the same op-id reconciles through findOrderByOpId.
+      if (process.env["DYFFR_QA_FAULT"] === "drop_after_commit") {
+        throw new Error("simulated backend fault: response dropped after commit (drop_after_commit)");
+      }
       return { kind: "committed", cas: nextEtag, entities: [...orders.values()] };
     },
     findOrderByOpId: async (opId: string) => opIndex.get(opId) ?? null,

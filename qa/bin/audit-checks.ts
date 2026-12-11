@@ -132,7 +132,11 @@ function checkCliTokenBudget(rec: TraceRecord, format: string | null, violations
 }
 
 function checkCliPty(rec: TraceRecord, format: string | null, violations: AuditViolation[]): void {
-  const out = rec.stdout.trim();
+  // PTY capture goes through `script`, which rewrites LF as CRLF. The trailing
+  // CR is a wrapper artifact, not target output — normalize before grammar
+  // validation. ANSI detection stays on the raw stream (CR is not an escape).
+  const stdout = rec.stdout.replaceAll("\r\n", "\n");
+  const out = stdout.trim();
   if (out.length === 0) return;
   if (format === "compact") {
     if (containsAnsiEscape(rec.stdout) || !isValidCompactFrame(out)) {
