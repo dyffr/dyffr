@@ -1,0 +1,22 @@
+{
+  "sid": "mxj5a8w5-5613",
+  "plan_id": "wide_schema_65",
+  "world_preset": "wide_schema_65",
+  "classification": "CONFIRMED_BUG",
+  "violations": [
+    {
+      "rule": "agent-report",
+      "slot": "04",
+      "ts_ns": "0",
+      "message": "agent 04 explicitly reported failure"
+    },
+    {
+      "rule": "agent-report",
+      "slot": "04",
+      "ts_ns": "0",
+      "message": "finding failure in slot 04: unknown d<Fields4> trailer falls back to Snapshot: exit=1 head="
+    }
+  ],
+  "repro_steps": 16,
+  "original_steps": 16
+}

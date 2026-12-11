@@ -1,0 +1,22 @@
+{
+  "sid": "mxj59wcc-4422",
+  "plan_id": "stateful_sqlite",
+  "world_preset": "stateful_sqlite",
+  "classification": "CONFIRMED_BUG",
+  "violations": [
+    {
+      "rule": "agent-report",
+      "slot": "02",
+      "ts_ns": "0",
+      "message": "agent 02 explicitly reported failure"
+    },
+    {
+      "rule": "agent-report",
+      "slot": "02",
+      "ts_ns": "0",
+      "message": "finding failure in slot 02: racy re-commit on same epoch rejected as CAS_CONFLICT (exit 4 + divergence frame): exit=0 code=null head=@oS0XYML7/D8TpbvOz:v2\n+ task-1 state=\"done\" title=\"index-cac"
+    }
+  ],
+  "repro_steps": 12,
+  "original_steps": 12
+}

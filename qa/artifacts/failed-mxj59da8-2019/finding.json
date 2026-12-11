@@ -1,0 +1,28 @@
+{
+  "sid": "mxj59da8-2019",
+  "plan_id": "e2e_sync_window",
+  "world_preset": "cold_20",
+  "classification": "CONFIRMED_BUG",
+  "violations": [
+    {
+      "rule": "agent-report",
+      "slot": "03",
+      "ts_ns": "0",
+      "message": "agent 03 explicitly reported failure"
+    },
+    {
+      "rule": "agent-report",
+      "slot": "03",
+      "ts_ns": "0",
+      "message": "finding failure in slot 03: delta hop chain bounded (reanchor at depth/churn thresholds): hops=0"
+    },
+    {
+      "rule": "agent-report",
+      "slot": "03",
+      "ts_ns": "0",
+      "message": "finding failure in slot 03: delta hop chain bounded (reanchor at depth/churn thresholds): hops=0"
+    }
+  ],
+  "repro_steps": 56,
+  "original_steps": 56
+}
