@@ -1,0 +1,106 @@
+{
+  "sid": "mxj5cwqz-16238",
+  "plan_id": "e2e_output_channels",
+  "world_preset": "cold_20",
+  "classification": "CONFIRMED_BUG",
+  "violations": [
+    {
+      "rule": "channel-isolation",
+      "slot": "02",
+      "ts_ns": "95167956",
+      "message": "invalid non-TTY cli stdout grammar"
+    },
+    {
+      "rule": "channel-isolation",
+      "slot": "01",
+      "ts_ns": "99904460",
+      "message": "PTY --format compact contained ANSI or invalid wire"
+    },
+    {
+      "rule": "channel-isolation",
+      "slot": "01",
+      "ts_ns": "107548870",
+      "message": "PTY --format json contained ANSI or invalid JSON"
+    },
+    {
+      "rule": "agent-report",
+      "slot": "01",
+      "ts_ns": "0",
+      "message": "agent 01 explicitly reported failure"
+    },
+    {
+      "rule": "agent-report",
+      "slot": "01",
+      "ts_ns": "0",
+      "message": "finding failure in slot 01: PTY human table: ANSI + volatile/noise retained: exit=0 ansi=false"
+    },
+    {
+      "rule": "agent-report",
+      "slot": "01",
+      "ts_ns": "0",
+      "message": "finding failure in slot 01: PTY --format json strips ANSI, valid JSON frame: exit=0 ansi=false"
+    },
+    {
+      "rule": "agent-report",
+      "slot": "02",
+      "ts_ns": "0",
+      "message": "agent 02 explicitly reported failure"
+    },
+    {
+      "rule": "agent-report",
+      "slot": "02",
+      "ts_ns": "0",
+      "message": "finding failure in slot 02: piped --format json envelope (token/kind/entities/boundary): exit=0 ok=false"
+    },
+    {
+      "rule": "agent-report",
+      "slot": "03",
+      "ts_ns": "0",
+      "message": "agent 03 explicitly reported failure"
+    },
+    {
+      "rule": "agent-report",
+      "slot": "03",
+      "ts_ns": "0",
+      "message": "finding failure in slot 03: --progress-fd 3 accepted, stdout clean: exit=1"
+    },
+    {
+      "rule": "agent-report",
+      "slot": "04",
+      "ts_ns": "0",
+      "message": "agent 04 explicitly reported failure"
+    },
+    {
+      "rule": "agent-report",
+      "slot": "04",
+      "ts_ns": "0",
+      "message": "finding failure in slot 04: mcp-http tools/list @ http://127.0.0.1:18411/mcp: exit=7 out="
+    },
+    {
+      "rule": "agent-report",
+      "slot": "04",
+      "ts_ns": "0",
+      "message": "finding failure in slot 04: mcp-http tools/list @ http://127.0.0.1:18412/mcp: exit=7 out="
+    },
+    {
+      "rule": "agent-report",
+      "slot": "04",
+      "ts_ns": "0",
+      "message": "finding failure in slot 04: --progress-fd 3 accepted, stdout clean: exit=1"
+    },
+    {
+      "rule": "agent-report",
+      "slot": "04",
+      "ts_ns": "0",
+      "message": "finding failure in slot 04: mcp-http tools/list @ http://127.0.0.1:18411/mcp: exit=7 out="
+    },
+    {
+      "rule": "agent-report",
+      "slot": "04",
+      "ts_ns": "0",
+      "message": "finding failure in slot 04: mcp-http tools/list @ http://127.0.0.1:18412/mcp: exit=7 out="
+    }
+  ],
+  "repro_steps": 1,
+  "original_steps": 47
+}

@@ -1,0 +1,88 @@
+{
+  "sid": "mxj59dnz-2038",
+  "plan_id": "e2e_guards_faults",
+  "world_preset": "cold_20",
+  "classification": "CONFIRMED_BUG",
+  "violations": [
+    {
+      "rule": "linearizability-cas",
+      "slot": "02",
+      "ts_ns": "268925186",
+      "message": "duplicate CAS commit on ord-003:v1 without --allow-racy-cas"
+    },
+    {
+      "rule": "agent-report",
+      "slot": "01",
+      "ts_ns": "0",
+      "message": "agent 01 explicitly reported failure"
+    },
+    {
+      "rule": "agent-report",
+      "slot": "01",
+      "ts_ns": "0",
+      "message": "finding failure in slot 01: guard rejection bounded (exit 4 silent / exit 1 JSON): exit=0 code=null"
+    },
+    {
+      "rule": "agent-report",
+      "slot": "01",
+      "ts_ns": "0",
+      "message": "finding failure in slot 01: guard rejection bounded (exit 4 silent / exit 1 JSON): exit=0 code=null"
+    },
+    {
+      "rule": "agent-report",
+      "slot": "01",
+      "ts_ns": "0",
+      "message": "finding failure in slot 01: guard rejection bounded (exit 4 silent / exit 1 JSON): exit=0 code=null"
+    },
+    {
+      "rule": "agent-report",
+      "slot": "01",
+      "ts_ns": "0",
+      "message": "finding failure in slot 01: guard rejection bounded (exit 4 silent / exit 1 JSON): exit=0 code=null"
+    },
+    {
+      "rule": "agent-report",
+      "slot": "02",
+      "ts_ns": "0",
+      "message": "agent 02 explicitly reported failure"
+    },
+    {
+      "rule": "agent-report",
+      "slot": "02",
+      "ts_ns": "0",
+      "message": "finding failure in slot 02: racy re-commit rejected with CAS_CONFLICT divergence frame: exit=0 code=null"
+    },
+    {
+      "rule": "agent-report",
+      "slot": "02",
+      "ts_ns": "0",
+      "message": "finding failure in slot 02: racy re-commit rejected with CAS_CONFLICT divergence frame: exit=0 code=null"
+    },
+    {
+      "rule": "agent-report",
+      "slot": "03",
+      "ts_ns": "0",
+      "message": "agent 03 explicitly reported failure"
+    },
+    {
+      "rule": "agent-report",
+      "slot": "03",
+      "ts_ns": "0",
+      "message": "finding failure in slot 03: fault drop_after_commit forces Exit 6 ?! <op_id> zero-token: exit=1 out="
+    },
+    {
+      "rule": "agent-report",
+      "slot": "03",
+      "ts_ns": "0",
+      "message": "finding failure in slot 03: identical op-id retry reconciles to committed frame: fault exit=1 retry exit=0"
+    },
+    {
+      "rule": "agent-report",
+      "slot": "03",
+      "ts_ns": "0",
+      "message": "finding failure in slot 03: gated retry (--until true) reconciles: fault exit=1 retry exit=0"
+    }
+  ],
+  "repro_steps": 2,
+  "original_steps": 66
+}
