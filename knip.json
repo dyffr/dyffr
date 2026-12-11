@@ -6,9 +6,12 @@
     "scripts/build-packages.ts",
     "scripts/gate.ts",
     "scripts/test-preload.ts",
-    "scripts/test-invariants.ts"
+    "scripts/test-invariants.ts",
+    "qa/runner.ts",
+    "qa/bin/exec-target.ts",
+    "qa/bin/audit.ts"
   ],
-  "project": ["packages/**/*.ts", "examples/**/*.ts", "scripts/**/*.ts"],
+  "project": ["packages/**/*.ts", "examples/**/*.ts", "scripts/**/*.ts", "qa/**/*.ts"],
   "ignore": [],
   "ignoreDependencies": []
 }

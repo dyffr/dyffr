@@ -20,6 +20,6 @@
     "skipLibCheck": true,
     "types": ["bun"]
   },
-  "include": ["packages/**/*.ts", "examples/**/*.ts", "scripts/**/*.ts"],
+  "include": ["packages/**/*.ts", "examples/**/*.ts", "scripts/**/*.ts", "qa/**/*.ts"],
   "exclude": ["node_modules", "dist", "**/dist", "coverage"]
 }

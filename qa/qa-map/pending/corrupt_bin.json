@@ -1,0 +1,54 @@
+{
+  "protocol_version": 1,
+  "plan_id": "corrupt_bin",
+  "type": "e2e",
+  "world_preset": "corrupt_bin",
+  "canary_secret": "tok_CANARY_99182",
+  "http_mcp": false,
+  "cards": [
+    {
+      "slot": "01",
+      "role": "corrupt-since-reader",
+      "target_type": "e2e",
+      "binary": "shop",
+      "starting_tokens": [],
+      "allowed_axes": ["baseline", "view"],
+      "focus": "Poll --since against bit-flipped DYFR cache .bin files to verify verify-on-read purge and Snapshot degradation.",
+      "required_tags": ["QA-CORRUPT-DEGRADE"],
+      "turn_budget": 15
+    },
+    {
+      "slot": "02",
+      "role": "corrupt-repair-caller",
+      "target_type": "e2e",
+      "binary": "shop",
+      "starting_tokens": [],
+      "allowed_axes": ["baseline"],
+      "focus": "Invoke --have and --repair under corrupted cache state to ensure clean self-heal.",
+      "required_tags": ["QA-CORRUPT-REPAIR"],
+      "turn_budget": 15
+    },
+    {
+      "slot": "03",
+      "role": "corrupt-concurrent-writer",
+      "target_type": "e2e",
+      "binary": "shop",
+      "starting_tokens": [],
+      "allowed_axes": ["intent"],
+      "focus": "Mutate ord-001 while other readers trigger verify-on-read cache purges.",
+      "required_tags": ["QA-CORRUPT-WRITE"],
+      "turn_budget": 15
+    },
+    {
+      "slot": "04",
+      "role": "corrupt-mcp-caller",
+      "target_type": "e2e",
+      "binary": "shop",
+      "starting_tokens": [],
+      "allowed_axes": ["baseline", "view"],
+      "focus": "Run mcp stdio tools/call over corrupted DYFR store and assert valid JSON-RPC Snapshot recovery.",
+      "required_tags": ["QA-CORRUPT-MCP"],
+      "turn_budget": 15
+    }
+  ]
+}

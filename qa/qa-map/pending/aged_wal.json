@@ -1,0 +1,54 @@
+{
+  "protocol_version": 1,
+  "plan_id": "aged_wal",
+  "type": "e2e",
+  "world_preset": "aged_wal",
+  "canary_secret": "tok_CANARY_99182",
+  "http_mcp": false,
+  "cards": [
+    {
+      "slot": "01",
+      "role": "lease-expiry-reader",
+      "target_type": "e2e",
+      "binary": "shop",
+      "starting_tokens": [],
+      "allowed_axes": ["baseline", "view"],
+      "focus": "Verify reads ignore expired PENDING WAL intents and never leak uncommitted mutations.",
+      "required_tags": ["QA-AGED-READ"],
+      "turn_budget": 15
+    },
+    {
+      "slot": "02",
+      "role": "lease-expiry-reconciler",
+      "target_type": "e2e",
+      "binary": "shop",
+      "starting_tokens": [],
+      "allowed_axes": ["intent"],
+      "focus": "Retry pre-seeded op-aged-001 across LeaseTTL 30s expiry boundary to verify EXPIRED_AMBIGUOUS -> reconcile promotion.",
+      "required_tags": ["QA-AGED-RECONCILE"],
+      "turn_budget": 15
+    },
+    {
+      "slot": "03",
+      "role": "concurrent-writer-on-aged",
+      "target_type": "e2e",
+      "binary": "shop",
+      "starting_tokens": [],
+      "allowed_axes": ["intent"],
+      "focus": "Attempt concurrent mutations on ord-001 while op-aged-001 ages out.",
+      "required_tags": ["QA-AGED-CONCURRENT"],
+      "turn_budget": 15
+    },
+    {
+      "slot": "04",
+      "role": "wal-mode-inspector",
+      "target_type": "e2e",
+      "binary": "shop",
+      "starting_tokens": [],
+      "allowed_axes": ["baseline", "intent"],
+      "focus": "Probe --plan and CAS_CONFLICT behavior alongside expired WAL intent files.",
+      "required_tags": ["QA-AGED-PLAN"],
+      "turn_budget": 15
+    }
+  ]
+}

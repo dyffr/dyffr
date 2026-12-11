@@ -1,0 +1,50 @@
+{
+  "protocol_version": 1,
+  "plan_id": "sdk_core_host",
+  "type": "sdk",
+  "world_preset": "sdk_core_host",
+  "canary_secret": "tok_CANARY_99182",
+  "http_mcp": false,
+  "cards": [
+    {
+      "slot": "01",
+      "role": "pure-core-embedder",
+      "target_type": "sdk",
+      "starting_tokens": [],
+      "allowed_axes": ["baseline", "view"],
+      "focus": "Import @dyffr/codec + @dyffr/viewsig + MemoryBaselineRing via bun; test -0.0, NaN/Inf rejection, NFC vs NFD, tryFrameUnchanged bypass, >64 d<Fields4>.",
+      "required_tags": ["QA-SDK-CORE-CBOR", "QA-SDK-CORE-UNCHANGED", "QA-SDK-CORE-FIELDS4"],
+      "turn_budget": 20
+    },
+    {
+      "slot": "02",
+      "role": "faulty-host-driver",
+      "target_type": "sdk",
+      "starting_tokens": [],
+      "allowed_axes": ["baseline", "view", "intent", "gate"],
+      "focus": "Drive dyffr.app() with hostile fetch (NotModified across field/budget shifts, upstreamTruncated), throwing run, partial reconcile, assertVisibility, resolveScopeMeta.",
+      "required_tags": ["QA-SDK-HOST-NOTMOD", "QA-SDK-HOST-RECONCILE", "QA-SDK-HOST-HOOKS"],
+      "turn_budget": 20
+    },
+    {
+      "slot": "03",
+      "role": "schema-secret-abuser",
+      "target_type": "sdk",
+      "starting_tokens": [],
+      "allowed_axes": ["baseline", "intent"],
+      "focus": "Test forbidden /items/0 array paths, writableVolatile CAS, wildcards, CryptoProvider versionId vs hmac, and SchemaHash drift.",
+      "required_tags": ["QA-SDK-SCHEMA-ARRAY", "QA-SDK-SECRET-HMAC", "QA-SDK-SCHEMA-DRIFT"],
+      "turn_budget": 20
+    },
+    {
+      "slot": "04",
+      "role": "packaging-types-audit",
+      "target_type": "sdk",
+      "starting_tokens": [],
+      "allowed_axes": ["baseline", "view"],
+      "focus": "Run tsc --noEmit strict check over published .d.ts, test store-redis/store-s3 edges, mcp client-proxy auto-have, and pure-core zero-IO dist import audit.",
+      "required_tags": ["QA-SDK-TSC-STRICT", "QA-SDK-PURE-DIST", "QA-SDK-MCP-PROXY"],
+      "turn_budget": 20
+    }
+  ]
+}
