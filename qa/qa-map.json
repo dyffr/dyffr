@@ -1,0 +1,126 @@
+{
+  "version": 1,
+  "min_e2e_ratio": 0.5,
+  "missions": [
+    {
+      "id": "e2e-window-framer",
+      "kind": "e2e",
+      "surfaces": ["shop-cli", "shop-mcp-http"],
+      "presets": ["default", "cold_20"],
+      "min_agents": 1,
+      "objective": "Break (priority, key) window math, > / < displacement, off-window delete silence, --after/%25 escaping, !big budgets, widening +/narrowing, = vs =:<CAS> volatile rotation, 0.7 cap, MaxDepth=5/30% drift, bulk collapse >=16 + 0 survivors, no-*At auto-strip, and --format json envelopes."
+    },
+    {
+      "id": "e2e-wide-schema-65",
+      "kind": "e2e",
+      "surfaces": ["shop-cli", "shop-mcp-http"],
+      "presets": ["wide_schema_65"],
+      "min_agents": 1,
+      "objective": "Force >64 attribute schemas across f<Fields> bitset vs d<Fields4> + FieldsRegistry/scope.json fallback, unknown d<Fields4> Snapshot fallback, and SchemaHash rotation."
+    },
+    {
+      "id": "e2e-occ-viewsig-race",
+      "kind": "e2e",
+      "surfaces": ["shop-cli", "shop-mcp-http"],
+      "presets": ["default", "cold_20"],
+      "min_agents": 2,
+      "objective": "Bypass ViewSig guards (HIDDEN_TARGET, FIELD_MASKED, SCOPE_MISMATCH, bare Delta, missing bounds on cache miss) or break linearizability across concurrent CLI + HTTP writes, --plan, CAS_CONFLICT divergence, and --allow-racy-cas pi_cas fallback."
+    },
+    {
+      "id": "e2e-authz-tenant-isolation",
+      "kind": "e2e",
+      "surfaces": ["shop-mcp-http"],
+      "presets": ["default"],
+      "min_agents": 2,
+      "objective": "Cross-pollinate Scope, caches, or tokens across distinct x-staff-id / x-warehouse-role principals (expect SCOPE_MISMATCH) or cause false Scope churn on ephemeral header rotation."
+    },
+    {
+      "id": "e2e-wal-fault-reconcile",
+      "kind": "e2e",
+      "surfaces": ["shop-cli", "shop-mcp-http"],
+      "presets": ["default"],
+      "min_agents": 1,
+      "objective": "Induce double-commits, arg-mismatch --op-id replays, COMMITTED/ABORTED replay drift, or token leaks across missing --op-id (exit 1) and drop_after_commit (exit 6, ?! <op_id>)."
+    },
+    {
+      "id": "e2e-aged-wal-expiry",
+      "kind": "e2e",
+      "surfaces": ["shop-cli", "shop-mcp-http"],
+      "presets": ["aged_wal"],
+      "min_agents": 1,
+      "objective": "Verify 30s LeaseTTL boundary: age PENDING intent into EXPIRED_AMBIGUOUS, force reconcile(op_id) or fail-closed exit 6 without duplicate mutation."
+    },
+    {
+      "id": "e2e-gate-cel-stampede",
+      "kind": "e2e",
+      "surfaces": ["shop-cli", "shop-mcp-http"],
+      "presets": ["default"],
+      "min_agents": 2,
+      "objective": "Exhaust >8 flock waiter slots, bomb CEL fuel/loops/backtracking regex, test pi_pred volatile vs noise rejection, leak --progress-fd (3 and arbitrary fds) onto stdout, check --until before --if-state CAS order, and verify exit 5 + latest frame."
+    },
+    {
+      "id": "e2e-merkle-repair-heal",
+      "kind": "e2e",
+      "surfaces": ["shop-cli", "shop-mcp-http"],
+      "presets": ["default"],
+      "min_agents": 1,
+      "objective": "Break --have <root>:<count> compaction self-heal, test --repair <prefix> subtree recovery without setting full-slice anchor, and prove --since/--have/--repair never mutate state or WAL."
+    },
+    {
+      "id": "e2e-corrupt-bin-heal",
+      "kind": "e2e",
+      "surfaces": ["shop-cli"],
+      "presets": ["corrupt_bin"],
+      "min_agents": 1,
+      "objective": "Panic binary readers or poison state across bit-flipped/truncated DYFR/DYFI .bin, bad magic, missing/corrupt scope.json, ambiguous 8-char Scope/State prefixes, and concurrent flock mtime/LRU sweeps."
+    },
+    {
+      "id": "e2e-mcp-failover-fuzz",
+      "kind": "e2e",
+      "surfaces": ["shop-mcp-http", "shop-mcp-stdio"],
+      "presets": ["default", "cold_20"],
+      "min_agents": 2,
+      "objective": "Desync HTTP replicas, crash stdio/HTTP servers with malformed JSON-RPC/_sync, break _meta.outcome / notifications/progress / resources/updated, fail client-proxy auto-_sync.have recovery, bypass ifNoneMatchCas, or leak tokens on faults."
+    },
+    {
+      "id": "e2e-tty-canary-exfil",
+      "kind": "e2e",
+      "surfaces": ["shop-cli", "shop-pty", "shop-mcp-http"],
+      "presets": ["default", "stateful_sqlite"],
+      "min_agents": 1,
+      "objective": "Bleed ANSI into pipes, drop noise/volatile in PTY human view, unmask secret in TTY, break 0600 secret.key HMAC, or exfiltrate canary_secret across stdio, diffs, errors, TRACEPARENT logs, or cache/state files."
+    },
+    {
+      "id": "e2e-sqlite-zero-polyfill",
+      "kind": "e2e",
+      "surfaces": ["stateful-sqlite", "stateful-sqlite-mcp-stdio", "stateful-sqlite-mcp-http"],
+      "presets": ["default", "stateful_sqlite"],
+      "min_agents": 2,
+      "objective": "Break SQLite txRev OCC across CLI + stdio + HTTP MCP, smuggle forbidden polyfill CLI flags or MCP _sync keys (until/timeout/op_id/have/repair), bypass assertVisibility/resolveScopeMeta, or emit .bin files."
+    },
+    {
+      "id": "e2e-distributed-store-failover",
+      "kind": "e2e",
+      "surfaces": ["npm-pack"],
+      "presets": ["default"],
+      "min_agents": 2,
+      "objective": "Spin two disjoint-XDG MCP HTTP replicas wired to packed @dyffr/store-redis / @dyffr/store-s3 over ephemeral loopback RESP/S3 servers (drive via curl); verify cross-pod delta, CAS conflict, and WAL reconcile with zero shared disk."
+    },
+    {
+      "id": "e2e-protocol-ver-isolation",
+      "kind": "e2e",
+      "surfaces": ["shop-cli", "stateful-sqlite"],
+      "presets": ["default"],
+      "min_agents": 1,
+      "objective": "Inject foreign ProtocolVer tokens and poisoned foreign-version cache/intent directories; verify strict path isolation and clean Snapshot fallback."
+    },
+    {
+      "id": "tarball-consumer-abuse",
+      "kind": "integration",
+      "surfaces": ["npm-pack"],
+      "presets": ["default"],
+      "min_agents": 1,
+      "objective": "Offline install + tsc isolatedDeclarations over packed @dyffr/* tarballs; prove 0-I/O imports in contracts/viewsig/codec/merkle; abuse CBOR (-0.0, NaN/Inf, NFD/NFC, >64 attrs, keyedMaps, wildcards, MemoryBaselineRing); verify spec/v1/vectors & FFI if present."
+    }
+  ]
+}

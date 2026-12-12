@@ -1,4 +1,15 @@
-import { chmodSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  chmodSync,
+  closeSync,
+  existsSync,
+  mkdirSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { type AddressInfo, createConnection, createServer } from "node:net";
 import { join } from "node:path";
 import type { Subprocess } from "bun";
@@ -59,12 +70,12 @@ async function execChecked(cmd: readonly string[], cwd: string, env?: Record<str
   if (code !== 0) throw new Error(`world-seed failed (${cmd.join(" ")}): ${stderr}`);
 }
 
-function targetEnv(worldDir: string, fault: string | null): Record<string, string> {
+function targetEnv(worldDir: string, fault: string | null, cacheSubdir = "xdg-cache"): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [k, v] of Object.entries(process.env)) {
     if (v !== undefined) env[k] = v;
   }
-  env["XDG_CACHE_HOME"] = join(worldDir, "xdg-cache");
+  env["XDG_CACHE_HOME"] = join(worldDir, cacheSubdir);
   env["XDG_STATE_HOME"] = join(worldDir, "xdg-state");
   env["DYFFR_QA_WORLD"] = worldDir;
   env["DYFFR_QA_DB"] = join(worldDir, "db");
@@ -102,13 +113,19 @@ async function seedAgedWal(worldDir: string): Promise<void> {
 
 function corruptBins(dir: string): void {
   if (!existsSync(dir)) return;
+  let idx = 0;
   for (const entry of readdirSync(dir, { withFileTypes: true, recursive: true })) {
     if (!entry.isFile() || !entry.name.endsWith(".bin")) continue;
     const full = join(entry.parentPath, entry.name);
     const bytes = new Uint8Array(readFileSync(full));
     if (bytes.length > 8) {
-      bytes[bytes.length - 1] = (bytes[bytes.length - 1] ?? 0) ^ 0xff;
-      writeFileSync(full, bytes, { mode: 0o600 });
+      if (idx % 2 === 0) {
+        bytes[bytes.length - 1] = (bytes[bytes.length - 1] ?? 0) ^ 0xff;
+        writeFileSync(full, bytes, { mode: 0o600 });
+      } else {
+        writeFileSync(full, bytes.slice(0, 10), { mode: 0o600 });
+      }
+      idx++;
     }
   }
 }
@@ -186,8 +203,12 @@ export async function prepareWorld(repoRoot: string, worldDir: string, preset: W
   writeFileSync(join(worldDir, "npm-pack", "overrides.json"), JSON.stringify(overrides, null, 2), "utf8");
 
   if (preset === "aged_wal") await seedAgedWal(worldDir);
+  if (preset === "default") {
+    await execChecked([join(worldDir, "bin", "shop"), "orders"], worldDir, targetEnv(worldDir, null));
+  }
   if (preset === "corrupt_bin") {
     await execChecked([join(worldDir, "bin", "shop"), "orders"], worldDir, targetEnv(worldDir, null));
+    await execChecked([join(worldDir, "bin", "shop"), "orders", "--tier", "vip"], worldDir, targetEnv(worldDir, null));
     corruptBins(join(worldDir, "xdg-cache"));
   }
 
@@ -199,6 +220,7 @@ export async function prepareWorld(repoRoot: string, worldDir: string, preset: W
         canary_secret: canary,
         npm_pack: join(worldDir, "npm-pack"),
         http_urls: [] as string[],
+        sqlite_http_urls: [] as string[],
       },
       null,
       2,
@@ -210,33 +232,40 @@ export async function prepareWorld(repoRoot: string, worldDir: string, preset: W
 export async function startMcpHttpReplicas(worldDir: string, enabled: boolean): Promise<readonly DaemonProc[]> {
   if (!enabled) return [];
   const shopBin = join(worldDir, "bin", "shop");
-  if (!existsSync(shopBin)) return [];
+  const sqliteBin = join(worldDir, "bin", "stateful-sqlite");
+  if (!existsSync(shopBin) && !existsSync(sqliteBin)) return [];
   const logPath = join(worldDir, "mcp-trace.jsonl");
   writeFileSync(logPath, "", "utf8");
 
   const procs: DaemonProc[] = [];
-  const urls: string[] = [];
-  for (let i = 0; i < 2; i++) {
-    const port = await freePort();
-    const outLog = join(worldDir, `mcp-http-${i}.stdout.log`);
-    const errLog = join(worldDir, `mcp-http-${i}.stderr.log`);
-    const outFd = openSync(outLog, "w");
-    const errFd = openSync(errLog, "w");
-    const proc = Bun.spawn([shopBin, "mcp", "--http", "--port", String(port)], {
-      cwd: worldDir,
-      env: { ...targetEnv(worldDir, null), DYFFR_QA_LOG: logPath },
-      stdout: outFd,
-      stderr: errFd,
-    });
-    closeSync(outFd);
-    closeSync(errFd);
-    procs.push(proc);
-    await waitPort(port, proc, errLog);
-    urls.push(`http://127.0.0.1:${port}/mcp`);
-  }
+  const spawnPair = async (binPath: string, prefix: string, cacheSubdir: string): Promise<string[]> => {
+    if (!existsSync(binPath)) return [];
+    const outUrls: string[] = [];
+    for (let i = 0; i < 2; i++) {
+      const port = await freePort();
+      const outLog = join(worldDir, `${prefix}-${i}.stdout.log`);
+      const errLog = join(worldDir, `${prefix}-${i}.stderr.log`);
+      const outFd = openSync(outLog, "w");
+      const errFd = openSync(errLog, "w");
+      const proc = Bun.spawn([binPath, "mcp", "--http", "--port", String(port)], {
+        cwd: worldDir,
+        env: { ...targetEnv(worldDir, null, cacheSubdir), DYFFR_QA_LOG: logPath },
+        stdout: outFd,
+        stderr: errFd,
+      });
+      closeSync(outFd);
+      closeSync(errFd);
+      procs.push(proc);
+      await waitPort(port, proc, errLog);
+      outUrls.push(`http://127.0.0.1:${port}/mcp`);
+    }
+    return outUrls;
+  };
+  const urls = await spawnPair(shopBin, "mcp-http", "xdg-cache");
+  const sqliteUrls = await spawnPair(sqliteBin, "mcp-sqlite-http", "xdg-cache-sqlite");
 
   const epPath = join(worldDir, "endpoints.json");
   const cur = JSON.parse(readFileSync(epPath, "utf8")) as Record<string, unknown>;
-  writeFileSync(epPath, JSON.stringify({ ...cur, http_urls: urls }, null, 2), "utf8");
+  writeFileSync(epPath, JSON.stringify({ ...cur, http_urls: urls, sqlite_http_urls: sqliteUrls }, null, 2), "utf8");
   return procs;
 }

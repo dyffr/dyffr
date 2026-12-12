@@ -7,15 +7,34 @@ const REPO_ROOT = resolve(import.meta.dir, "..");
 const QA_ROOT = resolve(REPO_ROOT, "qa");
 const SHIM_TS = join(QA_ROOT, "bin", "shim.ts");
 const SHIM_CMDS: readonly string[] = ["shop", "stateful-sqlite", "bun", "tsc", "curl"];
+const ALL_PRESETS: readonly WorldPreset[] = ["default", "cold_20", "aged_wal", "corrupt_bin", "wide_schema_65", "stateful_sqlite"];
 
 function argVal(argv: readonly string[], flag: string): string | null {
   const i = argv.indexOf(flag);
   return i >= 0 ? (argv[i + 1] ?? null) : null;
 }
 
-function toPreset(val: string | null): WorldPreset {
-  if (val === "cold_20" || val === "aged_wal" || val === "corrupt_bin" || val === "wide_schema_65" || val === "stateful_sqlite") return val;
-  return "default";
+function parsePresets(val: string | null): readonly WorldPreset[] {
+  if (val === "all") return ALL_PRESETS;
+  if (val === "cold_20" || val === "aged_wal" || val === "corrupt_bin" || val === "wide_schema_65" || val === "stateful_sqlite") {
+    return [val];
+  }
+  return ["default"];
+}
+
+function requiredMinAgents(presets: readonly WorldPreset[]): number {
+  const mapPath = join(QA_ROOT, "qa-map.json");
+  if (!existsSync(mapPath)) return 1;
+  const qaMap = JSON.parse(readFileSync(mapPath, "utf8")) as {
+    missions?: readonly { min_agents?: number; presets?: readonly string[] }[];
+  };
+  let req = 1;
+  for (const m of qaMap.missions ?? []) {
+    if (m.presets === undefined || presets.some((p) => m.presets?.includes(p))) {
+      req = Math.max(req, m.min_agents ?? 1);
+    }
+  }
+  return req;
 }
 
 function copyDirClean(src: string, dest: string, exclude?: string): void {
@@ -105,7 +124,11 @@ async function runAgent(agentCmd: string, sessionDir: string, worldDir: string, 
   } finally {
     clearTimeout(timer);
   }
-  writeFileSync(join(agentDir, "agent.log"), `${stdout}\n${stderr}${timedOut ? `\n[runner: timed out after ${timeoutMs}ms]\n` : ""}`, "utf8");
+  writeFileSync(
+    join(agentDir, "agent.log"),
+    `${stdout}\n${stderr}${timedOut ? `\n[runner: timed out after ${timeoutMs}ms]\n` : ""}`,
+    "utf8",
+  );
   return code;
 }
 
@@ -120,17 +143,8 @@ function quarantineFailure(sessionDir: string, sid: string): void {
   writeFileSync(join(outDir, "merged-trace.jsonl"), `${merged}\n`, "utf8");
 }
 
-async function main(): Promise<number> {
-  const agentCmd = process.env["QA_AGENT_CMD"] ?? "";
-  if (agentCmd.length === 0) {
-    process.stderr.write("runner: QA_AGENT_CMD env var required\n");
-    return 1;
-  }
-  const argv = process.argv.slice(2);
-  const preset = toPreset(argVal(argv, "--preset"));
-  const count = Math.max(1, Number(argVal(argv, "--agents") ?? "4"));
-  const httpMcp = !argv.includes("--no-http") && preset !== "stateful_sqlite";
-  const sid = `${Date.now().toString(36)}-${process.pid}`;
+async function runSinglePreset(preset: WorldPreset, count: number, httpMcp: boolean, agentCmd: string) {
+  const sid = `${Date.now().toString(36)}-${preset}-${process.pid}`;
   const sessionDir = `/tmp/qa-sessions/${sid}`;
   const worldDir = join(sessionDir, "world");
 
@@ -152,10 +166,37 @@ async function main(): Promise<number> {
   if (audit.status === "FAIL") quarantineFailure(sessionDir, sid);
   else rmSync(sessionDir, { recursive: true, force: true });
 
-  process.stdout.write(
-    `${JSON.stringify({ sid, preset, status: audit.status, violations: audit.violations.length, findings: audit.findings })}\n`,
-  );
-  return audit.status === "FAIL" ? 1 : 0;
+  return {
+    sid,
+    preset,
+    status: audit.status,
+    violations: audit.violations.length,
+    violation_details: audit.violations,
+    findings: audit.findings,
+  };
+}
+
+async function main(): Promise<number> {
+  const agentCmd = process.env["QA_AGENT_CMD"] ?? "";
+  if (agentCmd.length === 0) {
+    process.stderr.write("runner: QA_AGENT_CMD env var required\n");
+    return 1;
+  }
+  const argv = process.argv.slice(2);
+  const presets = parsePresets(argVal(argv, "--preset"));
+  const count = Math.max(1, Number(argVal(argv, "--agents") ?? "4"));
+  const minAgents = requiredMinAgents(presets);
+  if (count < minAgents) {
+    process.stderr.write(`runner: --agents ${count} < required min_agents ${minAgents} for preset(s) ${presets.join(",")}\n`);
+    return 1;
+  }
+  const httpMcp = !argv.includes("--no-http");
+
+  const results = [];
+  for (const preset of presets) results.push(await runSinglePreset(preset, count, httpMcp, agentCmd));
+  const failed = results.some((r) => r.status === "FAIL");
+  process.stdout.write(`${JSON.stringify(presets.length === 1 ? results[0] : { status: failed ? "FAIL" : "PASS", results })}\n`);
+  return failed ? 1 : 0;
 }
 
 process.exit(await main());
