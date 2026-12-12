@@ -53,3 +53,57 @@ exit 0 = reproduced), 4 missions held clean.**
   the `tarball-consumer-abuse` mission.
 - Secondary (unfiled): `updateOrder` without `--if-state` succeeds unconditionally; intent
   records use magic `DYFI` vs spec's `DYFR`; `_sync.budget > 2^53` accepted; JSON-RPC `jsonrpc:"1.0"` not validated.
+
+---
+
+# SDK-Focused Blackbox QA Sweep — 2026-12-12 (3 parallel agents, npm-pack/SDK surfaces)
+
+3 autonomous blackbox QA agents ran in parallel against isolated `default`-preset worlds
+(shop CLI + 2× shop MCP HTTP replicas each, `@dyffr/*` dist tarballs in `npm-pack/`), covering
+the previously-untouched SDK-facing missions: `tarball-consumer-abuse`,
+`e2e-distributed-store-failover`, and a dedicated SDK-consumer pipeline sweep against the
+live world. All findings below have a verified standalone `repro.sh` (exit 0 = reproduced).
+
+**Result: 10 new verified findings (1 critical, 4 major/high, 5 minor/low), 2 prior
+suspicions confirmed and filed.**
+
+## Findings by mission
+
+| Mission | Finding | Severity |
+|---|---|---|
+| tarball-consumer-abuse | [tb-empty-dist-bundles](tb-empty-dist-bundles/) — **all 12 packed `@dyffr/*` tarballs ship an empty `dist/index.js` export shell**; every non-bun ESM consumer crashes; supersedes the earlier merkle-only suspicion (root cause = whole bundle, not a missing `merkle.core.js`) | critical |
+| tarball-consumer-abuse | [tb-have-mismatch-no-selfheal](tb-have-mismatch-no-selfheal/) — `--have <root>:<count>` mismatch never forces Snapshot self-heal (CLI + both HTTP replicas answer `=`; SDK-computed correct root accepted, so hasher parity holds — the heal branch is inert) | major |
+| tarball-consumer-abuse | [tb-dts-node16-resolution](tb-dts-node16-resolution/) — all shipped `dist/*.d.ts` use extensionless relative imports → TS2307 storm under `moduleResolution: node16/nodenext` for all 12 packages (bundler resolution clean) | major |
+| tarball-consumer-abuse | [tb-memorybaselinering-doc-api-mismatch](tb-memorybaselinering-doc-api-mismatch/) — docs document `new MemoryBaselineRing()` from `@dyffr/codec`; tarball exports only `createMemoryBaselineRing` factory | minor |
+| tarball-consumer-abuse | [tb-fields-null-typeerror](tb-fields-null-typeerror/) — `codec.canTryUnchanged`/`tryFrameUnchanged` crash with raw `TypeError` on JS-idiomatic `view.fields: null` (not typed `CodecError`) | minor |
+| e2e-distributed-store-failover | [df-mcp-uncaught-driver-store-500](df-mcp-uncaught-driver-store-500/) — store/driver exceptions on MCP HTTP escape as raw HTTP 500 + ~67 KB Bun HTML error page (no JSON-RPC envelope, no `_meta.outcome:"ERROR"`), bypassing the Outcome Lattice (§5.2); reproduced across 3 exception sources (fetch, run, store-redis/s3 adapters) | high |
+| sdk-consumer-pipeline-abuse | [sp-mcp-opid-replay-no-guard](sp-mcp-opid-replay-no-guard/) — MCP HTTP/SDK mutate path replays a committed `op_id` with **different arguments** as cached success (`isError:false`, backend untouched); the CLI's `OP_ID_CONFLICT` guard is absent cross-transport | high |
+| sdk-consumer-pipeline-abuse | [sp-mcp-jsonrpc-version-unvalidated](sp-mcp-jsonrpc-version-unvalidated/) — `jsonrpc:"1.0"` `tools/call` executed, answered with 2.0 success envelope (no `-32600`) — confirms the prior unfiled suspicion | low |
+| sdk-consumer-pipeline-abuse | [sp-sync-budget-unsafe-integers](sp-sync-budget-unsafe-integers/) — `_sync.budget` accepts `2^60` and `1e308` (only negatives rejected), contradicting its declared `integer` schema — confirms the prior unfiled suspicion | low |
+| harness (orchestrator) | [hb-sqlite-mcp-http-silent-noop](hb-sqlite-mcp-http-silent-noop/) — `stateful-sqlite mcp --http --port N` never binds HTTP (stdio-only server); compiled binary exits 0 silently on stdin EOF → `startMcpHttpReplicas` flake, `sqlite_http_urls` unpopulatable as shipped | major |
+
+## Cross-cutting corroboration (this sweep)
+- `occ-cas-lost-update` + `mcp-http-replica-desync` (prior sweep) reproduced independently on
+  the distributed-store path: stale-minted HTTP token accepted, pod view frozen, committed
+  write clobbered — the hole survives backend substitution (redis/s3 composite store).
+- `have-self-heal-cas-shortcut` (prior sweep) corroborated on cross-pod MCP: header-only delta
+  returned instead of Snapshot self-heal when since-token state is current.
+- Zero progress heartbeats on gate polling (prior `mcp-gate-progress-heartbeats-missing`)
+  **no longer reproduces on HTTP/SSE**: SDK `onProgress` and SSE heartbeats observed — appears fixed.
+
+## Held clean (SDK sweep, per done-notes)
+- **0-I/O import contract** — contracts/viewsig/codec/merkle: zero node-builtin resolutions at import (loader-sentinel check with positive control).
+- **CBOR abuse battery** — `-0.0`→`0`, NaN/±Inf typed-rejected, NFC/NFD key collisions fail closed, deterministic key order, 2^53–2^64 edges, 5000-deep nesting, empty/control/emoji keys all roundtrip identity.
+- **SDK↔server hash parity** — `codec.hashState` over live entities reproduces the server State prefix exactly; ViewSig bitset inversion matches; token escaping roundtrips.
+- **OCC/WAL core paths** — stale `if_state` → typed CAS_CONFLICT (no fabricated success on the SDK `run()` path); duplicate `op_id` replay returns cached frame without duplicate mutation; `drop_after_commit` → `AMBIGUOUS_COMMIT` + exit 6 `?! <op_id>` semantics; cross-pod replay on pod B → COMMITTED cached frame, no dup; `MISSING_OP_ID` typed.
+- **Distributed store failover** — cross-pod delta propagation both directions (incl. 8-char prefix resolution), `=:v<N>` volatile CAS rotation, exactly-one-commit-per-round under 3× concurrent same-token races, post-commit store failure → fail-safe AMBIGUOUS_COMMIT, `--repair` subtree OK, disjoint-XDG pods verified (zero files written to XDG dirs).
+- **Gate via SDK** — FUEL_EXHAUSTED, INVALID_CEL, WAITER_LIMIT_EXCEEDED (>8), GATE_TIMEOUT + latest frame, plan semantics all typed and ordered correctly.
+- **Token tampering** — INVALID_TOKEN / SCOPE_MISMATCH / UNKNOWN_FIELDS_DIGEST fail closed.
+
+## Unfiled suspicions (notes.txt level)
+- store-redis pods may wedge permanently after `-ERR` bursts IF the fault injector also errors
+  the RESP `HELLO` handshake; unrealistic injection, Bun.redis recovers otherwise.
+- `@dyffr/store`/`sdk`/`gate` sources import `bun:` builtins — even with fixed dist bundles,
+  Node consumers can never run them; the `"default"` export condition is unsatisfiable for
+  these packages regardless of the empty-bundle fix.
+- Session `docs/` copies were missing in the prepared worlds (agents fell back to repo docs).
