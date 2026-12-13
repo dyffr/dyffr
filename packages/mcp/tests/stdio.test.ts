@@ -1,5 +1,7 @@
 import { describe, expect, test } from "bun:test";
+import { join } from "node:path";
 import { createShopApp } from "../../../examples/shop/src/shop.wire";
+import { withTempDir } from "../../../scripts/test-invariants";
 import { createMcpClientProxy, serveMcpHttp } from "../src/index";
 import type { McpToolCallResult } from "../src/index";
 
@@ -136,5 +138,75 @@ describe("@dyffr/mcp stdio transport", () => {
     } finally {
       await handle.stop();
     }
+  });
+
+  test("[MCP-006] gate polling emits notifications/progress on both stdio and HTTP SSE", async () => {
+    await withTempDir(async (dir) => {
+      const storeOpts = { cacheDir: join(dir, "cache"), stateDir: join(dir, "state") };
+      const script = `
+        import { createShopApp } from "${import.meta.dir}/../../../examples/shop/src/shop.wire";
+        import { serveMcpStdio } from "${import.meta.dir}/../src/index";
+        await serveMcpStdio(createShopApp(${JSON.stringify(storeOpts)}), {});
+      `;
+      const proc = Bun.spawn(["bun", "-e", script], { stdout: "pipe", stdin: "pipe", stderr: "pipe" });
+      const reader = proc.stdout.getReader();
+      const send = (msg: object): void => {
+        void proc.stdin.write(`${JSON.stringify(msg)}\n`);
+        void proc.stdin.flush();
+      };
+      const stdioLines: string[] = [];
+      const timer = setTimeout(() => proc.kill(), 8000);
+      try {
+        send({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} });
+        send({ jsonrpc: "2.0", method: "notifications/initialized" });
+        send({
+          jsonrpc: "2.0",
+          id: 2,
+          method: "tools/call",
+          params: {
+            name: "updateOrder",
+            arguments: { id: "ord-002", status: "shipped", _sync: { until: "etaMin <= 0", timeout: "1s", op_id: "hb-stdio" } },
+            _meta: { progressToken: "qa-hb-1" },
+          },
+        });
+        while (true) {
+          const chunk = await reader.read();
+          if (chunk.done) break;
+          for (const line of new TextDecoder().decode(chunk.value).split("\n")) {
+            if (line.trim().length > 0) stdioLines.push(line);
+          }
+          if (stdioLines.some((l) => l.includes('"id":2'))) break;
+        }
+      } finally {
+        clearTimeout(timer);
+        proc.kill();
+        await proc.exited;
+      }
+      expect(stdioLines.some((l) => l.includes("notifications/progress") && l.includes("qa-hb-1"))).toBe(true);
+
+      const handle = await serveMcpHttp(createShopApp(storeOpts), { port: 0 });
+      try {
+        const res = await fetch(handle.url, {
+          method: "POST",
+          headers: { "content-type": "application/json", accept: "text/event-stream" },
+          body: JSON.stringify({
+            jsonrpc: "2.0",
+            id: 3,
+            method: "tools/call",
+            params: {
+              name: "updateOrder",
+              arguments: { id: "ord-002", status: "shipped", _sync: { until: "etaMin <= 0", timeout: "1s", op_id: "hb-http" } },
+              _meta: { progressToken: "qa-hb-2" },
+            },
+          }),
+        });
+        const sse = await res.text();
+        expect(sse).toContain("notifications/progress");
+        expect(sse).toContain("qa-hb-2");
+        expect(sse).toContain("GATE_TIMEOUT");
+      } finally {
+        await handle.stop();
+      }
+    });
   });
 });

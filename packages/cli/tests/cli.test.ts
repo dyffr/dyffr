@@ -249,4 +249,93 @@ describe("CLI-TRANSPORT-AND-TTY", () => {
       expect(sqliteMut.stdout).toContain("done");
     });
   });
+
+  it("[CLI-004] unopened --progress-fd >= 3 and unsafe integer --budget emit structured JSON errors", async () => {
+    await withTempDir(async (tmp) => {
+      const runnerPath = join(tmp, "runner.ts");
+      const dbPath = join(tmp, "cli-ebadf.sqlite");
+      writeCliRunnerScript(runnerPath, dbPath);
+      const ebadf = await spawnCliWithOptions(
+        ["bun", "run", runnerPath, "fail", "--mode", "RESOLVED", "--until", "etaMin <= 15", "--progress-fd", "99"],
+        { timeoutMs: 5000 },
+      );
+      expect(ebadf.exitCode).toBe(1);
+      expect(ebadf.stdout.trim()).toBe("");
+      expect(ebadf.stderr).not.toContain("writeProgressHeartbeatCore");
+      const firstLine = ebadf.stderr.trim().split("\n")[0] ?? "";
+      let structuredError = false;
+      try {
+        const parsedErr = JSON.parse(firstLine) as Record<string, unknown>;
+        structuredError = typeof parsedErr["code"] === "string" && typeof parsedErr["trace_id"] === "string";
+      } catch {
+        structuredError = false;
+      }
+      expect(structuredError).toBe(true);
+
+      for (const badBudget of ["1152921504606847000", "1e308"] as const) {
+        const bad = await spawnCliWithOptions(["bun", "run", runnerPath, "orders", "--budget", badBudget], { timeoutMs: 5000 });
+        expect(bad.exitCode).toBe(1);
+        expect(bad.stdout.trim()).toBe("");
+        assertErrorPayload(bad.stderr, "INVALID_FLAG");
+      }
+    });
+  });
+
+  it("[E2E-SQLITE-002] [E2E-SQLITE-003] stateful-sqlite persists txRev across CLI restarts and binds mcp --http despite stdin EOF", async () => {
+    await withTempDir(async (tmp) => {
+      const sqliteEntry = join(import.meta.dir, "../../../examples/stateful-sqlite/src/index.ts");
+      const env = { HOME: tmp, XDG_CACHE_HOME: join(tmp, "cache"), XDG_STATE_HOME: join(tmp, "state") };
+
+      const p1 = await spawnCliWithOptions(["bun", "run", sqliteEntry, "tasks"], { env, timeoutMs: 5000 });
+      expect(p1.exitCode).toBe(0);
+      const tok1 = (p1.stdout.trim().split("\n")[0] ?? "").slice(1);
+
+      const p2 = await spawnCliWithOptions(["bun", "run", sqliteEntry, "completeTask", "--id", "task-1", "--if-state", tok1], {
+        env,
+        timeoutMs: 5000,
+      });
+      expect(p2.exitCode).toBe(0);
+
+      const p3 = await spawnCliWithOptions(["bun", "run", sqliteEntry, "tasks"], { env, timeoutMs: 5000 });
+      expect(p3.exitCode).toBe(0);
+      expect(p3.stdout).toContain('task-1 state="done"');
+
+      const p4 = await spawnCliWithOptions(["bun", "run", sqliteEntry, "completeTask", "--id", "task-2", "--if-state", tok1], {
+        env,
+        timeoutMs: 5000,
+      });
+      expect(p4.exitCode).toBe(4);
+      assertErrorPayload(p4.stderr, "CAS_CONFLICT");
+
+      const probe = Bun.serve({ port: 0, fetch: () => new Response() });
+      const port = probe.port;
+      await probe.stop(true);
+      const proc = Bun.spawn(["bun", "run", sqliteEntry, "mcp", "--http", "--port", String(port)], {
+        env: { ...process.env, ...env },
+        stdin: "ignore",
+        stdout: "pipe",
+        stderr: "pipe",
+      });
+      try {
+        let ok = false;
+        const deadline = Date.now() + 3000;
+        while (Date.now() < deadline && !ok) {
+          try {
+            const res = await fetch(`http://127.0.0.1:${String(port)}/mcp`, {
+              method: "POST",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }),
+            });
+            ok = res.status === 200;
+          } catch {
+            await Bun.sleep(50);
+          }
+        }
+        expect(ok).toBe(true);
+      } finally {
+        proc.kill();
+        await proc.exited;
+      }
+    });
+  });
 });

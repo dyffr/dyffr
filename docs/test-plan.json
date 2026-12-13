@@ -2,7 +2,7 @@
   "plan": "dyffr-v1-full-coverage-test-plan",
   "protocol_version": 1,
   "total_suites": 18,
-  "total_cases": 65,
+  "total_cases": 87,
   "suites": [
     {
       "suite_id": "DAG-AND-BUILD-GATES",
@@ -66,6 +66,51 @@
             "Every case in docs/test-plan.json maps to an active [CASE-ID] test in codebase with zero skipped/unregistered tests",
             "All static gates exit 0; leak detector trips on intentional test pollution in harness self-test"
           ]
+        },
+        {
+          "id": "DAG-005",
+          "area": "tarball-esm-dist-import",
+          "title": "Packed @dyffr/* tarballs define non-empty runtime exports via 'default' under Node ESM",
+          "type": "e2e",
+          "target": "scripts/build-packages.ts, packages/*/package.json",
+          "preconditions": ["All 12 @dyffr/* workspace tarballs packed and installed into an isolated consumer dir"],
+          "steps": [
+            "Run Node ESM (not Bun, bypassing the 'bun' export condition) dynamic import('@dyffr/<pkg>') across all 12 packages",
+            "Inspect dist/index.js for full bundled definitions (never an empty re-export shell); verify every non-Bun-builtin package resolves its exported runtime values under Node"
+          ],
+          "expected": [
+            "Zero packages fail with SyntaxError ('Export ... is not defined in module')",
+            "Documented Node-consumable packages import cleanly under Node ESM"
+          ]
+        },
+        {
+          "id": "DAG-006",
+          "area": "tarball-dts-node16-nodenext",
+          "title": "Packed @dyffr/* .d.ts files resolve cleanly under TypeScript moduleResolution node16 and nodenext",
+          "type": "static",
+          "target": "scripts/build-packages.ts, packages/*/package.json",
+          "preconditions": ["All 12 packed @dyffr/* tarballs installed in consumer node_modules"],
+          "steps": [
+            "Typecheck a consumer file importing public APIs from @dyffr/* with { module: 'node16', moduleResolution: 'node16', strict: true, skipLibCheck: false }",
+            "Repeat with moduleResolution 'nodenext'"
+          ],
+          "expected": [
+            "All relative specifiers inside dist/**/*.d.ts carry explicit .js extensions",
+            "Zero TS2307 module resolution errors across all 12 packages"
+          ]
+        },
+        {
+          "id": "DAG-007",
+          "area": "public-api-doc-parity",
+          "title": "Documented @dyffr/codec MemoryBaselineRing class export matches runtime API",
+          "type": "unit",
+          "target": "packages/codec/src/cache/ring.core.ts",
+          "preconditions": ["Installed @dyffr/codec package"],
+          "steps": [
+            "Import { MemoryBaselineRing, createMemoryBaselineRing } from '@dyffr/codec'",
+            "Instantiate new MemoryBaselineRing({ maxEntriesPerScope: 8 }) and compare behavior against createMemoryBaselineRing"
+          ],
+          "expected": ["MemoryBaselineRing is exported as a constructible runtime class/constructor, not type-only undefined"]
         }
       ]
     },
@@ -437,6 +482,40 @@
             "Priority shift putting target outside bounds throws HIDDEN_TARGET",
             "Valid CAS + present in-bounds keys passes write guard"
           ]
+        },
+        {
+          "id": "VSIG-012",
+          "area": "bare-delta-scope-isolation",
+          "title": "Stripping <Scope>/ prefix cannot launder tokens across filter scopes or authenticated principals",
+          "type": "integration",
+          "target": "packages/viewsig/src/occ.core.ts, packages/sdk/src/mutate-guards.core.ts, examples/shop",
+          "preconditions": ["Orders dataset containing vip and std tier items; MCP HTTP server reading x-staff-id/x-warehouse-role"],
+          "steps": [
+            "Read filtered scope (--tier vip, excluding std entity ord-002), strip '<Scope>/' prefix from token, pass as --if-state to unfiltered updateOrder on ord-002 (both warm cache and cold cache miss)",
+            "Read as principal P1 (x-staff-id: staff-temp-1, role: fulfillment), strip '<Scope>/' prefix, submit MCP updateOrder as principal P2 (x-staff-id: staff-temp-2, role: manager)"
+          ],
+          "expected": [
+            "Both filter-laundered and cross-principal bare tokens reject with SCOPE_MISMATCH / CONFLICT (Exit 4)",
+            "Zero mutations persist in backend store"
+          ]
+        },
+        {
+          "id": "VSIG-013",
+          "area": "viewsig-trailer-integrity-guard",
+          "title": "Forged or stripped ViewSig trailers cannot bypass HIDDEN_TARGET or FIELD_MASKED guards",
+          "type": "integration",
+          "target": "packages/viewsig/src/occ.core.ts, packages/sdk/src/mutate-guards.core.ts, examples/shop",
+          "preconditions": ["Caller receives only masked/windowed read token Scope/State:CAS~fgAA,cord-002"],
+          "steps": [
+            "On warm cache hit, mutate out-of-window real key spam-16 using forged trailer ~fwAA,cspam-16",
+            "On cold cache miss (empty XDG cache), repeat mutation with forged trailer ~fwAA,cspam-16",
+            "Mutate masked field (items / add-sku) using forged wider bitset ~fkAA",
+            "Mutate out-of-window masked target using bare Scope/State:CAS with ViewSig trailer stripped"
+          ],
+          "expected": [
+            "All four forgery/stripping attempts fail closed with CONFLICT (Exit 4: HIDDEN_TARGET / FIELD_MASKED / CAS_CONFLICT)",
+            "Mutating write never executes; backend state remains untouched"
+          ]
         }
       ]
     },
@@ -669,6 +748,82 @@
             "Plan emits '? plan precond=<ok|stale|unverified> cas=<CAS|none>' with token: null and zero cache write",
             "JSON matches discriminated contract: snapshot has entities, delta/plan have ops, boundary carries {shown, total, has_more?, after}"
           ]
+        },
+        {
+          "id": "CODEC-013",
+          "area": "view-fields-runtime-validation",
+          "title": "@dyffr/codec rejects null/non-array view.fields with typed CodecError instead of raw TypeError",
+          "type": "unit",
+          "target": "packages/codec/src/frame/framer.core.ts",
+          "preconditions": [],
+          "steps": [
+            "Invoke codec.canTryUnchanged, codec.tryFrameUnchanged, and codec.frame with view: { fields: null as never }",
+            "Invoke with non-array runtime value (e.g. fields: 'status' as never)"
+          ],
+          "expected": ["Throws typed CodecError (or DyffrDomainError); never throws raw TypeError ('null is not an object')"]
+        },
+        {
+          "id": "CODEC-014",
+          "area": "windowed-unchanged-cas-rotation",
+          "title": "Windowed unchanged slice with rotated backend CAS emits exact =:<NewCAS> without hop increment or false displacement",
+          "type": "integration",
+          "target": "packages/codec/src/frame/{framer,slicer}.core.ts, packages/sdk/src/query-pipeline.core.ts, examples/shop",
+          "preconditions": ["Truncated baseline read (--budget 75, e.g. ord-001 + ord-002) at CAS v1"],
+          "steps": [
+            "Test with non-volatile fields (--fields status,ship,items --budget 75) and with volatile fields (--fields status,ship,items,etaMin --budget 75)",
+            "Bump backend CAS v1 -> v2 via off-window no-op or unrendered volatile tick (State and rendered slice unchanged)",
+            "Poll --since with prior token under same --fields and --budget 75"
+          ],
+          "expected": [
+            "Emits exact 2-token '=:v2' on both CLI and MCP HTTP",
+            "Never swallows CAS rotation as bare '=' and never increments Hop (no '@State:v2~...,h1') or emits spurious '< N'"
+          ]
+        },
+        {
+          "id": "CODEC-015",
+          "area": "window-reveal-and-displacement-exactness",
+          "title": "Window entrants emit '>' reveal lines and '< N' matches exact displaced count (absent when 0)",
+          "type": "integration",
+          "target": "packages/codec/src/frame/{delta,slicer}.core.ts, examples/shop",
+          "preconditions": ["Truncated window {ord-001, ord-002} at cut cord-002 (--budget 75)"],
+          "steps": [
+            "Insert/promote entity ord-001z (vip) into window position 2, displacing exactly ord-002, bump CAS, and poll --since",
+            "Poll --since repeatedly with 0 changes across 4-, 5-, 7-, and 10-entity datasets"
+          ],
+          "expected": [
+            "Entrant emits '^> ord-001z ...' (never snapshot '^+ ord-001z ...')",
+            "Displacement line emits exact '< 1'",
+            "Unchanged polls across all dataset sizes emit zero '< N' displacement lines"
+          ]
+        },
+        {
+          "id": "CODEC-016",
+          "area": "e2e-bulk-tombstone-collapse",
+          "title": "Full pipeline and shop CLI collapse >=16 prefix deletions with zero survivors to '- <prefix>* (N)'",
+          "type": "integration",
+          "target": "packages/codec/src/codec/diff.core.ts, packages/codec/src/frame/framer.core.ts, examples/shop",
+          "preconditions": ["Unwindowed baseline of 20 entities (ord-001..004 + spam-01..16)"],
+          "steps": [
+            "Delete all 16 spam-* entities upstream (zero spam-* survivors) and bump backend CAS",
+            "Poll --since with prior unwindowed token"
+          ],
+          "expected": ["Delta emits '- spam-* (16)' and does NOT trigger 0.7x Snapshot promotion or re-emit surviving ord-* entities"]
+        },
+        {
+          "id": "CODEC-017",
+          "area": "windowed-upstream-bypass-freshness",
+          "title": "Direct upstream entity edits invalidate windowed --since polls and rotate State on off-window deletes",
+          "type": "integration",
+          "target": "packages/sdk/src/query-pipeline.core.ts, examples/shop",
+          "preconditions": ["Windowed baseline (--budget 75, cut cord-002) stored in shop DB + local cache"],
+          "steps": [
+            "Modify in-window ord-001 status directly in backend store without bumping API rev; poll --since --budget 75",
+            "Reset, delete off-window spam-02 directly + bump rev; poll --since --budget 75"
+          ],
+          "expected": [
+            "Windowed --since does not blindly short-circuit to '='; emits rotated State header and '~ ord-001 /status:' transition",
+            "Off-window delete rotates State digest in delta header (never echoes stale since-State) with zero spurious '< N'"
+          ]
         }
       ]
     },
@@ -721,6 +876,38 @@
             "Emits full <Scope>/<State>:<CAS> header followed only by matching 'ord-001' subtree entities",
             "Does not mutate backend or intent WAL",
             "Does not set full-slice attestation anchor so stale caller slice still triggers Snapshot on --have mismatch"
+          ]
+        },
+        {
+          "id": "MERKLE-004",
+          "area": "have-mismatch-no-cas-shortcut",
+          "title": "--have mismatch forces Snapshot self-heal even when backend CAS is unchanged across CLI, SDK, and MCP",
+          "type": "integration",
+          "target": "packages/sdk/src/query-pipeline.core.ts, packages/merkle/src/merkle.core.ts, examples/shop",
+          "preconditions": ["Cached baseline at CAS v1 with matching Merkle attestation (R_valid:C_valid)"],
+          "steps": [
+            "With zero backend CAS changes, poll --since T0 with --have dead0000:0 (wiped), --have deadbeef:<C_valid> (wrong root), --have <R_valid>:<C_valid-1> (wrong count), and valid --have <R_valid>:<C_valid>",
+            "Verify across shop CLI and MCP HTTP _sync.have"
+          ],
+          "expected": [
+            "Valid attestation emits '='",
+            "Every mismatched root or count bypasses NotModified/unchanged short-circuits and emits full Snapshot (<Scope>/<State>:<CAS> + all '+' lines)"
+          ]
+        },
+        {
+          "id": "MERKLE-005",
+          "area": "repair-no-full-slice-anchor",
+          "title": "--repair output token never acts as a full-slice --since baseline anchor",
+          "type": "integration",
+          "target": "packages/sdk/src/query-pipeline.core.ts, packages/merkle/src/merkle.core.ts, examples/shop",
+          "preconditions": ["Cold empty cache; 4 entities ord-001..004 in store"],
+          "steps": [
+            "Run --repair ord-001 --fields status (caller receives only ord-001 and repair token T_rep)",
+            "Pass T_rep to subsequent --since T_rep --fields status (without --have, and with --have reflecting 1 entity)"
+          ],
+          "expected": [
+            "Engine never returns '=' or header-only in-sync delta omitting ord-002..004",
+            "Degrades to Snapshot or transmits all un-repaired entities (ord-002..004)"
           ]
         }
       ]
@@ -808,6 +995,23 @@
           "expected": [
             "secret.key created once with 32 random bytes and 0600 permissions; reused across restarts",
             "KMS key overrides local file without writing secret.key"
+          ]
+        },
+        {
+          "id": "STORE-006",
+          "area": "intent-store-verify-on-read-isolation",
+          "title": "Intent WAL verifies embedded opId, ProtocolVer=1, and integrity on read instead of matching filename only",
+          "type": "integration",
+          "target": "packages/store/src/{fs,intent}.core.ts, packages/wal/src/wal.core.ts, examples/shop",
+          "preconditions": ["Valid COMMITTED DYFI record op-seed.bin present under intents/1/<Scope>/"],
+          "steps": [
+            "Copy op-seed.bin to op-forged.bin and invoke mutation with --op-id op-forged matching expectedCas",
+            "Copy a record with header bytes [4..5] = 0x0002 (ProtocolVer 2) into intents/1/<Scope>/op-foreign.bin and invoke --op-id op-foreign",
+            "Write 200 random bytes into intents/1/<Scope>/op-garbage.bin and invoke --op-id op-garbage"
+          ],
+          "expected": [
+            "Forged opId mismatch is purged/ignored and never replays op-seed's cached result (Exit 0 replay forbidden)",
+            "Foreign ProtocolVer and corrupt bytes in intents/1/ purge/ignore safely and allow fresh execution rather than sticky Exit 6 AMBIGUOUS_COMMIT"
           ]
         }
       ]
@@ -902,6 +1106,38 @@
           "expected": [
             "Distinct --op-id race: exactly 1 process commits (Exit 0); 15 fail cleanly with CAS_CONFLICT (Exit 4) + divergence frame",
             "Identical --op-id race: backend mutation fires at most once; zero store corruption"
+          ]
+        },
+        {
+          "id": "WAL-004",
+          "area": "opid-intent-fingerprint-mismatch",
+          "title": "Duplicate op-id with mismatched CAS, target key, or mutation arguments fails with OP_ID_CONFLICT across CLI, SDK, and MCP",
+          "type": "integration",
+          "target": "packages/wal/src/wal.core.ts, packages/sdk/src/mutate-execute.core.ts, packages/mcp/src/rpc.core.ts, examples/shop",
+          "preconditions": ["shop CLI, TransportApp.invoke (SDK), and shop MCP HTTP running against shared store"],
+          "steps": [
+            "Commit op-id 'op-x' with target ord-002, status='packed', valid if_state",
+            "Replay 'op-x' on CLI, SDK, and MCP HTTP with: (a) different/omitted if_state, (b) identical if_state + different target id ord-003, (c) identical if_state + different args status='canceled'"
+          ],
+          "expected": [
+            "All three mismatch variants fail closed with OP_ID_CONFLICT (CLI Exit 1 / MCP isError: true) across CLI, SDK, and MCP",
+            "Never replays cached COMMITTED frame as success (Exit 0 / isError: false); backend untouched"
+          ]
+        },
+        {
+          "id": "WAL-005",
+          "area": "cross-process-and-cross-surface-occ-race",
+          "title": "Concurrent CLI writers and cross-surface CLI/MCP writers enforce linearizable CAS exclusion",
+          "type": "concurrency",
+          "target": "packages/sdk/src/mutate-guards.core.ts, examples/shop",
+          "preconditions": ["shop CLI binary and shop MCP HTTP server sharing the same backend world DB"],
+          "steps": [
+            "Spawn two concurrent shop updateOrder CLI processes carrying identical --if-state and distinct --op-id",
+            "Mint MCP HTTP token T_http, commit a CLI mutation advancing backend state/CAS, then submit MCP HTTP updateOrder with _sync.if_state=T_http"
+          ],
+          "expected": [
+            "Concurrent CLI race: strictly 1 process exits 0; the loser exits 4 (CAS_CONFLICT) with zero fabricated success frame",
+            "Cross-surface race: stale pre-CLI HTTP token is rejected with _meta.outcome='CONFLICT'; CLI commit is never clobbered"
           ]
         }
       ]
@@ -1087,6 +1323,22 @@
             "Every disabled-axis flag fails at CLI validation (Exit 1) before app.invoke is called",
             "Standalone compiled binaries pass query + mutation flows with zero workspace node_modules reliance"
           ]
+        },
+        {
+          "id": "CLI-004",
+          "area": "progress-fd-and-budget-validation",
+          "title": "Unopened --progress-fd >= 3 and unsafe --budget integers emit structured JSON errors without raw stack dumps",
+          "type": "e2e",
+          "target": "packages/cli/src/{channel,flags}.core.ts, examples/shop",
+          "preconditions": ["Compiled shop CLI binary"],
+          "steps": [
+            "Invoke shop updateOrder --until 'etaMin <= 0' --timeout 2s --progress-fd 99 (where FD 99 is closed)",
+            "Invoke shop orders --budget 1152921504606847000 and --budget 1e308"
+          ],
+          "expected": [
+            "Unopened --progress-fd 99 exits 1 with empty stdout and valid single-object structured JSON error on stderr (no EBADF crash dump or Bun paths)",
+            "Non-safe-integer budgets (> Number.MAX_SAFE_INTEGER) reject with INVALID_FLAG JSON on stderr"
+          ]
         }
       ]
     },
@@ -1148,6 +1400,71 @@
             "Normal turn uses Delta seamlessly with auto-injected _sync.have",
             "Post-wipe call receives Snapshot self-heal automatically and rebuilds proxy local entity map"
           ]
+        },
+        {
+          "id": "MCP-004",
+          "area": "mcp-http-and-stdio-envelope-validation",
+          "title": "MCP rejects non-'2.0' jsonrpc versions (-32600) and unsafe/non-safe-integer _sync.budget values",
+          "type": "e2e",
+          "target": "packages/mcp/src/{rpc,schema,http,stdio}.core.ts",
+          "preconditions": ["Live shop MCP HTTP and stdio servers"],
+          "steps": [
+            "POST tools/call with jsonrpc: '1.0' (and invalid version strings)",
+            "POST tools/call with _sync.budget set to 1152921504606847000 (>2^53), 1e308, 0, -5, and 1.5"
+          ],
+          "expected": [
+            "Foreign jsonrpc version returns JSON-RPC error -32600 (Invalid Request) without invoking tool handlers",
+            "Non-positive or > Number.MAX_SAFE_INTEGER _sync.budget values return isError: true INVALID_SYNC_ARG"
+          ]
+        },
+        {
+          "id": "MCP-005",
+          "area": "mcp-uncaught-driver-store-error-lattice",
+          "title": "serveMcp catches driver and BaselineStore/IntentStore exceptions into JSON-RPC ERROR outcomes instead of HTTP 500 HTML",
+          "type": "integration",
+          "target": "packages/mcp/src/{http,rpc}.core.ts, packages/sdk/src/pipeline.wire.ts, packages/store-redis/src/redis.core.ts, packages/store-s3/src/s3.core.ts",
+          "preconditions": ["serveMcp HTTP server wired to controllable fault-injecting driver and Redis/S3 stores"],
+          "steps": [
+            "Trigger uncaught exception from driver.fetch (e.g. backend 503)",
+            "Trigger uncaught exception from driver.run / reconcile",
+            "Trigger uncaught RedisError from @dyffr/store-redis and ConnectionRefused from @dyffr/store-s3 during tools/call"
+          ],
+          "expected": [
+            "All four fault paths return valid JSON-RPC 2.0 responses (HTTP 200, zero HTML error pages)",
+            "Payload sets result.isError=true, result._meta.outcome='ERROR', structured JSON error (code, retryable, trace_id), and zero token"
+          ]
+        },
+        {
+          "id": "MCP-006",
+          "area": "mcp-gate-progress-notifications-live",
+          "title": "Gated MCP tools/call emits notifications/progress bound to _meta.progressToken on both stdio and HTTP SSE",
+          "type": "e2e",
+          "target": "packages/mcp/src/{stdio,http,rpc}.core.ts, examples/shop",
+          "preconditions": ["Live shop MCP stdio process and shop MCP HTTP endpoint"],
+          "steps": [
+            "Send tools/call updateOrder with _sync: { until: 'etaMin <= 0', timeout: '4s', op_id: 'hb-test' } and _meta: { progressToken: 'qa-hb-1' } over stdio",
+            "Send identical gated request over Streamable HTTP SSE"
+          ],
+          "expected": [
+            "At least one notifications/progress message carrying params.progressToken='qa-hb-1' is emitted on BOTH stdio stdout and HTTP SSE before final GATE_TIMEOUT result"
+          ]
+        },
+        {
+          "id": "MCP-007",
+          "area": "shop-mcp-http-replicas-linearizability",
+          "title": "Independent shop MCP HTTP replicas share authoritative state and CAS without split-brain or lost updates",
+          "type": "e2e",
+          "target": "examples/shop, packages/mcp/src/http.core.ts",
+          "preconditions": ["Two shop MCP HTTP replicas (Pod A and Pod B) sharing backend DB and store (tested with FS and Redis/S3)"],
+          "steps": [
+            "Commit updateOrder ord-004 status='shipped' via Pod B",
+            "Immediately cold-read and --since-read orders via Pod A",
+            "Submit stale pre-commit token mutation on Pod A"
+          ],
+          "expected": [
+            "Pod A immediately observes ord-004 status='shipped' and Pod B's advanced CAS",
+            "Stale mutation on Pod A returns _meta.outcome='CONFLICT' with accurate forward divergence diff (never rewinds Pod B writes)"
+          ]
         }
       ]
     },
@@ -1193,6 +1510,38 @@
             "All framing, '=' fast path, volatile CAS rotation, and ViewSig OCC guards work via MemoryBaselineRing + bun:sqlite",
             "Unsupported flags (--op-id, --until, --have, --repair) fail statically; MCP omits them from _sync schema",
             "Zero .bin files, zero intents/, zero secret.key written to XDG cache/state dirs (HMAC key lives solely inside SQLite meta table)"
+          ]
+        },
+        {
+          "id": "E2E-SQLITE-002",
+          "area": "sqlite-cross-process-durability-occ",
+          "title": "stateful-sqlite persists mutations and advances txRev across CLI and stdio MCP process restarts",
+          "type": "e2e",
+          "target": "examples/stateful-sqlite/src/{index,sqlite.core,sqlite.wire}.ts",
+          "preconditions": ["Isolated temp DB/state paths with zero prior SQLite file"],
+          "steps": [
+            "Process 1 (CLI): completeTask --id task-1 --if-state <seed:v1> -> Exit 0, CAS v2",
+            "Process 2 (fresh CLI) and Process 3 (fresh stdio MCP): read tasks",
+            "Process 4 (fresh CLI): attempt completeTask --id task-2 with stale seed token <seed:v1>"
+          ],
+          "expected": [
+            "Processes 2 and 3 observe task-1 state='done' at CAS v2 (never re-seeded v1 'open'); zero .bin files written",
+            "Process 4 rejects stale v1 token with CAS_CONFLICT (Exit 4)"
+          ]
+        },
+        {
+          "id": "E2E-SQLITE-003",
+          "area": "sqlite-mcp-http-server-contract",
+          "title": "stateful-sqlite mcp --http --port binds Streamable HTTP even with stdin closed at EOF",
+          "type": "e2e",
+          "target": "examples/stateful-sqlite/src/index.ts, packages/mcp/src/http.core.ts",
+          "preconditions": ["Free ephemeral loopback port"],
+          "steps": [
+            "Spawn compiled stateful-sqlite mcp --http --port <port> with stdin redirected from /dev/null",
+            "POST initialize and tools/call to http://127.0.0.1:<port>/mcp"
+          ],
+          "expected": [
+            "Process stays alive (does not exit 0 silently on stdin EOF), binds 127.0.0.1:<port>, and serves JSON-RPC 2.0 MCP HTTP responses"
           ]
         }
       ]

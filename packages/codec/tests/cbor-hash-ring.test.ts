@@ -27,6 +27,7 @@ import {
   assertProperty,
   assertRoundTrip,
 } from "../../../scripts/test-invariants";
+import * as codecExports from "../src/index";
 import {
   bindEntityPolicy,
   computeSchemaHash,
@@ -221,5 +222,16 @@ describe("CODEC-CBOR-AND-HASHING", () => {
     ring.put(PROTOCOL_VERSION, colScope, "dupPre11BBBBBBBBBBBBBB", [{ id: "b" }]);
     expect(ring.get(PROTOCOL_VERSION, colScope, "dupPre11")).toBeNull();
     expect(ring.get(PROTOCOL_VERSION, colScope, "dupPre11AAAAAAAAAAAAAA")).toStrictEqual([{ id: "a" }]);
+  });
+
+  it("[DAG-007] exports constructible MemoryBaselineRing class matching documentation", () => {
+    const RingCtor = (codecExports as Record<string, unknown>)["MemoryBaselineRing"];
+    expect(RingCtor).not.toBeUndefined();
+    const Ctor = RingCtor as new (opts: { readonly maxEntriesPerScope: number }) => ReturnType<typeof createMemoryBaselineRing>;
+    const ring = new Ctor({ maxEntriesPerScope: 4 });
+    const scope = "scopeClass000000000001";
+    const state = "stateClass000000000001";
+    ring.put(PROTOCOL_VERSION, scope, state, [{ id: "ord-1" }]);
+    expect(ring.get(PROTOCOL_VERSION, scope, state)).toStrictEqual([{ id: "ord-1" }]);
   });
 });

@@ -104,6 +104,17 @@ describe("@dyffr/mcp mapping and schema", () => {
     }, "AXIS_VIOLATION");
   });
 
+  test("[MCP-004] rejects unsafe and non-representable _sync.budget integers", async () => {
+    const app = createShopApp();
+    for (const unsafeBudget of [1152921504606847000, Number.MAX_SAFE_INTEGER + 1, 1e308] as const) {
+      await assertDomainErrorCode(() => {
+        extractSyncArgs({ _sync: { budget: unsafeBudget } }, app.capabilities, "query");
+      }, "INVALID_SYNC_ARG");
+    }
+    const safeMax = extractSyncArgs({ _sync: { budget: Number.MAX_SAFE_INTEGER } }, app.capabilities, "query");
+    expect(safeMax.sync.budget).toBe(Number.MAX_SAFE_INTEGER);
+  });
+
   test("[MCP-001] omits capability-gated _sync fields for a zero-polyfill app", () => {
     const echoSpec: TransportCommandSpec = {
       name: "echo",

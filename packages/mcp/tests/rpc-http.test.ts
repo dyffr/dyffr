@@ -225,4 +225,50 @@ describe("@dyffr/mcp rpc core and http transport", () => {
       await handle.stop();
     }
   });
+
+  test("[MCP-004] rejects non-'2.0' jsonrpc versions with -32600 without invoking tool", async () => {
+    let invoked = 0;
+    const handle = await serveMcpHttp(
+      fakeApp(async () => {
+        invoked += 1;
+        return okResult;
+      }),
+      { port: 0 },
+    );
+    try {
+      for (const badVersion of ["1.0", "3.0"] as const) {
+        const res = await postRaw(
+          handle.url,
+          JSON.stringify({ jsonrpc: badVersion, id: "v-check", method: "tools/call", params: { name: "echo", arguments: {} } }),
+        );
+        expect(res.wire.error?.code).toBe(-32600);
+        expect(res.wire.result).toBe(undefined);
+      }
+      expect(invoked).toBe(0);
+    } finally {
+      await handle.stop();
+    }
+  });
+
+  test("[MCP-005] answers uncaught driver/store throws over HTTP JSON POST with a JSON-RPC response, never HTTP 500 HTML", async () => {
+    const handle = await serveMcpHttp(
+      fakeApp(async () => {
+        throw new Error("backend list failed: 503");
+      }),
+      { port: 0 },
+    );
+    try {
+      const res = await fetch(handle.url, {
+        method: "POST",
+        headers: { "content-type": "application/json", accept: "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 10, method: "tools/call", params: { name: "echo", arguments: {} } }),
+      });
+      expect(res.status).toBe(200);
+      expect(res.headers.get("content-type")).toContain("application/json");
+      const wire = JSON.parse(await res.text()) as RpcWire;
+      expect(wire.result?.isError === true || wire.error?.code === -32603).toBe(true);
+    } finally {
+      await handle.stop();
+    }
+  });
 });

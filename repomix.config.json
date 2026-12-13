@@ -27,28 +27,12 @@
       "includeLogsCount": 50
     }
   },
-  "include": [
-   // "docs/test-plan.json",
-    //    "scripts/",
-  //      "packages/",
-   //     "examples",
-
-        "docs/",
-        "qa/"
-    //    "patches/qa-fix.patch.md"
-],
+  "include": ["docs/", "qa/"],
   "ignore": {
     "useGitignore": true,
     "useDotIgnore": true,
     "useDefaultPatterns": true,
-    "customPatterns": [
-      //  "scripts/gate",
-            "**/**/*.core.ts",
-
-         //   "docs/dyffr.landing-copy.md",
-            "docs/test-plan.json",
-      //      "docs/dyffr.project-structure.md"
-    ]
+    "customPatterns": ["**/**/*.core.ts", "docs/test-plan.json"]
   },
   "security": {
     "enableSecurityCheck": true

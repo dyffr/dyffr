@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync, readdirSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
 import ts from "typescript";
 import { loadBaseTsConfig } from "../scripts/shared";
 import { spawnCliWithOptions, withTempDir } from "../scripts/test-invariants";
@@ -144,6 +145,35 @@ function transitiveDeps(pkg: string, deps: ReadonlyMap<string, readonly string[]
   return seen;
 }
 
+const ALL_WORKSPACE_PKGS: readonly string[] = [
+  "contracts",
+  "viewsig",
+  "codec",
+  "merkle",
+  "store",
+  "store-redis",
+  "store-s3",
+  "wal",
+  "gate",
+  "cli",
+  "mcp",
+  "sdk",
+];
+
+async function stageDistPackages(tmp: string): Promise<void> {
+  const needsBuild = ALL_WORKSPACE_PKGS.some((pkg) => !existsSync(join(ROOT_DIR, "packages", pkg, "dist/index.js")));
+  if (needsBuild) {
+    const build = await spawnCliWithOptions(["bun", "run", "scripts/build-packages.ts"], { cwd: ROOT_DIR, timeoutMs: 180000 });
+    expect(build.exitCode).toBe(0);
+  }
+  for (const pkg of ALL_WORKSPACE_PKGS) {
+    const dst = join(tmp, "node_modules/@dyffr", pkg);
+    mkdirSync(dst, { recursive: true });
+    cpSync(join(ROOT_DIR, "packages", pkg, "package.json"), join(dst, "package.json"));
+    cpSync(join(ROOT_DIR, "packages", pkg, "dist"), join(dst, "dist"), { recursive: true });
+  }
+}
+
 describe("dyffr CI gate registry [DAG-AND-BUILD-GATES]", () => {
   test(
     "[DAG-001] zero I/O, timer, or FFI imports in pure core packages",
@@ -248,5 +278,73 @@ describe("dyffr CI gate registry [DAG-AND-BUILD-GATES]", () => {
         expect(gate.exitCode).toBe(0);
       }),
     300000,
+  );
+
+  test(
+    "[DAG-005] packed/dist @dyffr/* default ESM entrypoints define runtime exports under Node",
+    () =>
+      serialized(async () => {
+        const nodeBin = Bun.which("node");
+        if (nodeBin === null) throw new Error("DAG-005 requires node binary");
+        await withTempDir(async (tmp) => {
+          await stageDistPackages(tmp);
+          const nodeSafe = new Set(["contracts", "viewsig", "codec", "merkle", "wal", "cli", "mcp"]);
+          for (const pkg of ALL_WORKSPACE_PKGS) {
+            const entryUrl = pathToFileURL(join(tmp, "node_modules/@dyffr", pkg, "dist/index.js")).href;
+            const script = `import(${JSON.stringify(entryUrl)}).then((m)=>{if(Object.keys(m).length===0)process.exit(2);}).catch((e)=>{console.error(e.message);process.exit(1);});`;
+            const res = await spawnCliWithOptions([nodeBin, "--input-type=module", "-e", script], { cwd: tmp, timeoutMs: 15000 });
+            expect(res.stderr).not.toContain("is not defined in module");
+            if (nodeSafe.has(pkg)) {
+              expect(res.exitCode).toBe(0);
+            }
+          }
+        });
+      }),
+    240000,
+  );
+
+  test(
+    "[DAG-006] shipped dist/*.d.ts declarations resolve cleanly under node16 and nodenext",
+    () =>
+      serialized(async () => {
+        await withTempDir(async (tmp) => {
+          await stageDistPackages(tmp);
+          writeFileSync(join(tmp, "package.json"), JSON.stringify({ name: "dist-dts-consumer", private: true, type: "module" }));
+          const consumerPath = join(tmp, "consumer.ts");
+          writeFileSync(
+            consumerPath,
+            [
+              'import { PROTOCOL_VERSION } from "@dyffr/contracts";',
+              'import { parseToken } from "@dyffr/viewsig";',
+              'import { createCodec } from "@dyffr/codec";',
+              'import { buildMerkleTrie } from "@dyffr/merkle";',
+              'import { createIntentWal } from "@dyffr/wal";',
+              'import { waitForGate } from "@dyffr/gate";',
+              'import { createFsStore } from "@dyffr/store";',
+              'import { serveCli } from "@dyffr/cli";',
+              'import { serveMcp } from "@dyffr/mcp";',
+              'import { dyffr } from "@dyffr/sdk";',
+              "void [PROTOCOL_VERSION, parseToken, createCodec, buildMerkleTrie, createIntentWal, waitForGate, createFsStore, serveCli, serveMcp, dyffr];",
+            ].join("\n"),
+          );
+          for (const kind of [ts.ModuleResolutionKind.Node16, ts.ModuleResolutionKind.NodeNext]) {
+            const opts: ts.CompilerOptions = {
+              strict: true,
+              noEmit: true,
+              skipLibCheck: false,
+              module: kind === ts.ModuleResolutionKind.Node16 ? ts.ModuleKind.Node16 : ts.ModuleKind.NodeNext,
+              moduleResolution: kind,
+              target: ts.ScriptTarget.ES2022,
+              types: [],
+            };
+            const program = ts.createProgram([consumerPath], opts);
+            const diags = ts
+              .getPreEmitDiagnostics(program)
+              .map((d) => `TS${d.code}: ${ts.flattenDiagnosticMessageText(d.messageText, " ")}`);
+            expect(diags).toStrictEqual([]);
+          }
+        });
+      }),
+    240000,
   );
 });

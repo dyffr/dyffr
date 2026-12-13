@@ -181,4 +181,131 @@ describe("shop walkthrough turn 6", () => {
       expect(healed.frame?.text).toContain("ord-003");
     });
   });
+
+  test("[VSIG-012] bare-delta scope stripping cannot launder vip-filtered token onto std target", async () => {
+    await withTempDir(async (dir) => {
+      const app = createShopApp({ cacheDir: join(dir, "cache"), stateDir: join(dir, "state") });
+      const vipRead = await app.invoke({ command: "orders", args: { tier: "vip" }, sync: { format: "compact" }, traceId: "vip-read" });
+      expect(vipRead.exitCode).toBe(0);
+      const vipTok = vipRead.frame?.token ?? "";
+      const bare = vipTok.includes("/") ? vipTok.slice(vipTok.indexOf("/") + 1) : vipTok;
+      const warm = await updateOrder(app, { id: "ord-002", status: "shipped" }, { ifState: bare, opId: "op-launder-1" }, "launder-warm");
+      expect(warm.exitCode).toBe(4);
+      const coldApp = createShopApp({ cacheDir: join(dir, "cold-cache"), stateDir: join(dir, "cold-state") });
+      const cold = await updateOrder(
+        coldApp,
+        { id: "ord-002", status: "shipped" },
+        { ifState: bare, opId: "op-launder-2" },
+        "launder-cold",
+      );
+      expect(cold.exitCode).toBe(4);
+    });
+  });
+
+  test("[VSIG-013] forged or stripped ViewSig trailers fail closed on cache hit and miss", async () => {
+    await withTempDir(async (dir) => {
+      const app = createShopApp({ cacheDir: join(dir, "cache"), stateDir: join(dir, "state") });
+      const win = await readOrders(app, { fields: ["status", "ship"], budget: 30, format: "compact" }, "fv-win");
+      expect(win.exitCode).toBe(0);
+      expect(win.frame?.text).not.toContain("spam-16");
+      const winPrefix = (win.frame?.token ?? "").split("~")[0] ?? "";
+      const hitForge = await updateOrder(
+        app,
+        { id: "spam-16", status: "shipped" },
+        { ifState: `${winPrefix}~fwAA,cspam-16`, opId: "op-fv-1" },
+        "fv-1",
+      );
+      expect(hitForge.exitCode).toBe(4);
+
+      const coldApp = createShopApp({ cacheDir: join(dir, "cold-cache"), stateDir: join(dir, "cold-state") });
+      const missForge = await updateOrder(
+        coldApp,
+        { id: "spam-16", status: "shipped" },
+        { ifState: `${winPrefix}~fwAA,cspam-16`, opId: "op-fv-2" },
+        "fv-2",
+      );
+      expect(missForge.exitCode).toBe(4);
+
+      const masked = await readOrders(app, { fields: ["status"], budget: 75, format: "compact" }, "fv-mask");
+      expect(masked.exitCode).toBe(0);
+      expect(masked.frame?.text).not.toContain("items=");
+      const maskPrefix = (masked.frame?.token ?? "").split("~")[0] ?? "";
+      const bitForge = await updateOrder(
+        app,
+        { id: "ord-001", addSku: "sku-7", qty: 1 },
+        { ifState: `${maskPrefix}~fkAA`, opId: "op-fv-3" },
+        "fv-3",
+      );
+      expect(bitForge.exitCode).toBe(4);
+
+      const stripped = await updateOrder(app, { id: "spam-16", status: "canceled" }, { ifState: maskPrefix, opId: "op-fv-4" }, "fv-4");
+      expect(stripped.exitCode).toBe(4);
+    });
+  });
+
+  test("[CODEC-014] [MERKLE-004] [MERKLE-005] shop windowed CAS rotation, unchanged-CAS --have heal, and cold --repair", async () => {
+    await withTempDir(async (dir) => {
+      const app = createShopApp({ cacheDir: join(dir, "cache"), stateDir: join(dir, "state") });
+      for (const fields of [
+        ["status", "ship", "items"],
+        ["status", "ship", "items", "etaMin"],
+      ] as const) {
+        const full = await fullToken(app, `shop-extra-full-${fields.length}`);
+        const win = await readOrders(app, { fields: [...fields], budget: 75, format: "compact" }, `shop-win-0-${fields.length}`);
+        const winTok = win.frame?.token ?? "";
+        const noop = await updateOrder(
+          app,
+          { id: "ord-004" },
+          { ifState: full, opId: `op-win-noop-${fields.length}` },
+          `shop-win-noop-${fields.length}`,
+        );
+        expect(noop.exitCode).toBe(0);
+        const winPoll = await readOrders(
+          app,
+          { since: winTok, fields: [...fields], budget: 75, format: "compact" },
+          `shop-win-poll-${fields.length}`,
+        );
+        expect(winPoll.exitCode).toBe(0);
+        expect(winPoll.frame?.text).toMatch(/^=:v\d+$/);
+        expect(winPoll.frame?.text).not.toMatch(/^< /m);
+      }
+
+      const steadyTok = await fullToken(app, "shop-steady-base");
+      for (const badHave of ["dead0000:0", "deadbeef:20", "00000000:1"] as const) {
+        const healed = await readOrders(app, { since: steadyTok, have: badHave, format: "compact" }, `heal-${badHave}`);
+        expect(healed.frame?.kind).toBe("snapshot");
+        expect(healed.frame?.text).toContain("+ ord-001");
+      }
+
+      const coldApp = createShopApp({ cacheDir: join(dir, "rep-cache"), stateDir: join(dir, "rep-state") });
+      const rep = await readOrders(coldApp, { repair: "ord-001", fields: ["status"], format: "compact" }, "rep-cold");
+      expect(rep.exitCode).toBe(0);
+      const repTok = rep.frame?.token ?? "";
+      const afterRep = await readOrders(coldApp, { since: repTok, fields: ["status"], format: "compact" }, "rep-since");
+      expect(afterRep.frame?.text).not.toBe("=");
+      expect(afterRep.frame?.text).toContain("ord-002");
+    });
+  });
+
+  test("[WAL-004] [WAL-005] shop rejects arg/target op-id mismatch and enforces concurrent CAS exclusion", async () => {
+    await withTempDir(async (dir) => {
+      const app = createShopApp({ cacheDir: join(dir, "cache"), stateDir: join(dir, "state") });
+      const tok = await fullToken(app, "wal-shop-base");
+      const first = await updateOrder(app, { id: "ord-002", city: "Boston" }, { ifState: tok, opId: "op-fp-1" }, "fp-1");
+      expect(first.exitCode).toBe(0);
+      const diffArg = await updateOrder(app, { id: "ord-002", city: "Austin" }, { ifState: tok, opId: "op-fp-1" }, "fp-2");
+      expect(diffArg.exitCode).toBe(1);
+      expect(diffArg.error?.code).toBe("OP_ID_CONFLICT");
+      const diffTarget = await updateOrder(app, { id: "ord-004", city: "Boston" }, { ifState: tok, opId: "op-fp-1" }, "fp-3");
+      expect(diffTarget.exitCode).toBe(1);
+      expect(diffTarget.error?.code).toBe("OP_ID_CONFLICT");
+
+      const raceTok = await fullToken(app, "wal-shop-race");
+      const [rA, rB] = await Promise.all([
+        updateOrder(app, { id: "ord-002", status: "packed" }, { ifState: raceTok, opId: "op-race-a" }, "race-a"),
+        updateOrder(app, { id: "ord-002", status: "shipped" }, { ifState: raceTok, opId: "op-race-b" }, "race-b"),
+      ]);
+      expect([rA.exitCode, rB.exitCode].sort((a, b) => a - b)).toStrictEqual([0, 4]);
+    });
+  });
 });
