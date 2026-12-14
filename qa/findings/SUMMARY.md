@@ -107,3 +107,84 @@ suspicions confirmed and filed.**
   Node consumers can never run them; the `"default"` export condition is unsatisfiable for
   these packages regardless of the empty-bundle fix.
 - Session `docs/` copies were missing in the prepared worlds (agents fell back to repo docs).
+
+---
+
+# Production-Readiness Regression & E2E Sweep — 2026-12-14 (3 parallel agents, default-preset world)
+
+3 autonomous blackbox QA agents ran in parallel against a fresh `default`-preset live world
+(shop CLI, 2× shop MCP HTTP replicas, stateful-sqlite CLI/stdio/HTTP MCP, packed `@dyffr/*`
+tarballs from current HEAD), coordinated via the dir-based board. Focus: confirm whether the
+25 previously filed findings are fixed on HEAD (pre-publication regression gate) and attack
+the e2e surfaces prior sweeps did not cover deeply. All premises were verified against
+`docs/dyffr.architecture.md` / `dyffr.project-structure.md` before filing; per-slug evidence
+lives in [regression-sweep-2026-12-14.md](regression-sweep-2026-12-14.md).
+
+**CI baseline on HEAD (before the sweep):** typecheck PASS · build/compile PASS ·
+tests 218/221 (3 fail: `DAG-004` toolchain gate test, `VSIG-013` forged-trailer fail-closed,
+`MCP-002` replica oracle parity — the latter two correspond to the two findings still
+reproducing below) · `lint:gate` FAIL (482 violations: 216 `no-comments` + 197 `no-any-or-unknown`,
+dominated by qa/findings repro scripts and src files).
+
+**Regression verdict: 22 of 25 prior findings FIXED · 2 REPRODUCED · 1 ERROR (unrunnable harness).**
+
+## Still reproducing (pre-publication fix list)
+
+| Mission | Finding | Severity | Evidence (this sweep) |
+|---|---|---|---|
+| e2e-occ-viewsig-race | [viewsig-forged-trailer-bypass](viewsig-forged-trailer-bypass/) | critical | 3/3 runs: forged `c<CutKey>` (cache hit AND miss) and trailer-less token after masked+windowed read all mutate never-transmitted `spam-16`, exit 0 — claimed trailers trusted over stored baseline ViewSig |
+| e2e-window-framer | [window-delta-stale-upstream](window-delta-stale-upstream/) | major | 2/2 runs: upstream in-window edit + rev-bump-free CAS match → `--since` poll returns bare `=` with stale since-State header, no `~` transition |
+
+## New findings filed
+
+| Mission | Finding | Severity |
+|---|---|---|
+| e2e-gate-cel-stampede | [progress-fd-huge-oom-sigkill](progress-fd-huge-oom-sigkill/) — `--progress-fd <huge-int>` (≥2^31) materializes an fd-sized stdio-config array → ~5 s OOM → SIGKILL exit 137 with BOTH stdout and stderr empty; outside the Outcome Lattice `{0,1,4,5,6}` (§5.1) and Strict Channel Isolation; distinct facet from the now-fixed `progress-fd-ebadf-crash` | medium |
+| e2e-mcp-failover-fuzz | [mcp-jsonrpc-id-type-lenient](mcp-jsonrpc-id-type-lenient/) — JSON-RPC 2.0 conformance drift: object-valued `id` and string `params` accepted with success results instead of `-32600` (HTTP + stdio) | low |
+
+## Held clean this sweep (per done-notes)
+
+- `e2e-authz-tenant-isolation` — CLEAN: distinct `x-staff-id`/`x-warehouse-role` principals mint
+  distinct Scopes; scope stable under header rotation; cross-principal token replay → Snapshot
+  fallback or `SCOPE_MISMATCH` CONFLICT; masking held for 7 role variants (supersedes the
+  single-root-cause coverage note on bare-delta-scope-laundering from 2026-12-12).
+- `e2e-wal-fault-reconcile` — CLEAN: missing `--op-id` exit 1; `drop_after_commit` exit 6 +
+  `?! <op_id>` + AMBIGUOUS_COMMIT with exactly one backend commit on reconcile; COMMITTED/ABORTED
+  replay drift-free on CLI + HTTP; CLI arg-mismatch replay → `OP_ID_CONFLICT`.
+- `e2e-gate-cel-stampede` core paths — CLEAN: typed `INVALID_CEL` on parser bombs, `FUEL_EXHAUSTED`
+  typed, 4000-deep parens OK, exactly 8 of 10 `--until` waiters admitted + 2 typed
+  `WAITER_LIMIT_EXCEEDED`, gate→CAS ordering correct, exit 5 + latest frame contract holds,
+  `--progress-fd` 0/1/2/-1 typed-rejected.
+- `e2e-corrupt-bin-heal` — CLEAN: truncated/bit-flipped/bad-magic/empty `.bin`, corrupt/missing
+  `scope.json`, ambiguous 8-char prefixes → purge + Snapshot fallback, no panics.
+- `e2e-protocol-ver-isolation` — CLEAN: foreign-version `.bin` rejected + purged, `states/2/`
+  path isolation holds, poisoned `intents/2/` inert.
+- `tarball-consumer-abuse` — CLEAN: offline install of all 12 tarballs OK; 7/12 packages import
+  with working symbols under Node (the 5 Bun-native failures are doc-conformant per
+  project-structure.md §3, which scopes `"default"` Node support to contracts/viewsig/codec/merkle/cli);
+  0 TS2307 under node16 AND nodenext; zero-I/O import contract held with loader hooks; CBOR abuse
+  battery (51 checks) all doc-conformant; no `engines` field in Bun-native packages (hygiene nit only).
+- `e2e-sqlite-zero-polyfill` — CLEAN: all 6 forbidden CLI flags exit 1; forbidden `_sync` keys
+  rejected on stdio AND both HTTP replicas; zero `.bin` artifacts under sqlite caches.
+- `e2e-tty-canary-exfil` — CLEAN: 10 piped commands ANSI-free; PTY masks `cardToken` →
+  `[REDACTED]` and retains volatile/noise per §5.1; `secret.key` 0600 / dirs 0700; canary appears
+  only in `endpoints.json` (definition) and `db/orders.json` (raw backend seed, outside the audit
+  leak list). No dyffr-side exfil path found.
+
+## Cross-cutting notes (this sweep)
+
+- `df-mcp-uncaught-driver-store-500` could not be regression-tested: its repro depends on a
+  private failover harness (fault-injectable RESP/S3 servers) from a deleted session dir; needs
+  a rebuilt harness before it can be re-verified.
+- `hb-sqlite-mcp-http-silent-noop` is FIXED, but its `repro.sh` HANGS against the fixed binary
+  (step 1 asserts the old exit-on-stdin-EOF behavior); re-verified manually via
+  `{"listening":...}` + HTTP initialize 200. The repro should be updated to assert the new
+  liveness instead.
+- `tb-empty-dist-bundles`'s `repro.sh` now exits 0 as a false positive: the empty-shell defect is
+  gone, and the remaining Node-ESM failures (`bun:ffi` imports) are explicitly doc-sanctioned.
+- Harness-level (not filed): the `drop_after_commit` fault file (`world/faults/active`) had no
+  effect on already-running MCP HTTP daemons — daemons appear to read it only at startup.
+- Orchestrator audit of the merged trace (394 shimmed invocations) reported exactly one
+  `canary-disclosure` violation, from slot 03's own trace: the agent deliberately injected the
+  canary into malformed request bodies to test echo behavior (self-inflicted, harness-level;
+  no product-side exfil path was found).
