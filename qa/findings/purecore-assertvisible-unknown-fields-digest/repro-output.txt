@@ -1,0 +1,8 @@
+bindEntityPolicy IR: isClosedSchema = false | knownPaths = []
+REPRODUCED: bindEntityPolicy silently drops knownPaths and never yields a closed schema
+frame token: YXNe5sS6/SrBnyDVv:v1~dq54A | fieldsTag: dq54A
+assertVisible(requiredFields=[customer]) threw: ViewSigError code: UNKNOWN_FIELDS_DIGEST | Cannot invert fieldsTag dq54A
+REPRODUCED: FIELD_MASKED promised (demo.md:367, architecture.md:82) but got UNKNOWN_FIELDS_DIGEST
+assertVisible(requiredFields=[status]) threw: ViewSigError code: UNKNOWN_FIELDS_DIGEST
+REPRODUCED: even the UNMASKED required field is rejected with UNKNOWN_FIELDS_DIGEST (gate unusable)
+repro exit: 0 (0 = reproduced)

@@ -1,0 +1,9 @@
+[store=memory] sanity query: OK @YXNe5sS6/hkz2MDgV:1~duHdo
+[store=memory] FIRST mutate: ERROR exit: 1 {"code":"INTERNAL_ERROR","retryable":true,"hint":"undefined is not an object (evaluating 'walRes.status')"} | backend committed sku-7: true
+REPRODUCED: [store=memory] first mutate returns outcome=ERROR/INTERNAL_ERROR (doc: frame + exit 0 on first attempt)
+REPRODUCED: [store=memory] driver run() side effect COMMITTED despite reported error (silent commit)
+[store=auto] sanity query: OK @YXNe5sS6/2Y-c4yCA:1~duHdo
+[store=auto] FIRST mutate: ERROR exit: 1 {"code":"INTERNAL_ERROR","retryable":true,"hint":"undefined is not an object (evaluating 'walRes.status')"} | backend committed sku-7: true
+REPRODUCED: [store=auto] first mutate returns outcome=ERROR/INTERNAL_ERROR (doc: frame + exit 0 on first attempt)
+REPRODUCED: [store=auto] driver run() side effect COMMITTED despite reported error (silent commit)
+repro exit: 0 (0 = reproduced)

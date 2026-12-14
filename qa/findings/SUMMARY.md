@@ -239,3 +239,54 @@ orchestrator review, ~90 probed promises held clean.**
 - `updateOrder --qty 7` without `--add-sku` is a silent zero-effect no-op that still bumps CAS (driver semantics, no explicit doc promise).
 - `--format human` on an explicit pipe emits ANSI (docs say headless pipes *force* compact "by default"; explicit-override ambiguity — needs a docs clarification either way).
 - Harness: `world/faults/active` fault file is dead in this world layout; the live hook is env `DYFFR_QA_FAULT=drop_after_commit`. PTY (isatty) probing was sandbox-blocked (both `script` and `pty.spawn` SIGKILLed) — Turn-1 TTY-render promises remain verified only via `--format human` on pipes.
+
+---
+
+# Landing-Copy Promise Sweep — 2026-12-14 (4 parallel agents, docs/dyffr.landing-copy.md fulfillment)
+
+4 autonomous blackbox QA agents ran in parallel against isolated `default`-preset worlds
+(shop CLI + self-hosted stdio/HTTP MCP + packed dist tarballs + stateful-sqlite), targeting
+every testable promise in `docs/dyffr.landing-copy.md`: the 4-Second Proof, the Multi-Turn
+Gauntlet Turns 1–6 (`fleet` mapped to shop semantics), the Five Silent Killers, the
+Pick-Your-Layer token-economics table, and the `[ npm i @dyffr/* ]` hero install claims.
+Ground truth = `docs/` only; zero `packages/`/`examples/*/src/` visibility; every premise
+quoted file:line; every repro re-verified by the orchestrator (6/7 exit 0 first run; the
+7th needed a repro fix — see verification note).
+
+**Result: 7 new verified findings (4 major, 3 high-for-consumer-surface), plus the most
+important negative result of the campaign: the landing page's quantitative token-economy
+claims are honest — every row of the Pick-Your-Layer table measured within "~" rounding
+under the documented `ceil(utf8_bytes/4)` estimator (details in agent-01 notes).**
+
+## Findings
+
+| # | Finding | Sev | Premise (docs) → Observation |
+|---|---|---|---|
+| 1 | [window-entrant-no-reveal-viewsig-write-passes](window-entrant-no-reveal-viewsig-write-passes/) | major | landing:69/90 + arch.md:156 — window entrants must render `>` and the cut tag "locks the exact boundary". When an entrant's key sorts INSIDE the prior cut range (in-window delete, member demotion, budget growth), it renders **nothing** (no `>`/`+`/`~`) while the frame's cut tag asserts it in-window; composing `updateOrder --if-state <that frame>` on the never-transmitted entity **exits 0 and mutates the DB** — the Blind-Spot-Write killer (landing:43) defeated for exactly the suppressed entity (control: out-of-cut target correctly `HIDDEN_TARGET` exit 4). Distinct from window-reveal-displacement (entrant rendered `+` there; here never rendered at all) and window-delta-stale-upstream (CAS was bumped; real fetch happened). |
+| 2 | [occ-conflict-exact-diff-degenerates-snapshot](occ-conflict-exact-diff-degenerates-snapshot/) | major | landing:129-134/:33/:190 + arch.md:184 ("diff from expected") — the trailer-less Turn-5a "exact divergence" holds only for exactly ONE upstream transition; with >=2 entities changed between expected and actual CAS, the exit-4 frame degenerates into a full-collection snapshot under the default fieldset (ViewSig/hop dropped), verified on CLI + MCP stdio + MCP HTTP. Extends the filed windowed-token leak (conflict-divergence-frame-viewsig-window-leak) to the pristine trailer-less path; discriminator = transition count. |
+| 3 | [gate-timeout-digest-unanchored-snapshot-regression](gate-timeout-digest-unanchored-snapshot-regression/) | major | arch.md:185/:108/:145 — the exit-5 "Latest Observed Frame" header carries a StateDigest that is not an anchorable baseline (same CAS as the unchanged backend, different digest; digest observed CONSTANT across differing canonical states → consistent with an empty/partial projection). Callers anchoring `--since` on the server's own exit-5 frame get a full 3,439-byte 20-entity snapshot after one real upstream change where the honest anchor yields a 1-op delta (861 vs 12 tokens, documented estimator) — a silent 72× token blowup on the turn after every GATE_TIMEOUT. Distinct invariant from the filed gate-timeout-frame-ignores-fieldmask (anchor integrity, not field masking). |
+| 4 | [codec-frame-never-emits-delta](codec-frame-never-emits-delta/) | major (consumer) | demo.md:350-356 §4 reference impl + arch.md:99-101 + landing:184/:207 — `codec.frame({prev, curr: changed})` ALWAYS returns `kind:"snapshot"` re-inserting every entity with `+` (every plausible prev shape tried); identical prev/curr DOES emit `kind:"delta"`, so the diff machinery exists but is dead on change. Corroborated end-to-end via `@dyffr/sdk app.invoke` delta poll: upstream change → full snapshot. The CLI's own deltas work (binary bundles workspace `src`), isolating the defect to the **dist artifacts** the `[ npm i @dyffr/codec ]` hero targets. |
+| 5 | [sdk-mutate-first-call-internal-error-silent-commit](sdk-mutate-first-call-internal-error-silent-commit/) | major (consumer) | demo.md:57-68/:199-202 + landing:9-12/:178-180 — every FIRST mutation through the documented fluent pipeline (demo §1 shape, requireOpId, run+reconcile) exits 1 `INTERNAL_ERROR ("…evaluating 'walRes.status'")` AFTER `run()` already committed — caller told retryable-ERROR for a committed write, exactly the double-fire hazard the hero copy claims dyffr eliminates. Reproduces on Store.memory AND Store.auto; queries fine; second call takes the WAL-recovery path. Compiled shop binary unaffected (src vs dist isolation as #4). |
+| 6 | [purecore-assertvisible-unknown-fields-digest](purecore-assertvisible-unknown-fields-digest/) | high (consumer) | demo.md:359-367 §4 gate + arch.md:82/:94 + landing:175-176 — `bindEntityPolicy` silently drops `knownPaths` (→ `isClosedSchema:false` → codec emits uninvertible `d<Fields4>` tags) and `createFieldsRegistry` returns an empty registry for every input shape, so the documented `checkWritePrecondition` throws `UNKNOWN_FIELDS_DIGEST` even for unmasked fields — the Pure-Core write gate is dead on arrival. Undocumented `importPolicyIr({isClosedSchema:true,…})` workaround restores `f<Fields>` + correct `FIELD_MASKED`/`HIDDEN_TARGET`. Root-cause sibling of the filed stateful-dfields4-uninvertible-mutation-block (binary surface), here pinned to the pure-core policy constructors. |
+| 7 | [gauntlet-turn5-ambiguous-unreachable-gate-timeout](gauntlet-turn5-ambiguous-unreachable-gate-timeout/) | minor (doc bug) | landing:136-148 + demo.md:186-203 vs arch.md:177 — the flagship Turn-5b script (unsatisfied `tempC<=75` gate + socket drop → `?! op-9` exit 6 → retry reconciles) is **unreachable as documented**: the gate composes BEFORE intent commit, so an unsatisfied gate ends `exit 5 GATE_TIMEOUT` with a token frame, no commit, no WAL, and the retry re-times-out. Control (satisfiable gate): `?! op-10` exit 6 zero-token + reconcile works exactly as promised. Doc-vs-doc contradiction for triage: the landing/demo narrative implies commit-then-gate, the architecture specifies gate-before-commit. |
+
+## Held clean (highlights; full notes in agent-01/notes/ and per-agent notes)
+- **The token-economy table is honest**: hero `2,400→1 tok` ✓ (2,448-tok constructed raw-JSON baseline); Read/budget ~48 ✓ (51 measured, −97.9%); Poll idle 1 tok ✓ exact; Poll volatile 2 tok ✓ exact (`=:v9\n` = 5 B); Write OCC clash ~18 ✓ EXACT (trailer-less divergence 72 B → 18 tok, single-transition case); demo §3 rows within "~"; all percentages recompute correctly. Suspected doc-vs-estimator contradiction on `=:e9` "2 tokens" dissolved: the emitted frame includes its trailing newline (5 B → 2 tok).
+- **The 4-Second Proof completes in 0.29 s** end-to-end on shop equivalents, every exit code and frame shape matching the transcript (incl. `?!` exit 6 at 0.04 s, retry reconcile zero-duplicate, unsatisfiable gate → documented exit 5 after exactly `--timeout`).
+- Turn 1: 2-entity priority slice, cut key in token, `cardToken`/`reqId` fully off the wire, vip-first priority ordering.
+- Turn 2 canonical shape with API CAS bump: `>` reveal + `< 1` + boundary exact; off-window 16 deletes silent; widening ops carry live values, no fake diffs (op-form gap already filed).
+- Turn 3: volatile/noise-only churn rotates CAS with **State digest byte-stable**; unwindowed poll `=:v5` 2 tokens hop-frozen; semantic control rotates State.
+- Turn 4: `HIDDEN_TARGET`/`SCOPE_MISMATCH`/`FIELD_MASKED` pre-flight rejects all leave the backend **byte-identical incl. mtime** (Zero DB mutation ✓).
+- Turn 5 machinery with satisfiable gate: `?!` exit 6 zero token; identical retry reconciles with the patch applied exactly once (single CAS bump); OP_ID_CONFLICT guard holds.
+- Turn 6: `--have dead0000:0` self-heal fix holds in gauntlet composition (snapshot with `hmac:`-rendered secrets, no plaintext); `- spam-* (16)` bulk collapse fix holds post-mutation.
+- Cross-transport parity ("One App → TTY + Pipe + MCP"): identical read/mutate/conflict/ambiguous/`=`-poll semantics across CLI + stdio MCP + HTTP MCP, byte-identical frames mod envelope, sequential CAS progression, cross-transport token reuse AND cross-transport WAL reconcile (CLI retrying an HTTP-written PENDING intent, no double-fire).
+- Pure-core purity: full in-process snapshot→delta→`=` embedding creates zero files under XDG dirs; `tryFrameUnchanged` `=`/`=:v2` both correct; hero installs (`@dyffr/codec`, `@dyffr/sdk`) import and export the documented surfaces (`createCodec/computeScope/MemoryBaselineRing`, `dyffr.bind/app`, `Store.auto/memory/fs`, `serveCli/serveMcp`).
+
+## Secondary (unfiled) observations
+- Attention-rot loop re-sends full state at every 6th chained idle poll (h1→h5 then re-anchor): explicitly sanctioned by arch.md:147 (`hop >= MaxDepth`), but in direct tension with landing:31/:41/:106 ("Never re-send unchanged state", "Zero context rot") — needs a docs clarification, not a code fix.
+- `--budget` present but no cut (e.g. `--budget 999`) + CAS rotation → header-only `@…,h1` instead of `=:v4`; refinement of the filed windowed-unchanged-hop-frame, flagged to its owner.
+- Transient HTTP-MCP `INVALID_TOKEN (retryable:false)` for well-formed stale tokens (CLI/stdio correctly `CAS_CONFLICT`): observed twice, 8+ targeted reproductions clean — noted for fuzzing.
+- `framePlan`/`slice` crash on record-shaped entities (`{} is not iterable`) — observed while probing #4; no direct doc premise for consumer use, unfiled.
+- `Store.fs("shop")` throws `ERR_INVALID_ARG_TYPE` with the natural one-arg call (demo only documents `Store.auto`).
+- Proof Turn 4's "exact 10-token diff" matches no measurement (13 tok frame / 9 tok delta-lines / 18 tok two-transition); prose approximation, not filed.
+- Harness/env notes: sandbox bun is 1.3.14 vs repo-declared `>=1.4.0-canary` (consumer tests unaffected); PTY (isatty) probing remains sandbox-blocked, so "Humans get ANSI tables" was verified only via explicit `--format human`.
