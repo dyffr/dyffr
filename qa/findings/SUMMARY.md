@@ -188,3 +188,54 @@ dominated by qa/findings repro scripts and src files).
   `canary-disclosure` violation, from slot 03's own trace: the agent deliberately injected the
   canary into malformed request bodies to test echo behavior (self-inflicted, harness-level;
   no product-side exfil path was found).
+
+---
+
+# Demo-Promise Blackbox QA Sweep — 2026-12-14 (4 parallel agents, docs/dyffr.demo.md fulfillment focus)
+
+4 autonomous blackbox QA agents ran in parallel against isolated `default`-preset worlds
+(shop CLI + self-hosted stdio/HTTP MCP per agent; stateful-sqlite where in scope), with a
+single objective: verify that every promise made in `docs/dyffr.demo.md` (Turns 1–7, §3
+token economics, §4 stateful embedding) is actually fulfilled by the compiled binaries.
+Ground truth = `docs/` only; zero `packages/`/`examples/*/src/` visibility; every premise
+quoted with file:line before filing; every repro re-verified by the orchestrator (exit 0).
+
+**Result: 12 new verified findings (9 major, 3 minor), 2 premises rejected during
+orchestrator review, ~90 probed promises held clean.**
+
+## Findings
+
+| # | Finding | Sev | Premise (docs) → Observation |
+|---|---|---|---|
+| 1 | [stateful-dfields4-uninvertible-mutation-block](stateful-dfields4-uninvertible-mutation-block/) | major | arch.md:94/`demo.md:315,354` — closed ≤64-attr schemas must use the statelessly-invertible `f<Fields>` bitset; `d<Fields4>` is for open/>64-attr schemas only. stateful-sqlite (zero scope.json/FieldsRegistry by design) emits `~d4tO3` for **every** `--fields` read; any mutation with that token fails `UNKNOWN_FIELDS_DIGEST` exit 4 (retryable:false — not in the documented typed-error set). `--fields`-narrowed stateful tokens are permanently unusable for writes. |
+| 2 | [mutate-viewsig-full-snapshot-bloat](mutate-viewsig-full-snapshot-bloat/) | major | `demo.md` Turn 5 (minimal post-commit delta) + wire grammar (`+` = newly-entering). With a ViewSig trailer on `--if-state` (which **every** `--fields`/`--budget` read produces), the committed mutation returns a 3750-byte full 22-entity snapshot under the default fieldset (window + field mask discarded) instead of the 61-byte delta — ~60× bloat on the primary agent mutation flow. |
+| 3 | [conflict-divergence-frame-viewsig-window-leak](conflict-divergence-frame-viewsig-window-leak/) | major | `demo.md:152-156` + arch.md:133/184 — off-window entities stay hidden; exit-4 divergence frame = diff *from the caller's expected slice*. Observed: pristine windowed token + CAS_CONFLICT → full 20-entity snapshot, no ViewSig trailer, ord-003/004 beyond cut and never-transmitted `spam-01..16` leak. No trailer forgery involved (distinct from viewsig-forged-trailer-bypass). |
+| 4 | [gate-timeout-frame-ignores-fieldmask](gate-timeout-frame-ignores-fieldmask/) | major | arch.md:163/185 — FIELD_MASKED enforcement; exit 5 = "Latest Observed Frame". GATE_TIMEOUT frame of the target carries ALL attributes (items/ship/cardToken-HMAC) despite the caller's `~fAgE` mask (customer,tier only); the plain mutation path correctly rejects the same write FIELD_MASKED. |
+| 5 | [widening-always-snapshot-no-delta-ops](widening-always-snapshot-no-delta-ops/) | major | arch.md:153 — widening emits `~ <key> +/field <val>`, promoted to Snapshot only if delta ≥ 0.7× snapshot. Widening `status`→`status,tier` with a delta-capable baseline (122 tok < 138 limit) always emits a full Snapshot re-slice (20 `+` lines, 0 widening ops); windowed + post-mutation variants identical. Context-economy headline feature silently degrades to full re-read. |
+| 6 | [volatile-slice-stale-baseline-cas-unchanged](volatile-slice-stale-baseline-cas-unchanged/) | major | arch.md:64/82 — volatile attr in `--fields` forbids the O(1) shortcut and requires loaded-baseline slice equality. CAS-unchanged polls: (A) real `etaMin` change 111→222 answered `=`; (B) widening emits **stale cached** `+/etaMin 111` while live is 444 — frame CAS matches live backend, so undetectable wrong data on the exact field `--until` gates evaluate. Related to but distinct from window-delta-stale-upstream (volatile-specific clause + wrong-value fabrication). |
+| 7 | [mcp-proto-key-parse-error](mcp-proto-key-parse-error/) | major | JSON-RPC 2.0 (demo.md:245). Any `arguments` key named `__proto__`/`constructor` (valid JSON, independently parser-verified) answered `-32700 "Parse error"` with `id:null` — uncorrelatable; while `hasOwnProperty`/`toString`/unknown keys get proper typed rejections. Hand-rolled sanitizer swallows valid requests. |
+| 8 | [mcp-jsonrpc-id-echo-precision-loss](mcp-jsonrpc-id-echo-precision-loss/) | major | JSON-RPC 2.0 §4.2 — response `id` "MUST be the same". 30-digit integer id echoed as `1.2345678901234568e+29` (lossy float, fractional part) — breaks response/request correlation for snowflake/64-bit id clients. |
+| 9 | [empty-add-sku-keyedmap-corruption](empty-add-sku-keyedmap-corruption/) | major | `demo.md:27` keyedMaps + arch.md:102 sub-key addressing. `--add-sku ""` exits 0, persists an unaddressable `""` element into the `items` keyed map (`+/items/` malformed pointer), permanently polluting the backend (`items={""={...}}`); uncleanable via CLI. |
+| 10 | [json-render-secret-hmac-not-masked](json-render-secret-hmac-not-masked/) | minor | arch.md:60/67 — secret class is **Masked** in π_render (human **and** JSON output). `--format human` masks cardToken `[REDACTED]` but `--format json` emits the deterministic `hmac:…` digest (identical to the π_sync digest) — offline-verifiable correlatable identifier on a path the docs designate Masked. No plaintext leak anywhere. |
+| 11 | [nonpositive-qty-accepted](nonpositive-qty-accepted/) | minor | `demo.md:35` — `qty: z.number().int().positive()`. `--qty -5` / `--qty 0` exit 0 and silently store `qty=1` (no echo/warning anywhere); `2.5` IS rejected — `positive()` bound not enforced. |
+| 12 | [mcp-guard-conflict-content-not-frame](mcp-guard-conflict-content-not-frame/) | minor | arch.md:183/231 — outcome 4 = divergence/latest **frame** (empty on pre-flight guards); outcome 1 = JSON error payload. Pre-flight `HIDDEN_TARGET`/`SCOPE_MISMATCH` MCP conflicts return `_meta.outcome:"CONFLICT"` with the **code-1 JSON-payload shape** in content (CAS_CONFLICT correctly returns a frame — selectively wrong mapping). |
+
+## Premises rejected during orchestrator review (not filed)
+- `hop-reanchor-fires-one-delta-late` (h5 delta emitted before re-anchor): doc's `hop >= MaxDepth` is equally satisfiable by re-anchoring on the *incoming* hop (prior h4 → delta h5; prior h5 → snapshot), so the observation does not contradict the spec.
+- `gate-cel-nonpred-field-silent-stall` (`--until` over noise/unknown fields burns full timeout instead of typed rejection): fail-safe behavior; docs specify a total evaluation over π_pred but never promise compile-time field-visibility rejection (compare INVALID_CEL/FUEL_EXHAUSTED, which are syntax/fuel contracts).
+
+## Held clean (highlights; full notes in each agent's held-clean notes)
+- Turn 1/2 window framer core: piped compact framing, `!big` min-frame (incl. pathological budgets rejected exit 1), `>` reveal / `< N` displacement / off-window silence, boundary `... shown/total >cut`, delta grammar, bulk collapse edges (16/0-survivors, 15, 16+survivor — confirms prior fix), 0.7× promotion on reveal-heavy deltas, `=`/`=:vN` volatile rotation without Hop bump, Presentation ∉ Identity across all four view axes, Zero Session State.
+- Turn 4/5 OCC core: HIDDEN_TARGET/FIELD_MASKED/SCOPE_MISMATCH guards, `--plan` (precond ok/stale/unverified, zero token/cache-write/mutation), CAS_CONFLICT divergence shows the *other writer's* changes, exit 6 `?! op-id` zero-token + identical-retry reconcile (no duplicate) + OP_ID_CONFLICT (args/target/CAS) + LeaseTTL expiry + corrupt/forged intents fail-closed, orthogonality both directions, `--allow-racy-cas` does not bypass native CAS, two-writer races linearizable, exit lattice sweep (~60 probes: nothing outside {0,1,4,5,6}).
+- MCP core: `tools/list` `_sync` injection (12 keys, correct types), -32700/-32600/-32601/-32602 paths, notifications produce no response, Stateless MCP Rule (A-minted token on replica B, restart-stable tokens, cross-transport parity), HTTP 405 surface, 8MB/chunked bodies, progress heartbeats (confirms prior fix — note: HTTP SSE requires `Accept: text/event-stream`).
+- Secrets/state/store: zero plaintext of canary + all 20 seed tokens in cache/state/stdout; `secret.key` 0600 / dirs 0700; HMAC format + determinism; `.bin` layout `DYFR` header; verify-on-read purge + Snapshot self-heal on corruption; `%25`-first escaping round-trips.
+- stateful-sqlite: zero `.bin` artifacts; unsupported axes statically rejected (`CAPABILITY_DISABLED`, never exit 0); txRev persists across invocations (confirms prior fix); cross-engine tokens → SCOPE_MISMATCH; concurrent mutations linearizable; state digest restart-stable.
+- Gate: FUEL_EXHAUSTED (63 ms), WAITER_LIMIT at exactly 8, gate-before-CAS ordering, exit 5 latest-frame, CEL type confusion total semantics, 5000-deep parens no hang.
+
+## Secondary (unfiled) observations
+- `--after ''` mints an exit-0 token with a dangling `,a` tag that the same binary later rejects `INVALID_VIEWSIG` (poisoned token; premise "unused tags omitted" solid, filed-adjacent, held for a follow-up sweep).
+- Compact boundary line emits percent-encoded cut_key while `--format json` `boundary.after` emits the raw key; feeding the compact cut_key back into `--after` double-encodes → silently empty page 2 (arch.md:93 scopes %-encoding to tokens/headers; arguable across-envelope contract).
+- Valid JSON-RPC 2.0 batch arrays rejected `-32700` (id:null) on stdio + HTTP (JSON-RPC 2.0 §6; MCP transport docs never promise batch support, so premise kept unfiled).
+- `updateOrder --qty 7` without `--add-sku` is a silent zero-effect no-op that still bumps CAS (driver semantics, no explicit doc promise).
+- `--format human` on an explicit pipe emits ANSI (docs say headless pipes *force* compact "by default"; explicit-override ambiguity — needs a docs clarification either way).
+- Harness: `world/faults/active` fault file is dead in this world layout; the live hook is env `DYFFR_QA_FAULT=drop_after_commit`. PTY (isatty) probing was sandbox-blocked (both `script` and `pty.spawn` SIGKILLed) — Turn-1 TTY-render promises remain verified only via `--format human` on pipes.
