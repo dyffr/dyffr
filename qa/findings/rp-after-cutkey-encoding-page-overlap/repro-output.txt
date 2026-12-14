@@ -1,0 +1,7 @@
+page1 boundary: {"shown":3,"total":4,"has_more":true,"after":"slash/key"}
+page1 token  : Zak2gFUu/2HxQlvXC:v0~dnY7N,cslash%2Fkey
+JSON boundary.after (raw)     : "slash/key"
+compact '><cut_key>' (encoded): "slash%2Fkey"
+page2 with RAW after: ["z"]
+page2 with PRINTED cut_key as after: ["slash/key","z"]
+REPRODUCED: printed cut_key 'slash%2Fkey' fed back as --after re-delivers 'slash/key' (page overlap); raw key does not: ["z"]

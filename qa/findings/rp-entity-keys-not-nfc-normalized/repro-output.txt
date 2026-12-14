@@ -1,0 +1,7 @@
+(1) rendered order: "café-2" -> "café-1"
+(1) REPRODUCED: entity keys ordered by raw (unnormalized) bytes, not UTF-8 NFC byte order
+(2) backend entities: 2 | frame entities: 2
+(2) frame lines: "+ café status=\"nfd-entity\"" | "+ café status=\"nfc-entity\""
+(2) REPRODUCED: NFC-equivalent duplicate entity keys pass through unguarded (caller key maps collapse them)
+(3) keyedMaps control: {"code":"INVALID_CBOR","retryable":false,"trace_id":"r3","hint":"Duplicate NFC key in CBOR map"}
+REPRODUCED: nfc-order + nfc-dup-entities
