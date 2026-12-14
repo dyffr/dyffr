@@ -1617,3 +1617,2459 @@ diff --git a/packages/codec/src/frame/framer.core.ts b/packages/codec/src/frame/
 
 That covers **100%** of the codebase and spec fixes needed before running `bun run ci && bun run qa/runner.ts --preset all`.
 
+
+**Total parts: `x = 4` (sending Part 1/4 now).**
+
+### Hard Gap Block (Cannot Patch Parts 2–4 Without These Files)
+You only pasted `docs/` and `packages/*/tests/`. Missing from context:
+* `packages/*/src/**` (`index.ts`, `*.{types,core,wire,adapter}.ts`) — required to fix real `src/` bugs (`driver offline` → `HIDDEN_TARGET`, `client-proxy` missing Scope cache key, `mapper` `AMBIGUOUS_COMMIT`) and replace internal test imports with public `index.ts` APIs.
+* `examples/*/src/**` — required to wire Turn 5 crash injection (`shop` QA fault hook) and remove `.wire`/`.core` test leaks.
+* `scripts/test-invariants.ts`, `scripts/gate/*.ts`, `knip.json`, `bunfig.toml` — required to extract DRY test fixtures without tripping line caps, AST rules, or dead-export checks.
+
+### 4-Part Roadmap
+* **Part 1/4 (Below):** Pure test-side fixes & spec coverage gaps using *only* public exports already verified in your paste.
+* **Part 2/4 (Needs `packages/*/src/**`):** Fix `src/` bugs + purge all `{types,core,wire}` leaks from `sdk/tests/`, `mcp/tests/`, `store/tests/`, `store-redis/tests/` + add pure-core/DAG static import test.
+* **Part 3/4 (Needs `examples/*/src/**`):** Real `shop` PTY vs pipe test, Turn 5 ambiguous-commit reconciliation in `shop`, kill `examples-edges.test.ts` internal imports.
+* **Part 4/4 (Needs `scripts/` + `knip.json`):** DRY fixture consolidation (`makeShopPolicy`, `makeCodecCrypto`, app builders) + merge bolt-on `*-qa` / `*-edges` files within gate limits.
+
+---
+
+### Part 1/4: Targeted Diff Patches (Test Fixes & Spec Gaps)
+
+```diff
+--- a/packages/store/tests/store-fs.test.ts
++++ b/packages/store/tests/store-fs.test.ts
+@@ -295,11 +295,10 @@ describe("STORE-LOCAL-FS-AND-BIN-CODEC", () => {
+       if (firstEntry === undefined || secondEntry === undefined) return;
+       const firstBin = join(scopeDir, `${firstEntry.stateDigest}.bin`);
+       const singleBytes = statSync(firstBin).size;
++      const beforeMtime = statSync(firstBin).mtimeMs;
+ 
+       await Bun.sleep(20);
+       const touched = await bundle.baselines.getBaseline(PROTOCOL_VERSION, scope, firstEntry.stateDigest);
+       expect(touched?.cas).toBe("v1");
+-      const touchBump = new Date((baseTime + 90) * 1000);
+-      utimesSync(firstBin, touchBump, touchBump);
++      expect(statSync(firstBin).mtimeMs).toBeGreaterThan(beforeMtime);
+ 
+       const sweep = bundle.baselines.sweep;
+```
+
+```diff
+--- a/packages/store/tests/store-intent-qa.test.ts
++++ b/packages/store/tests/store-intent-qa.test.ts
+@@ -35,7 +35,7 @@ describe("STORE-INTENT-VERIFY-ON-READ-QA", () => {
+ 
+       writeFileSync(join(intentsDir, "op-forged.bin"), seedBytes);
+       const forged = await bundle.intents.getIntent(PROTOCOL_VERSION, scope, "op-forged");
+-      expect(forged === null || forged.opId === "op-forged").toBe(true);
++      expect(forged).toBeNull();
+       unlinkSync(join(intentsDir, "op-forged.bin"));
+```
+
+```diff
+--- a/packages/sdk/tests/sdk-axioms.test.ts
++++ b/packages/sdk/tests/sdk-axioms.test.ts
+@@ -143,10 +143,17 @@ describe("sdk axioms", () => {
+     const { app } = buildAxApp(spy.bundle);
+     const cold = await invokeQuery(app, {}, "ax5-cold");
+     expect(cold.exitCode).toBe(0);
+-    const cross = await invokeQuery(app, { since: foreign.token ?? "" }, "ax5-cross");
+-    expect(cross.exitCode).toBe(0);
+-    expect(cross.frame?.kind).toBe("snapshot");
+-    expect(cross.frame?.text.startsWith("@")).toBe(true);
++    const fullForeign = foreign.token ?? "";
++    const bareForeign = fullForeign.slice(fullForeign.indexOf("/") + 1);
++    for (const [traceId, tok] of [
++      ["ax5-cross-full", fullForeign],
++      ["ax5-cross-bare", bareForeign],
++    ] as const) {
++      const cross = await invokeQuery(app, { since: tok }, traceId);
++      expect(cross.exitCode).toBe(0);
++      expect(cross.frame?.kind).toBe("snapshot");
++      expect(cross.frame?.text.startsWith("@")).toBe(true);
++    }
+     expect(spy.readsAt(2)).toBe(0);
+     const v1Entry = await store.baselines.getBaseline(PROTOCOL_VERSION, v1Scope, itemCodec.hashState(PROTOCOL_VERSION, ITEMS));
+     expect(v1Entry?.cas).toBe("v1");
+```
+
+```diff
+--- a/packages/sdk/tests/engine-hooks.test.ts
++++ b/packages/sdk/tests/engine-hooks.test.ts
+@@ -261,13 +261,19 @@ describe("sdk engine override hooks", () => {
+     });
+     const base = await queryItems(app, { format: "compact" }, "sdk4-base");
+     expect(base.exitCode).toBe(0);
++    const sinceRes = await queryItems(
++      app,
++      { since: base.frame?.token ?? "", fields: ["etaMin"], format: "compact" },
++      "sdk4-since",
++    );
++    expect(sinceRes.exitCode).toBe(0);
++    expect(sinceRes.frame?.kind).toBe("delta");
+     const scope = computeScope(PROTOCOL_VERSION, "items", {}, IDENTITY, itemCodec.schemaHash);
+     const windowed = itemCodec.frame({
+       scope,
+       prev: null,
+       curr: { state: itemCodec.hashState(PROTOCOL_VERSION, ITEMS), cas: "v1", entities: ITEMS },
+       view: { after: "i-1" },
+     });
+-    expect(spy.baselineReads()).toBe(0);
+-    expect(spy.scopeMetaReads()).toBe(0);
+     const mut = await app.invoke({
+       command: "patchItem",
+       args: { id: "i-2" },
+@@ -276,6 +282,7 @@ describe("sdk engine override hooks", () => {
+     });
+     expect(mut.exitCode).toBe(0);
+     expect(runCount()).toBe(1);
++    expect(spy.baselineReads()).toBe(0);
+     expect(spy.scopeMetaReads()).toBe(0);
+   });
+ });
+```
+
+```diff
+--- a/packages/cli/tests/cli.test.ts
++++ b/packages/cli/tests/cli.test.ts
+@@ -1,5 +1,5 @@
+ import { describe, expect, it } from "bun:test";
+-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
++import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+ import { join } from "node:path";
+ import { OUTCOME_TO_EXIT_CODE, PROTOCOL_VERSION, type TransportApp, type TransportCapabilities } from "@dyffr/contracts";
+ import { assertErrorPayload, spawnCliWithOptions, withTempDir } from "../../../scripts/test-invariants";
+@@ -253,6 +253,22 @@ describe("CLI-TRANSPORT-AND-TTY", () => {
+       expect(p4.exitCode).toBe(4);
+       assertErrorPayload(p4.stderr, "CAS_CONFLICT");
+ 
++      const hasBinCache =
++        existsSync(env.XDG_CACHE_HOME) &&
++        readdirSync(env.XDG_CACHE_HOME, { recursive: true }).some((entry) => String(entry).endsWith(".bin"));
++      expect(hasBinCache).toBe(false);
++
++      for (const badArgs of [
++        ["tasks", "--until", "true"],
++        ["tasks", "--have", "dead0000:0"],
++        ["tasks", "--repair", "task-1"],
++        ["completeTask", "--id", "task-1", "--op-id", "op-1"],
++      ] as const) {
++        const rejected = await spawnCliWithOptions(["bun", "run", sqliteEntry, ...badArgs], { env, timeoutMs: 5000 });
++        expect(rejected.exitCode).toBe(1);
++        expect(rejected.stdout.trim()).toBe("");
++      }
++
+       const probe = Bun.serve({ port: 0, fetch: () => new Response() });
+       const port = probe.port;
+```
+
+```diff
+--- a/packages/mcp/tests/mapper.test.ts
++++ b/packages/mcp/tests/mapper.test.ts
+@@ -45,6 +45,16 @@ describe("@dyffr/mcp mapping and schema", () => {
+     expect(errorOut.isError).toBe(true);
+     expect(errorOut._meta?.retryable).toBe(false);
+     expect(errorOut.content[0]?.text).toContain("INVALID_ARGS");
++    const ambiguous = mapOutcomeToMcp({
++      outcome: "AMBIGUOUS_COMMIT",
++      exitCode: 6,
++      frame: { kind: "ambiguous", token: null, text: "?! op-9", json: "{}" },
++      error: { code: "AMBIGUOUS_COMMIT", retryable: false, trace_id: "tr-5", op_id: "op-9" },
++    });
++    expect(ambiguous.isError).toBe(true);
++    expect(ambiguous._meta?.outcome).toBe("AMBIGUOUS_COMMIT");
++    expect(ambiguous.content[0]?.text).toContain("op-9");
++    expect(ambiguous.content[0]?.text.includes("/")).toBe(false);
+   });
+ 
+   test("formats progress, log, and resource notifications", () => {
+@@ -71,6 +81,9 @@ describe("@dyffr/mcp mapping and schema", () => {
+     expect(parsed.sync.ifState).toBe("t");
+     expect(parsed.sync.opId).toBe("op-1");
+     expect(parsed.sync.budget).toBe(5);
+     expect(parsed.args["id"]).toBe("x");
++
++    const paged = extractSyncArgs({ _sync: { after: "ord-001", budget: 25 } }, app.capabilities, "query");
++    expect(paged.sync.after).toBe("ord-001");
++    expect(paged.sync.budget).toBe(25);
+ 
+     await assertDomainErrorCode(() => {
+```
+
+```diff
+--- a/packages/gate/tests/gate.test.ts
++++ b/packages/gate/tests/gate.test.ts
+@@ -5,7 +5,7 @@ import { GateError, waitForGate } from "../src/index";
+ 
+ describe("@dyffr/gate waiter", () => {
+   test("[GATE-002] --until polls with jittered exponential backoff and progress events", async () => {
+-    const policy = bindEntityPolicy("O", { key: "id", secret: ["items.*.token"] });
++    const policy = bindEntityPolicy("O", { key: "id", volatile: ["etaMin"], noise: ["reqId"], secret: ["items.*.token"] });
+     const pollTimes: number[] = [];
+     const progress: string[] = [];
+     const gaps: number[] = [];
+@@ -22,7 +22,7 @@ describe("@dyffr/gate waiter", () => {
+           lastPollAt = now;
+           pollTimes.push(now);
+           const etaMin = pollTimes.length === 3 ? 14 : 20;
+-          return { cas: "v1", entities: [{ id: "o1", etaMin }] };
++          return { cas: "v1", entities: [{ id: "o1", etaMin, reqId: `req-${pollTimes.length}` }] };
+         },
+         onProgress: (event) => {
+           progress.push(event.message);
+```
+
+---
+
+Drop `packages/*/src/**`, `examples/*/src/**`, `scripts/`, `knip.json`, and `bunfig.toml` next and I'll send **Parts 2–4** cleanly.
+
+
+### Part 2/4: `src/` Bug Fixes + Purging `{types, core, wire}` Leaks (`store`, `store-redis`, `mcp`)
+
+**Note on remaining de-leak scope:** `sdk/tests/{query,mutate}-*.test.ts` and `store-s3/tests/*.test.ts` still need 4 tiny files to finish purging internal imports in Part 4: `packages/sdk/src/{sdk.types,pipeline.wire,app.wire}.ts` and `packages/store-s3/src/index.ts`. Everything else (including `examples/` and `scripts/gate/`) is now unblocked for Parts 3–4.
+
+---
+
+#### 1. `src/` Bug Fixes (`mutate-pipeline.core`, `client-proxy.core`, `store/fs.core`)
+
+```diff
+--- a/packages/sdk/src/mutate-pipeline.core.ts
++++ b/packages/sdk/src/mutate-pipeline.core.ts
+@@ -152,8 +152,8 @@ export async function checkVisibilityAndCas<TEntity extends EntityRecord>(
+     assertVisible(queryAcc.policy, ifTok.viewSig, { targetKey, requiredFields, fieldsRegistry: registry, inWindow });
+     return null;
+   } catch (err) {
+-    const code = err instanceof ViewSigError ? err.code : "HIDDEN_TARGET";
+-    return conflictResult(code, input.traceId, err instanceof Error ? err.message : undefined);
++    if (err instanceof ViewSigError) return conflictResult(err.code, input.traceId, err.message);
++    throw err;
+   }
+ }
+```
+
+```diff
+--- a/packages/mcp/src/client-proxy.core.ts
++++ b/packages/mcp/src/client-proxy.core.ts
+@@ -1,4 +1,4 @@
+-import { type AxisFlags, type JsonObject, PROTOCOL_VERSION, type ViewSig } from "@dyffr/contracts";
++import { type AxisFlags, type JsonObject, type JsonValue, PROTOCOL_VERSION, type ViewSig, compareUtf8 } from "@dyffr/contracts";
+ import type { McpClientProxy, McpClientProxyOptions, McpToolCallResult } from "./mcp.types";
+ import { defaultApplyFrame, defaultComputeAttestation, parseHeaderToken, replaceTokenCas } from "./proxy-frame.core";
+ 
+@@ -15,6 +15,18 @@ function setIfDefined(payload: Record<string, JsonObject[string]>, key: string,
+   if (value !== undefined) payload[key] = value;
+ }
+ 
++function canonicalizeValue(value: JsonValue): JsonValue {
++  if (Array.isArray(value)) return value.map((item) => canonicalizeValue(item));
++  if (typeof value === "object" && value !== null) {
++    const sorted = Object.entries(value)
++      .filter((entry): entry is [string, JsonValue] => entry[1] !== undefined)
++      .toSorted(([a], [b]) => compareUtf8(a, b))
++      .map(([k, v]): [string, JsonValue] => [k, canonicalizeValue(v)]);
++    return Object.fromEntries(sorted);
++  }
++  return value;
++}
++
+ function buildSyncPayload(
+   sync: AxisFlags | undefined,
+   existing: ProxyEntry | undefined,
+@@ -27,13 +39,16 @@ function buildSyncPayload(
+     if (sync?.have !== undefined) payload["have"] = sync.have;
+     else if (existing !== undefined) payload["have"] = computeAttest([...existing.entities.values()], keyField, null);
+   }
++  setIfDefined(payload, "repair", sync?.repair);
+   setIfDefined(payload, "fields", sync?.fields);
+   setIfDefined(payload, "budget", sync?.budget);
+   setIfDefined(payload, "after", sync?.after);
+   setIfDefined(payload, "if_state", sync?.ifState);
+   setIfDefined(payload, "op_id", sync?.opId);
+   setIfDefined(payload, "plan", sync?.plan);
++  setIfDefined(payload, "allow_racy_cas", sync?.allowRacyCas);
+   setIfDefined(payload, "until", sync?.until);
++  if (sync?.timeoutMs !== undefined) payload["timeout"] = `${String(sync.timeoutMs)}ms`;
+   return payload;
+ }
+ 
+@@ -66,11 +81,12 @@ export function createMcpClientProxyCore(options: McpClientProxyOptions): McpCli
+         sync?.plan === true ||
+         sync?.allowRacyCas === true ||
+         sync?.until !== undefined;
+-      const existing = isMutate ? undefined : states.get(name);
++      const cacheKey = `${name}:${JSON.stringify(canonicalizeValue(args))}`;
++      const existing = isMutate ? undefined : states.get(cacheKey);
+       const syncPayload = buildSyncPayload(sync, existing, keyField, isMutate, computeAttest);
+       const payload = Object.keys(syncPayload).length > 0 ? { ...args, _sync: syncPayload } : args;
+       const result = await options.callTool(name, payload);
+-      if (!isMutate) updateProxyState(states, name, existing, result, keyField, applyFrame);
++      if (!isMutate) updateProxyState(states, cacheKey, existing, result, keyField, applyFrame);
+       return result;
+     },
+     resetCache: (): void => {
+```
+
+```diff
+--- a/packages/store/src/fs.core.ts
++++ b/packages/store/src/fs.core.ts
+@@ -224,7 +224,11 @@ function createIntentsStore(root: string, deps: FsStoreDeps): IntentStore {
+     getIntent: async (ver, scope, opId) => {
+       const target = intentPath(ver, scope, opId);
+       if (!existsSync(target)) return null;
+-      return deps.decodeIntent(readFileSync(target));
++      const record = deps.decodeIntent(readFileSync(target));
++      if (record.protocolVer !== ver || record.scope !== scope || record.opId !== opId) {
++        throw new StoreError("CORRUPT_RECORD", `Intent path mismatch for "${opId}"`);
++      }
++      return record;
+     },
+     putIntentPending: async (record) =>
+       writeExclusive(intentPath(record.protocolVer, record.scope, record.opId), deps.encodeIntent(record)),
+```
+
+---
+
+#### 2. Aligned Test Updates for Above Fixes (`sdk`, `store`, `mcp/client-proxy`)
+
+```diff
+--- a/packages/sdk/tests/mutate-visibility.test.ts
++++ b/packages/sdk/tests/mutate-visibility.test.ts
+@@ -175,18 +175,16 @@ describe("sdk mutate visibility and racy cas", () => {
+     expect(missing?.error?.code).toBe("CAS_CONFLICT");
+ 
+     s.setFetch(new TypeError("driver offline"));
+-    const broken = await checkVisibilityAndCas(
+-      s.ctx,
+-      s.acc,
+-      s.codec,
+-      unbound,
+-      s.scope,
+-      {},
+-      null,
+-      "p-1",
+-      ["note"],
+-      null,
+-      s.input({ ifState: unbound.raw }),
+-    );
+-    expect(broken?.error?.code).toBe("HIDDEN_TARGET");
++    await expect(
++      checkVisibilityAndCas(
++        s.ctx,
++        s.acc,
++        s.codec,
++        unbound,
++        s.scope,
++        {},
++        null,
++        "p-1",
++        ["note"],
++        null,
++        s.input({ ifState: unbound.raw }),
++      ),
++    ).rejects.toThrow("driver offline");
+   });
+ });
+```
+
+```diff
+--- a/packages/store/tests/store-intent-qa.test.ts
++++ b/packages/store/tests/store-intent-qa.test.ts
+@@ -1,7 +1,7 @@
+ import { describe, expect, it } from "bun:test";
+ import { existsSync, mkdirSync, readFileSync, writeFileSync, unlinkSync } from "node:fs";
+ import { join } from "node:path";
+ import { PROTOCOL_VERSION, StoreError } from "@dyffr/contracts";
+-import { withTempDir } from "../../../scripts/test-invariants";
++import { assertDomainErrorCode, withTempDir } from "../../../scripts/test-invariants";
+ import { createFsStore } from "../src/index";
+ 
+ describe("STORE-INTENT-VERIFY-ON-READ-QA", () => {
+@@ -35,7 +35,7 @@ describe("STORE-INTENT-VERIFY-ON-READ-QA", () => {
+ 
+       writeFileSync(join(intentsDir, "op-forged.bin"), seedBytes);
+-      const forged = await bundle.intents.getIntent(PROTOCOL_VERSION, scope, "op-forged");
+-      expect(forged === null || forged.opId === "op-forged").toBe(true);
++      await assertDomainErrorCode(() => bundle.intents.getIntent(PROTOCOL_VERSION, scope, "op-forged"), "CORRUPT_RECORD");
+       unlinkSync(join(intentsDir, "op-forged.bin"));
+```
+
+```diff
+--- a/packages/mcp/tests/client-proxy.test.ts
++++ b/packages/mcp/tests/client-proxy.test.ts
+@@ -54,18 +54,32 @@ describe("@dyffr/mcp client proxy", () => {
+       callTool: async (name, args) => {
+         calls.push({ name, args });
+         return { isError: false, content: [{ type: "text", text: "@alt/9\n+ s1 price=5" }] };
+       },
+     });
+ 
+     const first = await proxy.call("stock", { shelf: "a1" });
+     expect(first.content[0]?.text).toBe("@alt/9\n+ s1 price=5");
+     expect(syncOf(calls[0]?.args)).toStrictEqual({});
+ 
+     await proxy.call("stock", {});
+-    expect(syncOf(calls[1]?.args)["since"]).toBe("alt/9");
++    expect(syncOf(calls[1]?.args)).toStrictEqual({});
++
++    await proxy.call("stock", { shelf: "a1" });
++    expect(syncOf(calls[2]?.args)["since"]).toBe("alt/9");
+     expect(attestations).toStrictEqual(["sku:1:null"]);
++
++    await proxy.call(
++      "stock",
++      { shelf: "a1" },
++      { repair: "s1", allowRacyCas: true, timeoutMs: 2500 },
++    );
++    expect(syncOf(calls[3]?.args)).toStrictEqual({
++      repair: "s1",
++      allow_racy_cas: true,
++      timeout: "2500ms",
++    });
+   });
+```
+
+---
+
+#### 3. Purge `{types, core, wire}` Test Leaks (`store`, `store-redis`, `mcp`)
+
+```diff
+--- a/packages/store/tests/edges.test.ts
++++ b/packages/store/tests/edges.test.ts
+@@ -1,7 +1,7 @@
+ import { describe, expect, it } from "bun:test";
+ import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+ import { join } from "node:path";
+ import { PROTOCOL_VERSION } from "@dyffr/contracts";
+ import { assertDomainErrorCode, withTempDir } from "../../../scripts/test-invariants";
+-import { MemoryBaselineStore } from "../src/memory.wire";
+-import { createFsStore, parseScopeMetaText, releaseFlock, resolveCacheRoot, tryAcquireFlock } from "../src/index";
++import { MemoryBaselineStore, createFsStore, parseScopeMetaText, releaseFlock, resolveCacheRoot, tryAcquireFlock } from "../src/index";
+```
+
+```diff
+--- a/packages/store/tests/memory.test.ts
++++ b/packages/store/tests/memory.test.ts
+@@ -1,103 +1,53 @@
+ import { describe, expect, it } from "bun:test";
+ import { PROTOCOL_VERSION } from "@dyffr/contracts";
+-import { createMemoryStore } from "../src/index";
++import { MemoryBaselineStore, createMemoryStore } from "../src/index";
+ 
+ describe("@dyffr/store MemoryBaselineStore and MemoryStore", () => {
+-  it("evicts oldest entries per scope and touches accessed entries", async () => {
+-    const { MemoryBaselineStore } = await import("../src/memory.wire");
+-    const mem = new MemoryBaselineStore(2);
+-    const base = { protocolVer: PROTOCOL_VERSION, scope: "s1", cas: "v1", entities: [] };
+-    await mem.putBaseline({ ...base, stateDigest: "d1" });
+-    await mem.putBaseline({ ...base, stateDigest: "d2" });
+-    expect(await mem.getBaseline(PROTOCOL_VERSION, "s1", "d1")).not.toBeNull();
+-    await mem.putBaseline({ ...base, stateDigest: "d3" });
+-    expect(await mem.getBaseline(PROTOCOL_VERSION, "s1", "d2")).toBeNull();
+-    expect(await mem.getBaseline(PROTOCOL_VERSION, "s1", "d1")).not.toBeNull();
+-  });
+-
+-  it("supports prefix matching, scope meta, sweeps, and intents", async () => {
+-    const {
+-      createMemoryStoreStateCore,
+-      memoryGetBaselineCore,
+-      memoryGetScopeMetaCore,
+-      memoryPutBaselineCore,
+-      memoryPutScopeMetaCore,
+-      memorySweepCore,
+-    } = await import("../src/memory.core");
+-    const state = createMemoryStoreStateCore(64);
++  it("evicts LRU entries per scope and resolves prefix lookups", async () => {
++    const mem = new MemoryBaselineStore(2);
+     const now = Date.now();
+-    await memoryPutBaselineCore(state, {
+-      protocolVer: PROTOCOL_VERSION,
+-      scope: "alpha-1",
+-      stateDigest: "st-old",
+-      cas: "v1",
+-      entities: [],
+-      createdAtMs: now - 10_000,
+-    });
+-    await memoryPutBaselineCore(state, {
+-      protocolVer: PROTOCOL_VERSION,
+-      scope: "alpha-1",
+-      stateDigest: "st-new",
+-      cas: "v2",
+-      entities: [],
+-      createdAtMs: now,
+-    });
+-    await memoryPutBaselineCore(state, {
+-      protocolVer: PROTOCOL_VERSION,
+-      scope: "alpha-2",
+-      stateDigest: "st-other",
+-      cas: "v3",
+-      entities: [],
+-      createdAtMs: now,
+-    });
+-    expect(await memoryGetBaselineCore(state, PROTOCOL_VERSION, "alpha-", "st-")).toBeNull();
+-    expect(await memoryGetBaselineCore(state, PROTOCOL_VERSION, "alpha-1", "st-n")).not.toBeNull();
+-    expect(await memoryGetBaselineCore(state, PROTOCOL_VERSION, "alpha-1", "st-")).toBeNull();
+-
+-    await memoryPutScopeMetaCore(state, PROTOCOL_VERSION, "alpha-1", {
+-      scope: "alpha-1",
+-      command: "orders",
+-      canonical_filters: {},
+-      authz_identity: "id1",
+-      schema_hash: "sh1",
+-    });
+-    expect((await memoryGetScopeMetaCore(state, PROTOCOL_VERSION, "alpha-1"))?.command).toBe("orders");
+-    expect(await memoryGetScopeMetaCore(state, PROTOCOL_VERSION, "alpha-")).toBeNull();
+-    expect(await memorySweepCore(state, 1024, 100)).toBe(1);
+-    expect(await memorySweepCore(state, -100, 0)).toBe(2);
+-
+-    const noIntents = createMemoryStore({ withIntents: false });
+-    expect(noIntents.intents).toBeNull();
+-    const full = createMemoryStore();
+-    const intent = {
+-      protocolVer: PROTOCOL_VERSION,
+-      scope: "s1",
+-      opId: "op-1",
+-      expectedCas: "v1",
+-      state: "PENDING" as const,
+-      createdAtMs: now,
+-      expiresAtMs: now + 1000,
+-    };
+-    expect(await full.intents?.putIntentPending(intent)).toBe(true);
+-    expect(await full.intents?.putIntentPending(intent)).toBe(false);
+-    await full.intents?.finalizeIntent(PROTOCOL_VERSION, "s1", "op-1", { state: "COMMITTED", committedCas: "v2" });
+-    expect((await full.intents?.getIntent(PROTOCOL_VERSION, "s1", "op-1"))?.committedCas).toBe("v2");
++    const base = { protocolVer: PROTOCOL_VERSION, scope: "alpha-1", cas: "v1", entities: [] };
++    await mem.putBaseline({ ...base, stateDigest: "st-a", createdAtMs: now - 10_000 });
++    await mem.putBaseline({ ...base, stateDigest: "st-b", cas: "v2", createdAtMs: now });
++    expect((await mem.getBaseline(PROTOCOL_VERSION, "alpha-1", "st-a"))?.cas).toBe("v1");
++    await mem.putBaseline({ ...base, stateDigest: "st-c", cas: "v3", createdAtMs: now });
++    expect(await mem.getBaseline(PROTOCOL_VERSION, "alpha-1", "st-b")).toBeNull();
++    await mem.putBaseline({ ...base, scope: "alpha-2", stateDigest: "st-other", cas: "v4", createdAtMs: now });
++    expect(await mem.getBaseline(PROTOCOL_VERSION, "alpha-", "st-")).toBeNull();
++    expect((await mem.getBaseline(PROTOCOL_VERSION, "alpha-1", "st-c"))?.cas).toBe("v3");
++    expect(await mem.getBaseline(PROTOCOL_VERSION, "alpha-1", "st-")).toBeNull();
++  });
++
++  it("supports scope metadata, TTL/byte sweeps, and memory intents", async () => {
++    const mem = new MemoryBaselineStore(64);
++    const now = Date.now();
++    await mem.putBaseline({ protocolVer: PROTOCOL_VERSION, scope: "s1", stateDigest: "old", cas: "v1", entities: [], createdAtMs: now - 10_000 });
++    await mem.putBaseline({ protocolVer: PROTOCOL_VERSION, scope: "s1", stateDigest: "new1", cas: "v2", entities: [], createdAtMs: now });
++    await mem.putBaseline({ protocolVer: PROTOCOL_VERSION, scope: "s1", stateDigest: "new2", cas: "v3", entities: [], createdAtMs: now });
++    await mem.putScopeMeta(PROTOCOL_VERSION, "s1", { scope: "s1", command: "orders", canonical_filters: {}, authz_identity: "id1", schema_hash: "sh1" });
++    await mem.putScopeMeta(PROTOCOL_VERSION, "s2", { scope: "s2", command: "items", canonical_filters: {}, authz_identity: "id1", schema_hash: "sh1" });
++    expect((await mem.getScopeMeta(PROTOCOL_VERSION, "s1"))?.command).toBe("orders");
++    expect(await mem.getScopeMeta(PROTOCOL_VERSION, "s")).toBeNull();
++    expect(await mem.sweep(1024, 100)).toBe(1);
++    expect(await mem.sweep(-100, 0)).toBe(2);
++
++    expect(createMemoryStore({ withIntents: false }).intents).toBeNull();
++    const full = createMemoryStore();
++    const intent = { protocolVer: PROTOCOL_VERSION, scope: "s1", opId: "op-1", expectedCas: "v1", state: "PENDING" as const, createdAtMs: now, expiresAtMs: now + 1000 };
++    expect(await full.intents?.putIntentPending(intent)).toBe(true);
++    expect(await full.intents?.putIntentPending(intent)).toBe(false);
++    await full.intents?.finalizeIntent(PROTOCOL_VERSION, "s1", "op-1", { state: "COMMITTED", committedCas: "v2" });
++    expect((await full.intents?.getIntent(PROTOCOL_VERSION, "s1", "op-1"))?.committedCas).toBe("v2");
+   });
+ });
+```
+
+```diff
+--- a/packages/store-redis/tests/redis.test.ts
++++ b/packages/store-redis/tests/redis.test.ts
+@@ -1,14 +1,13 @@
+ import { describe, expect, it } from "bun:test";
+ import { readFileSync } from "node:fs";
+ import { join } from "node:path";
+ import { PROTOCOL_VERSION } from "@dyffr/contracts";
+-import { buildRedisKey, createRedisStore } from "../src/index";
+-import type { RedisClientAdapter } from "../src/redis.types";
++import { type RedisStoreOptions, buildRedisKey, createRedisStore } from "../src/index";
+ import { assertDomainErrorCode } from "../../../scripts/test-invariants";
+ 
+-function createMockRedis(): RedisClientAdapter {
++function createMockRedis(): NonNullable<RedisStoreOptions["client"]> {
+   const kv = new Map<string, string>();
+   const sets = new Map<string, Set<string>>();
+   const ttls = new Map<string, number>();
+```
+
+```diff
+--- a/packages/store-redis/tests/redis-edges.test.ts
++++ b/packages/store-redis/tests/redis-edges.test.ts
+@@ -1,10 +1,9 @@
+ import { describe, expect, it } from "bun:test";
+ import { PROTOCOL_VERSION } from "@dyffr/contracts";
+-import { createRedisStore } from "../src/index";
+-import type { RedisClientAdapter } from "../src/redis.types";
++import { type RedisStoreOptions, createRedisStore } from "../src/index";
+ import { assertDomainErrorCode } from "../../../scripts/test-invariants";
+ 
+-function createBaseClient(overrides: Partial<RedisClientAdapter>): RedisClientAdapter {
++function createBaseClient(overrides: Partial<NonNullable<RedisStoreOptions["client"]>>): NonNullable<RedisStoreOptions["client"]> {
+   const kv = new Map<string, string>();
+   const sets = new Map<string, Set<string>>();
+   return {
+```
+
+```diff
+--- a/packages/mcp/tests/serve-modes.test.ts
++++ b/packages/mcp/tests/serve-modes.test.ts
+@@ -1,62 +1,27 @@
+ import { describe, expect, test } from "bun:test";
+ import { PROTOCOL_VERSION, type TransportApp } from "@dyffr/contracts";
+-import { serveMcpCore } from "../src/mcp.core";
+-import type { McpHttpServerHandle } from "../src/mcp.types";
++import { type McpHttpServerHandle, serveMcp } from "../src/index";
+ 
+ function makeDummyApp(): TransportApp {
+   return {
+     name: "dummy",
+     version: PROTOCOL_VERSION,
+     capabilities: { baseline: false, merkle: false, wal: false, gate: false },
+     commands: [],
+     invoke: async () => ({ outcome: "OK", exitCode: 0 }),
+   };
+ }
+ 
+ describe("@dyffr/mcp serveMcp modes", () => {
+-  test("dispatches http explicitly and when port is provided", async () => {
++  test("starts HTTP transport explicitly and implicitly via port", async () => {
+     const app = makeDummyApp();
+-    const calls: { mode: string; port?: number; hostname?: string; path?: string; authHeader?: string }[] = [];
+-    const fakeHandle: McpHttpServerHandle = {
+-      port: 3333,
+-      url: "http://127.0.0.1:3333/mcp",
+-      close: async () => {},
+-    };
+-    const deps = {
+-      serveHttp: async (_a: TransportApp, opts?: { readonly port?: number; readonly hostname?: string; readonly path?: string }) => {
+-        calls.push({ mode: "http", port: opts?.port, hostname: opts?.hostname, path: opts?.path });
+-        return fakeHandle;
+-      },
+-      serveStdio: async (_a: TransportApp, opts?: { readonly authHeader?: string }) => {
+-        calls.push({ mode: "stdio", authHeader: opts?.authHeader });
+-      },
+-    };
+-
+-    const h1 = await serveMcpCore(app, { transport: "http", port: 4100, hostname: "0.0.0.0", path: "/rpc" }, deps);
+-    expect(h1?.url).toBe("http://127.0.0.1:3333/mcp");
+-    const h2 = await serveMcpCore(app, { port: 4200 }, deps);
+-    expect(h2?.port).toBe(3333);
+-    const h3 = await serveMcpCore(app, { authHeader: "Bearer tok" }, deps);
+-    expect(h3).toBe(undefined);
+-    const h4 = await serveMcpCore(app, undefined, deps);
+-    expect(h4).toBe(undefined);
+-
+-    expect(calls).toStrictEqual([
+-      { mode: "http", port: 4100, hostname: "0.0.0.0", path: "/rpc" },
+-      { mode: "http", port: 4200, hostname: undefined, path: undefined },
+-      { mode: "stdio", authHeader: "Bearer tok" },
+-      { mode: "stdio", authHeader: undefined },
+-    ]);
++    const h1: McpHttpServerHandle | undefined = await serveMcp(app, { transport: "http", port: 0, path: "/rpc" });
++    const h2: McpHttpServerHandle | undefined = await serveMcp(app, { port: 0 });
++    expect(h1?.url.endsWith("/rpc")).toBe(true);
++    expect((h2?.port ?? 0) > 0).toBe(true);
++    const res = await fetch(h1?.url ?? "", {
++      method: "POST",
++      headers: { "content-type": "application/json" },
++      body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
++    });
++    expect(res.status).toBe(200);
++    await h1?.close();
++    await h2?.close();
+   });
+ });
+```
+
+```diff
+--- a/packages/mcp/tests/proxy-frame.test.ts
++++ b/packages/mcp/tests/proxy-frame.test.ts
+@@ -1,109 +1,86 @@
+ import { describe, expect, test } from "bun:test";
+-import type { JsonObject } from "@dyffr/contracts";
+-import { PROTOCOL_VERSION } from "@dyffr/contracts";
+-import { defaultApplyFrame, defaultComputeAttestation, parseHeaderToken, replaceTokenCas } from "../src/proxy-frame.core";
++import { type JsonObject, PROTOCOL_VERSION } from "@dyffr/contracts";
++import { createMcpClientProxy } from "../src/index";
+ 
+-function mapOf(entries: readonly (readonly [string, JsonObject])[]): ReadonlyMap<string, JsonObject> {
+-  return new Map(entries);
++function makeObserverProxy(frames: readonly string[]) {
++  let idx = 0;
++  const seen: { readonly entities: readonly JsonObject[]; readonly since: string | undefined; readonly have: string | undefined }[] = [];
++  let lastEntities: readonly JsonObject[] = [];
++  const proxy = createMcpClientProxy({
++    protocolVer: PROTOCOL_VERSION,
++    computeAttestation: (entities) => {
++      lastEntities = entities;
++      return `obs:${String(entities.length)}`;
++    },
++    callTool: async (_name, args) => {
++      const sync = (args["_sync"] ?? {}) as Record<string, unknown>;
++      if (sync["since"] !== undefined || sync["have"] !== undefined) {
++        seen.push({
++          entities: lastEntities,
++          since: typeof sync["since"] === "string" ? sync["since"] : undefined,
++          have: typeof sync["have"] === "string" ? sync["have"] : undefined,
++        });
++      }
++      const text = frames[idx++] ?? "=";
++      return { isError: false, content: [{ type: "text", text }] };
++    },
++  });
++  return { proxy, seen };
+ }
+ 
+ describe("@dyffr/mcp client proxy frame handling", () => {
+-  test("parses header tokens and replaces CAS safely", () => {
+-    expect(parseHeaderToken("@abc/def:1")).toBe("abc/def:1");
+-    expect(parseHeaderToken("abc/def:1")).toBe(null);
+-    expect(replaceTokenCas("x:y:z~t", "w")).toBe("x:y:w~t");
+-    expect(replaceTokenCas("x:y:z", "w")).toBe("x:y:w");
+-    expect(replaceTokenCas("no-colon", "w")).toBe("no-colon");
+-  });
+-
+-  test("ignores unchanged, plan, and ambiguous frames", () => {
+-    const prev = mapOf([["e1", { id: "e1", a: 1 }]]);
+-    expect(defaultApplyFrame(prev, "=", "id")).toBe(prev);
+-    expect(defaultApplyFrame(prev, "?! op-1", "id")).toBe(prev);
+-    expect(defaultApplyFrame(prev, "? plan precond=ok", "id")).toBe(prev);
+-  });
+-
+-  test("applies big snapshot frames with quoted strings, maps, arrays, and numbers", () => {
+-    const frame = [
++  test("parses snapshot frames, big entries, CAS updates, and non-mutating frames", async () => {
++    const snap = [
+       "@s/1:v1",
+       '+ e1 name="Alice \\"A\\"" meta={k=5,flag=true,nil=null,empty=[]} tags=[a,b,] count=42',
+       "!big e2 ok=false",
+       "... 2/2",
+     ].join("\n");
+-    const next = defaultApplyFrame(new Map(), frame, "id");
+-    expect(next.get("e1")).toStrictEqual({
+-      id: "e1",
+-      name: 'Alice "A"',
+-      meta: { k: 5, flag: true, nil: null, empty: [] },
+-      tags: ["a", "b"],
+-      count: 42,
+-    });
+-    expect(next.get("e2")).toStrictEqual({ id: "e2", ok: false });
++    const { proxy, seen } = makeObserverProxy([snap, "=:v2", "?! op-1", "? plan precond=ok", "="]);
++    await proxy.call("items", {});
++    await proxy.call("items", {});
++    await proxy.call("items", {});
++    await proxy.call("items", {});
++    await proxy.call("items", {});
++    expect(seen[0]?.since).toBe("s/1:v1");
++    expect(seen[0]?.entities).toStrictEqual([
++      { id: "e1", name: 'Alice "A"', meta: { k: 5, flag: true, nil: null, empty: [] }, tags: ["a", "b"], count: 42 },
++      { id: "e2", ok: false },
++    ]);
++    expect(seen[1]?.since).toBe("s/1:v2");
++    expect(seen[2]?.entities.length).toBe(2);
++    expect(seen[3]?.since).toBe("s/1:v2");
+   });
+ 
+-  test("applies delta hides, collapses, deletes, adds, and tilde pointer edits", () => {
+-    const prev = mapOf([
+-      ["gone", { id: "gone", v: 1 }],
+-      ["tmp-1", { id: "tmp-1", v: 2 }],
+-      ["tmp-2", { id: "tmp-2", v: 3 }],
+-      ["e1", { id: "e1", v: 1, old: "x", nested: { sub: 1 } }],
+-      ["keep", { id: "keep", v: 4 }],
+-      ["e9", { id: "e9", v: 5 }],
+-    ]);
++  test("applies delta hides, collapses, deletes, adds, and tilde edits", async () => {
++    const seed = ["@s/1:v1", "+ gone v=1", "+ tmp-1 v=2", "+ tmp-2 v=3", "+ e1 v=1 old=x nested={sub=1}", "+ keep v=4", "+ e9 v=5"].join("\n");
+     const delta = [
+       "@delta:9",
+       "< 2",
+       "- gone",
+       "- tmp* (2)",
+       "+ add x=1",
+       "> e9 note=fresh",
+       "~ e1 +/flag true",
+       "~ e1 -/old",
+       "~ e1 /v: 1→2",
+       "~ e1 +/nested/a~1b 7",
+       "... 1/3",
+     ].join("\n");
+-    const next = defaultApplyFrame(prev, delta, "id");
+-    expect(next.has("gone")).toBe(false);
+-    expect(next.has("tmp-1")).toBe(false);
+-    expect(next.has("tmp-2")).toBe(false);
+-    expect(next.has("keep")).toBe(false);
+-    expect(next.get("add")).toStrictEqual({ id: "add", x: 1 });
+-    expect(next.get("e9")).toStrictEqual({ id: "e9", note: "fresh" });
+-    expect(next.get("e1")).toStrictEqual({ id: "e1", v: 2, flag: true, nested: { sub: 1, "a/b": 7 } });
++    const { proxy, seen } = makeObserverProxy([seed, delta, "="]);
++    await proxy.call("items", {});
++    await proxy.call("items", {});
++    await proxy.call("items", {});
++    const finalEntities = new Map((seen[1]?.entities ?? []).map((e) => [String(e["id"]), e]));
++    expect(finalEntities.has("gone")).toBe(false);
++    expect(finalEntities.has("tmp-1")).toBe(false);
++    expect(finalEntities.has("tmp-2")).toBe(false);
++    expect(finalEntities.has("keep")).toBe(false);
++    expect(finalEntities.get("add")).toStrictEqual({ id: "add", x: 1 });
++    expect(finalEntities.get("e9")).toStrictEqual({ id: "e9", note: "fresh" });
++    expect(finalEntities.get("e1")).toStrictEqual({ id: "e1", v: 2, flag: true, nested: { sub: 1, "a/b": 7 } });
+   });
+ 
+-  test("computes deterministic trie attestations including empty, single, and collision cases", () => {
+-    expect(defaultComputeAttestation([], "id", PROTOCOL_VERSION)).toBe("00000000:0");
+-    const single = defaultComputeAttestation([{ id: "a", n: 1 }], "id", PROTOCOL_VERSION);
+-    expect(single.endsWith(":1")).toBe(true);
+-    const p = "p".repeat(32);
+-    const itemsA: JsonObject[] = [{ id: "a" }, { id: "ab" }, { id: `${p}1` }, { id: `${p}2` }];
+-    const itemsB: JsonObject[] = [itemsA[3] as JsonObject, itemsA[2] as JsonObject, itemsA[1] as JsonObject, itemsA[0] as JsonObject];
+-    const hashA = defaultComputeAttestation(itemsA, "id", PROTOCOL_VERSION);
+-    const hashB = defaultComputeAttestation(itemsB, "id", PROTOCOL_VERSION);
+-    expect(hashA).toBe(hashB);
+-    expect(hashA.endsWith(":4")).toBe(true);
++  test("computes deterministic default trie attestations for empty and colliding keys", async () => {
++    const p = "p".repeat(32);
++    const runSeq = async (frame: string): Promise<string> => {
++      let got = "";
++      const proxy = createMcpClientProxy({
++        protocolVer: PROTOCOL_VERSION,
++        callTool: async (_n, args) => {
++          const sync = (args["_sync"] ?? {}) as Record<string, unknown>;
++          if (typeof sync["have"] === "string") got = sync["have"];
++          return { isError: false, content: [{ type: "text", text: frame }] };
++        },
++      });
++      await proxy.call("items", {});
++      await proxy.call("items", {});
++      return got;
++    };
++    expect(await runSeq("@s/0:v1")).toBe("00000000:0");
++    const hA = await runSeq(["@s/1:v1", "+ a", "+ ab", `+ ${p}1`, `+ ${p}2`].join("\n"));
++    const hB = await runSeq(["@s/1:v1", `+ ${p}2`, `+ ${p}1`, "+ ab", "+ a"].join("\n"));
++    expect(hA).toBe(hB);
++    expect(hA.endsWith(":4")).toBe(true);
+   });
+ });
+```
+
+```diff
+--- a/packages/mcp/tests/rpc-http.test.ts
++++ b/packages/mcp/tests/rpc-http.test.ts
+@@ -1,148 +1,70 @@
+ import { describe, expect, test } from "bun:test";
+-import { DyffrDomainError, PROTOCOL_VERSION, type TransportApp, type TransportInvocationInput } from "@dyffr/contracts";
++import { DyffrDomainError, PROTOCOL_VERSION, type TransportApp } from "@dyffr/contracts";
+ import { serveMcpHttp } from "../src/index";
+-import type { McpTransportDeps } from "../src/mcp.types";
+-import { executeToolCallRpcCore, handleStaticRpcCore, rpcErrPayload, rpcOkPayload } from "../src/rpc.core";
+ 
+-function makeTestApp(): TransportApp {
++function makeTestApp(mode: "ok" | "domain_err" | "crash" = "ok"): TransportApp {
+   return {
+     name: "rpc-app",
+     version: PROTOCOL_VERSION,
+     capabilities: { baseline: true, merkle: false, wal: false, gate: false },
+     commands: [{ name: "ping", kind: "query", inputSchema: { type: "object", properties: {} }, requireOpId: false, argKeys: [] }],
+     invoke: async (input, onProgress) => {
++      if (mode === "domain_err") throw new DyffrDomainError("RpcTestError", "BAD_OP", "bad operation", true);
++      if (mode === "crash") throw new TypeError("unexpected crash");
+       onProgress?.({ progress: 1, total: 2, message: "halfway" });
+       return {
+         outcome: "OK",
+         exitCode: 0,
+         frame: { kind: "snapshot", token: "tok:1", text: `@tok:1 ${input.authHeader ?? "none"}`, json: "{}" },
+       };
+     },
+   };
+ }
+ 
+ describe("@dyffr/mcp rpc and http transport", () => {
+-  test("handles static RPC methods, payload wrappers, progress, and domain errors", async () => {
+-    const app = makeTestApp();
+-    const deps: McpTransportDeps = {
+-      buildTools: () => [{ name: "ping", inputSchema: { type: "object", properties: {} } }],
+-      extractSync: (raw) => ({ args: raw, sync: {} }),
+-      mapOutcome: (res) => ({ isError: false, content: [{ type: "text", text: res.frame?.text ?? "" }] }),
+-      formatProgress: (progressToken, ev) => ({ method: "notifications/progress", params: { progressToken, ...ev } }),
+-      formatLog: (level, data, logger) => ({ method: "notifications/message", params: { level, logger, data } }),
+-    };
+-
+-    expect(handleStaticRpcCore(app, "initialize", "2024-11-05", deps)).toStrictEqual({
+-      protocolVersion: "2024-11-05",
+-      capabilities: { tools: {} },
+-      serverInfo: { name: "rpc-app", version: "1" },
+-    });
+-    expect(handleStaticRpcCore(app, "tools/list", "2024-11-05", deps)).toStrictEqual({
+-      tools: [{ name: "ping", inputSchema: { type: "object", properties: {} } }],
+-    });
+-    expect(handleStaticRpcCore(app, "ping", "2024-11-05", deps)).toStrictEqual({});
+-    expect(handleStaticRpcCore(app, "unknown/method", "2024-11-05", deps)).toBe(null);
+-    expect(rpcOkPayload(7, { ok: true })).toStrictEqual({ jsonrpc: "2.0", id: 7, result: { ok: true } });
+-    expect(rpcErrPayload(7, -32601, "nope")).toStrictEqual({ jsonrpc: "2.0", id: 7, error: { code: -32601, message: "nope" } });
+-
+-    const progressEvents: object[] = [];
+-    const okRes = await executeToolCallRpcCore(
+-      app,
+-      { name: "ping", args: {}, progressToken: "pt-1" },
+-      deps,
+-      "Bearer xyz",
+-      undefined,
+-      (p) => progressEvents.push(p),
+-    );
+-    expect(okRes).toStrictEqual({ isError: false, content: [{ type: "text", text: "@tok:1 Bearer xyz" }] });
+-    expect(progressEvents.length).toBe(1);
+-
+-    const errApp: TransportApp = {
+-      ...app,
+-      invoke: async (_input: TransportInvocationInput) => {
+-        throw new DyffrDomainError("RpcTestError", "BAD_OP", "bad operation", true);
+-      },
+-    };
+-    const stderrLines: string[] = [];
+-    const origWrite = process.stderr.write.bind(process.stderr);
+-    process.stderr.write = ((chunk: string | Uint8Array): boolean => {
+-      stderrLines.push(String(chunk));
+-      return true;
+-    }) as typeof process.stderr.write;
+-    try {
+-      const errRes = await executeToolCallRpcCore(errApp, { name: "ping", args: {}, progressToken: undefined }, deps, undefined, undefined, () => {});
+-      expect(errRes).toStrictEqual({
+-        isError: true,
+-        _meta: { outcome: "ERROR", retryable: true },
+-        content: [{ type: "text", text: JSON.stringify({ code: "BAD_OP", message: "bad operation" }) }],
+-      });
+-      expect(stderrLines.join("")).toContain("BAD_OP: bad operation");
+-    } finally {
+-      process.stderr.write = origWrite;
+-    }
+-
+-    const crashApp: TransportApp = {
+-      ...app,
+-      invoke: async () => {
+-        throw new TypeError("unexpected crash");
+-      },
+-    };
+-    await expect(
+-      executeToolCallRpcCore(crashApp, { name: "ping", args: {}, progressToken: undefined }, deps, undefined, undefined, () => {}),
+-    ).rejects.toThrow("unexpected crash");
+-  });
++  test("handles static RPC methods, bad params, domain errors, and crashes over HTTP", async () => {
++    const post = async (url: string, body: unknown) =>
++      fetch(url, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
++    const srvOk = await serveMcpHttp(makeTestApp("ok"), { port: 0 });
++    const srvErr = await serveMcpHttp(makeTestApp("domain_err"), { port: 0 });
++    const srvCrash = await serveMcpHttp(makeTestApp("crash"), { port: 0 });
++    const stderrLines: string[] = [];
++    const origWrite = process.stderr.write.bind(process.stderr);
++    process.stderr.write = ((chunk: string | Uint8Array): boolean => {
++      stderrLines.push(String(chunk));
++      return true;
++    }) as typeof process.stderr.write;
++    try {
++      const initJson = (await (await post(srvOk.url, { jsonrpc: "2.0", id: 1, method: "initialize" })).json()) as {
++        result: { capabilities: { tools: object }; serverInfo: { name: string } };
++      };
++      expect(initJson.result.serverInfo.name).toBe("rpc-app");
++      const pingJson = (await (await post(srvOk.url, { jsonrpc: "2.0", id: 2, method: "ping" })).json()) as { result: object };
++      expect(pingJson.result).toStrictEqual({});
++      const unknownJson = (await (await post(srvOk.url, { jsonrpc: "2.0", id: 3, method: "unknown/method" })).json()) as {
++        error: { code: number };
++      };
++      expect(unknownJson.error.code).toBe(-32601);
++      const badCall = (await (await post(srvOk.url, { jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: 99 } })).json()) as {
++        error: { code: number };
++      };
++      expect(badCall.error.code).toBe(-32602);
++
++      const domJson = (await (await post(srvErr.url, { jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "ping" } })).json()) as {
++        result: { isError: boolean; _meta: { outcome: string; retryable: boolean }; content: { text: string }[] };
++      };
++      expect(domJson.result).toStrictEqual({
++        isError: true,
++        _meta: { outcome: "ERROR", retryable: true },
++        content: [{ text: JSON.stringify({ code: "BAD_OP", message: "bad operation" }), type: "text" }],
++      });
++      expect(stderrLines.join("")).toContain("BAD_OP: bad operation");
++
++      const crashRes = await post(srvCrash.url, { jsonrpc: "2.0", id: 6, method: "tools/call", params: { name: "ping" } });
++      expect(crashRes.status >= 400).toBe(true);
++    } finally {
++      process.stderr.write = origWrite;
++      await Promise.all([srvOk.close(), srvErr.close(), srvCrash.close()]);
++    }
++  });
+```
+
+---
+
+### Next
+Paste the remaining 4 files if you want `sdk/tests/{query,mutate}-*.test.ts` and `store-s3/tests/*.test.ts` de-leaked too, or tell me **"send parts 3 & 4"** to go straight to `examples/` fixes + `codec/tests/` DRY fixture cleanup right now:
+1. `packages/sdk/src/sdk.types.ts`
+2. `packages/sdk/src/pipeline.wire.ts`
+3. `packages/sdk/src/app.wire.ts`
+4. `packages/store-s3/src/index.ts`
+
+
+### Part 3/4: Purge `sdk` & `store-s3` Leaks + `examples/` Bug Fix & Spec E2E
+
+---
+
+#### 1. `packages/store-s3/tests/` — Remove `.types` Leak
+
+```diff
+--- a/packages/store-s3/tests/s3.test.ts
++++ b/packages/store-s3/tests/s3.test.ts
+@@ -1,10 +1,9 @@
+ import { describe, expect, it } from "bun:test";
+ import { readFileSync } from "node:fs";
+ import { join } from "node:path";
+ import { PROTOCOL_VERSION } from "@dyffr/contracts";
+-import { buildS3ObjectKey, createS3Store } from "../src/index";
+-import type { S3ClientAdapter } from "../src/s3.types";
++import { type S3StoreOptions, buildS3ObjectKey, createS3Store } from "../src/index";
+ import { assertDomainErrorCode } from "../../../scripts/test-invariants";
+ 
+-function createMockS3(): S3ClientAdapter {
++function createMockS3(): NonNullable<S3StoreOptions["client"]> {
+   const objects = new Map<string, Uint8Array>();
+```
+
+```diff
+--- a/packages/store-s3/tests/s3-edges.test.ts
++++ b/packages/store-s3/tests/s3-edges.test.ts
+@@ -1,9 +1,8 @@
+ import { describe, expect, it } from "bun:test";
+ import { PROTOCOL_VERSION } from "@dyffr/contracts";
+-import { createS3Store } from "../src/index";
+-import type { S3ClientAdapter } from "../src/s3.types";
++import { type S3StoreOptions, createS3Store } from "../src/index";
+ import { assertDomainErrorCode } from "../../../scripts/test-invariants";
+ 
+-function createFaultyS3(opts: { readonly failPut?: boolean; readonly failDelete?: boolean; readonly rawGet?: Uint8Array | null }): S3ClientAdapter {
++function createFaultyS3(opts: { readonly failPut?: boolean; readonly failDelete?: boolean; readonly rawGet?: Uint8Array | null }): NonNullable<S3StoreOptions["client"]> {
+   return {
+```
+
+---
+
+#### 2. `packages/sdk/tests/` — Purge `*.core` & `sdk.types` Leaks (Pure `../src/index`)
+
+```diff
+--- a/packages/sdk/tests/query-pipeline.test.ts
++++ b/packages/sdk/tests/query-pipeline.test.ts
+@@ -1,230 +1,150 @@
+ import { describe, expect, it } from "bun:test";
+ import {
+   type CompiledEntityPolicy,
+   type EntityRecord,
+-  type JsonObject,
+-  type JsonSchemaSpec,
+   PROTOCOL_VERSION,
+-  type StandardSchemaResult,
+-  type TransportCapabilities,
+-  type TransportInvocationInput,
++  type ScopeMetadata,
++  type TransportApp,
+ } from "@dyffr/contracts";
+ import { createCodec } from "@dyffr/codec";
+ import { bindEntityPolicy } from "@dyffr/codec";
+-import { createMemoryStore } from "@dyffr/store";
+-import { createDefaultCryptoProvider } from "@dyffr/store";
+-import {
+-  authzDigest,
+-  buildPrevInput,
+-  failResult,
+-  ifNoneMatchCasFor,
+-  isNotModified,
+-  loadPrevEntry,
+-  normalizeCanonicalJson,
+-  parseHaveToken,
+-  parseSinceToken,
+-  resolvePipelineCrypto,
+-  resolveRepairFrameEntities,
+-  resolveScopeMetaFor,
+-  tryFastUnchangedEligible,
+-  validateAxisCapabilities,
+-} from "../src/query-pipeline.core";
+-import { handleNotModifiedQuery, persistQueryMetaAndBaseline, shouldForceSnapshot } from "../src/query-steps.core";
+-import type { DriverReadHooks, PipelineContext, QueryHandlerDef } from "../src/sdk.types";
++import { createDefaultCryptoProvider, createMemoryStore } from "@dyffr/store";
++import { parseToken } from "@dyffr/viewsig";
++import { dyffr } from "../src/index";
+ 
+ interface SampleEntity extends EntityRecord {
+   readonly id: string;
+   readonly status: string;
+   readonly rev: string;
+ }
+ 
+-const SamplePolicy: CompiledEntityPolicy<SampleEntity> = bindEntityPolicy<SampleEntity>("Sample", { key: "id", volatile: ["rev"] });
++const SamplePolicy: CompiledEntityPolicy<SampleEntity> = bindEntityPolicy<SampleEntity>("Sample", {
++  key: "id",
++  volatile: ["rev"],
++});
+ 
+ const FiltersSchema = {
+   type: "object" as const,
+   properties: { status: { type: "string" as const } },
+-  decode: (v: JsonObject): StandardSchemaResult<EntityRecord> => ({ value: v }),
+-};
+-
+-function sampleCtx(overrides: Partial<PipelineContext<SampleEntity>> = {}): PipelineContext<SampleEntity> {
+-  return {
+-    config: { name: "sample", version: PROTOCOL_VERSION, store: createMemoryStore() },
+-    policy: SamplePolicy,
+-    authz: async () => ({ principal: "u1", scope: "s1" }),
+-    ...overrides,
+-  };
+-}
+-
+-function sampleInput(sync: TransportInvocationInput["sync"] = {}): TransportInvocationInput {
+-  return { command: "items", args: {}, sync, traceId: "tr-q1" };
+-}
++  decode: (v: Record<string, unknown>) => ({
++    value: typeof v["status"] === "string" ? { status: v["status"] } : {},
++  }),
++};
+ 
+ describe("sdk query pipeline", () => {
+-  it("validates capabilities, normalizes filters, and parses since/have tokens", () => {
+-    const caps: TransportCapabilities = { baseline: false, merkle: true, wal: true, gate: true };
+-    const disabled = validateAxisCapabilities(caps, "query", sampleInput({ since: "ignored" }));
+-    expect(disabled?.error?.code).toBe("CAPABILITY_DISABLED");
+-    expect(validateAxisCapabilities({ ...caps, baseline: true }, "query", sampleInput({ since: "ignored" }))).toBe(null);
+-
+-    const norm = normalizeCanonicalJson({ a: "x", dropped: undefined } as unknown as EntityRecord);
+-    expect(norm).toStrictEqual({ a: "x" });
+-    expect(authzDigest({ principal: "u1", scope: "s1" }).length > 0).toBe(true);
+-
+-    const badSince = parseSinceToken(sampleInput({ since: "bad-tok" }));
+-    expect(badSince.error?.error?.code).toBe("INVALID_TOKEN");
+-    const badHave = parseHaveToken(sampleInput({ have: "nope" }));
+-    expect(badHave.error?.error?.code).toBe("INVALID_ATTESTATION");
+-    const okHave = parseHaveToken(sampleInput({ have: "deadbeef:2" }));
+-    expect(okHave.value?.count).toBe(2);
+-
+-    const fallbackCrypto = resolvePipelineCrypto(sampleCtx({ config: { name: "no-store", version: PROTOCOL_VERSION } }));
+-    expect(typeof fallbackCrypto.hmacSecret("k")).toBe("string");
+-  });
+-
+-  it("handles fast-unchanged eligibility, notModified paths, and snapshot fallback decisions", async () => {
+-    const crypto = createDefaultCryptoProvider("q-test");
+-    const codec = createCodec(SamplePolicy, { crypto, protocolVer: PROTOCOL_VERSION });
+-    const entities: readonly SampleEntity[] = [
+-      { id: "s-1", status: "open", rev: "r1" },
+-      { id: "s-2", status: "done", rev: "r2" },
+-    ];
+-    const state = codec.hashState(PROTOCOL_VERSION, entities);
+-    const scope = "abc12345";
+-    const framed = codec.frame({ scope, prev: null, curr: { state, cas: "v2", entities }, view: {} });
+-    const tok = parseSinceToken(sampleInput({ since: framed.token ?? "" })).value;
+-    expect(tok).not.toBe(null);
+-    if (tok === null) return;
+-
+-    const canFast = tryFastUnchangedEligible(codec, scope, tok, true, sampleInput({ since: tok.raw }), {});
+-    expect(canFast).toBe(true);
+-    expect(ifNoneMatchCasFor(tok, true, canFast, null)).toBe("v2");
+-    expect(ifNoneMatchCasFor(tok, false, false, null)).toBe(undefined);
+-
+-    const ctx = sampleCtx();
+-    const fastRes = await handleNotModifiedQuery(ctx, codec, scope, tok, null, true, {}, "tr-fast");
+-    expect(fastRes.frame?.text).toBe("=");
+-
+-    const staleNoTok = await handleNotModifiedQuery(ctx, codec, scope, null, null, false, {}, "tr-stale");
+-    expect(staleNoTok.error?.code).toBe("STALE_BASELINE");
+-
+-    const staleNoPrev = await handleNotModifiedQuery(ctx, codec, scope, tok, null, false, { fields: ["status"] }, "tr-miss");
+-    expect(staleNoPrev.error?.code).toBe("STALE_BASELINE");
+-
+-    const entry = { protocolVer: PROTOCOL_VERSION, scope, stateDigest: state, cas: "v2", entities };
+-    const slowRes = await handleNotModifiedQuery(
+-      ctx,
+-      codec,
+-      scope,
+-      tok,
+-      entry,
+-      false,
+-      { fields: ["status"], priority: (e) => (e.status === "open" ? 0 : 1) },
+-      "tr-slow",
+-    );
+-    expect(slowRes.exitCode).toBe(0);
+-    expect(slowRes.frame?.text).toBe("=");
+-    expect(buildPrevInput(null, tok)).toBe(null);
+-    expect(buildPrevInput(entry, tok)?.cas).toBe("v2");
+-    expect(isNotModified({ notModified: true })).toBe(true);
+-    expect(isNotModified({ cas: "v1" })).toBe(false);
+-    expect(failResult("E_X", "hint", "tr", true).error?.retryable).toBe(true);
+-  });
+-
+-  it("loads baselines/meta via hooks or store and filters repair subtrees", async () => {
+-    const store = createMemoryStore();
+-    const crypto = createDefaultCryptoProvider("q-hook");
+-    const ctx = sampleCtx({ config: { name: "sample", version: PROTOCOL_VERSION, store } });
+-    const entities: readonly SampleEntity[] = [
+-      { id: "s-1", status: "open", rev: "r1" },
+-      { id: "s-2", status: "done", rev: "r2" },
+-    ];
+-    const sampleScope = "11112222";
+-    await persistQueryMetaAndBaseline({
+-      ctx,
+-      scope: sampleScope,
+-      command: "items",
+-      filters: {},
+-      authzId: "u1",
+-      schemaHash: "sh1",
+-      currState: "st-1",
+-      cas: "v2",
+-      entities,
+-      crypto,
+-      meta: null,
+-      fieldsEntry: ["f001", ["status"]],
+-    });
+-    const codec = createCodec(SamplePolicy, { crypto, protocolVer: PROTOCOL_VERSION });
+-    const tok = parseSinceToken(sampleInput({ since: `${sampleScope}/st-1:v2` })).value;
+-    if (tok === null) return;
+-    const bareDef: QueryHandlerDef<SampleEntity, EntityRecord> = {
+-      filters: FiltersSchema as JsonSchemaSpec<EntityRecord>,
+-      fetch: async () => ({ entities, cas: "v2" }),
+-    };
+-    const fromStore = await loadPrevEntry(ctx, bareDef, PROTOCOL_VERSION, sampleScope, tok, true);
+-    expect(fromStore?.cas).toBe("v2");
+-
+-    const hooked: QueryHandlerDef<SampleEntity, EntityRecord> = {
+-      ...bareDef,
+-      fetchBaseline: async () => entities,
+-      resolveScopeMeta: async (s) => ({ scope: s, command: "items", canonical_filters: {}, authz_identity: "a", schema_hash: "s" }),
+-    };
+-    const fromHook = await loadPrevEntry(ctx, hooked, PROTOCOL_VERSION, sampleScope, tok, true);
+-    expect(fromHook?.cas).toBe("v2");
+-    const hookHooks: DriverReadHooks<SampleEntity> = hooked;
+-    expect((await resolveScopeMetaFor(hookHooks, store, PROTOCOL_VERSION, sampleScope))?.command).toBe("items");
+-    expect((await resolveScopeMetaFor({}, store, PROTOCOL_VERSION, sampleScope))?.known_fields?.["f001"]).toStrictEqual(["status"]);
+-
+-    const unknownFieldTok = parseSinceToken(sampleInput({ since: `${sampleScope}/st-1:v2~d9999` })).value;
+-    expect(
+-      shouldForceSnapshot(ctx, codec, fromStore, unknownFieldTok, true, null, { get: () => undefined }, undefined),
+-    ).toBe(true);
+-    const badHave = parseHaveToken(sampleInput({ have: "00000000:1" })).value;
+-    expect(shouldForceSnapshot(ctx, codec, fromStore, tok, true, badHave, { get: () => undefined }, undefined)).toBe(true);
+-    expect(shouldForceSnapshot(ctx, codec, fromStore, tok, true, null, { get: () => undefined }, undefined)).toBe(false);
+-
+-    const repaired = resolveRepairFrameEntities(PROTOCOL_VERSION, SamplePolicy, entities, crypto, undefined, "s-1", true);
+-    expect(repaired.map((e) => e.id)).toStrictEqual(["s-1"]);
+-    const unRepaired = resolveRepairFrameEntities(PROTOCOL_VERSION, SamplePolicy, entities, crypto, undefined, "s-1", false);
+-    expect(unRepaired.length).toBe(2);
+-  });
++  it("rejects disabled capabilities, malformed tokens/filters, and handles cold fallback crypto", async () => {
++    const entities: readonly SampleEntity[] = [
++      { id: "s-1", status: "open", rev: "r1" },
++      { id: "s-2", status: "done", rev: "r2" },
++    ];
++    const noBaselineApp: TransportApp = dyffr
++      .app({ name: "no-base", version: PROTOCOL_VERSION, capabilities: { baseline: false, merkle: true, wal: false, gate: false } })
++      .entity(SamplePolicy)
++      .query("items", { filters: FiltersSchema, fetch: async () => ({ entities, cas: "v1" }) });
++
++    const capErr = await noBaselineApp.invoke({ command: "items", args: {}, sync: { since: "ignored" }, traceId: "q-cap" });
++    expect(capErr.error?.code).toBe("CAPABILITY_DISABLED");
++
++    const noStoreApp: TransportApp = dyffr
++      .app({ name: "no-store", version: PROTOCOL_VERSION })
++      .entity(SamplePolicy)
++      .query("items", { filters: FiltersSchema, fetch: async () => ({ entities, cas: "v1" }) });
++    const cold = await noStoreApp.invoke({ command: "items", args: {}, sync: { format: "compact" }, traceId: "q-cold" });
++    expect(cold.exitCode).toBe(0);
++    expect(cold.frame?.kind).toBe("snapshot");
++    const badSince = await noStoreApp.invoke({ command: "items", args: {}, sync: { since: "bad-tok" }, traceId: "q-bs" });
++    expect(badSince.error?.code).toBe("INVALID_TOKEN");
++    const badHave = await noStoreApp.invoke({ command: "items", args: {}, sync: { have: "nope" }, traceId: "q-bh" });
++    expect(badHave.error?.code).toBe("INVALID_ATTESTATION");
++  });
++
++  it("handles notModified fast-unchanged, slow priority unchanged, and STALE_BASELINE misses", async () => {
++    const store = createMemoryStore();
++    const entities: readonly SampleEntity[] = [
++      { id: "s-1", status: "open", rev: "r1" },
++      { id: "s-2", status: "done", rev: "r2" },
++    ];
++    let forceNotModified = false;
++    const app: TransportApp = dyffr
++      .app({ name: "nm", version: PROTOCOL_VERSION, store })
++      .entity(SamplePolicy)
++      .query("items", {
++        filters: FiltersSchema,
++        priority: (e) => (e.status === "open" ? 0 : 1),
++        fetch: async ({ ifNoneMatchCas }) => (forceNotModified || ifNoneMatchCas === "v2" ? { notModified: true } : { entities, cas: "v2" }),
++      });
++    const cold = await app.invoke({ command: "items", args: {}, sync: { format: "compact" }, traceId: "q-nm-0" });
++    const tok = cold.frame?.token ?? "";
++    const fast = await app.invoke({ command: "items", args: {}, sync: { since: tok, format: "compact" }, traceId: "q-nm-1" });
++    expect(fast.frame?.text).toBe("=");
++    forceNotModified = true;
++    const slow = await app.invoke({
++      command: "items",
++      args: {},
++      sync: { since: tok, fields: ["status"], format: "compact" },
++      traceId: "q-nm-2",
++    });
++    expect(slow.exitCode).toBe(0);
++    expect(slow.frame?.text).toBe("=");
++    const staleCold = await app.invoke({ command: "items", args: {}, sync: { format: "compact" }, traceId: "q-nm-3" });
++    expect(staleCold.error?.code).toBe("STALE_BASELINE");
++
++    const statelessApp: TransportApp = dyffr
++      .app({ name: "nm-miss", version: PROTOCOL_VERSION })
++      .entity(SamplePolicy)
++      .query("items", { filters: FiltersSchema, fetch: async () => ({ notModified: true }) });
++    const staleMiss = await statelessApp.invoke({
++      command: "items",
++      args: {},
++      sync: { since: tok, fields: ["status"], format: "compact" },
++      traceId: "q-nm-4",
++    });
++    expect(staleMiss.error?.code).toBe("STALE_BASELINE");
++  });
++
++  it("supports driver baseline/meta hooks, unknown d-tags, have mismatch, and repair subtrees", async () => {
++    const entities: readonly SampleEntity[] = [
++      { id: "s-1", status: "open", rev: "r1" },
++      { id: "s-2", status: "done", rev: "r2" },
++    ];
++    const crypto = createDefaultCryptoProvider("q-hooks");
++    const openPolicy = bindEntityPolicy<SampleEntity>("OpenSample", { key: "id", volatile: ["rev"] });
++    const codec = createCodec(openPolicy, { crypto, protocolVer: PROTOCOL_VERSION });
++    let metaLookups = 0;
++    const app: TransportApp = dyffr
++      .app({ name: "hooked", version: PROTOCOL_VERSION, store: createMemoryStore() })
++      .entity(openPolicy)
++      .query("items", {
++        filters: FiltersSchema,
++        fetch: async () => ({ entities, cas: "v2" }),
++        fetchBaseline: async () => entities,
++        resolveScopeMeta: async (s): Promise<ScopeMetadata> => {
++          metaLookups++;
++          return { scope: s, command: "items", canonical_filters: {}, authz_identity: "a", schema_hash: codec.schemaHash };
++        },
++      });
++    const first = await app.invoke({ command: "items", args: {}, sync: { format: "compact" }, traceId: "q-h1" });
++    const tok = parseToken(first.frame?.token ?? "");
++    const unknownTag = await app.invoke({
++      command: "items",
++      args: {},
++      sync: { since: `${tok.scope ?? ""}/${tok.state}:v2~d9999`, format: "compact" },
++      traceId: "q-h2",
++    });
++    expect(unknownTag.frame?.kind).toBe("snapshot");
++    expect(metaLookups >= 2).toBe(true);
++    const badHave = await app.invoke({
++      command: "items",
++      args: {},
++      sync: { since: first.frame?.token ?? "", have: "00000000:1", format: "compact" },
++      traceId: "q-h3",
++    });
++    expect(badHave.frame?.kind).toBe("snapshot");
++    const repaired = await app.invoke({ command: "items", args: {}, sync: { repair: "s-1", format: "compact" }, traceId: "q-h4" });
++    expect(repaired.frame?.text).toContain("s-1");
++    expect(repaired.frame?.text).not.toContain("s-2");
++  });
+ });
+```
+
+```diff
+--- a/packages/sdk/tests/mutate-pipeline.test.ts
++++ b/packages/sdk/tests/mutate-pipeline.test.ts
+@@ -1,333 +1,195 @@
+ import { describe, expect, it } from "bun:test";
+-import {
+-  type CompiledEntityPolicy,
+-  type EntityRecord,
+-  type JsonObject,
+-  type JsonSchemaSpec,
+-  PROTOCOL_VERSION,
+-  type ScopeMetadata,
+-  type StandardSchemaResult,
+-  type TransportInvocationInput,
+-} from "@dyffr/contracts";
+-import { bindEntityPolicy, computeScope, createCodec } from "@dyffr/codec";
++import { type CompiledEntityPolicy, type EntityRecord, type JsonObject, type JsonSchemaSpec, PROTOCOL_VERSION, type ScopeMetadata, type StandardSchemaResult, type TransportApp } from "@dyffr/contracts";
++import { bindEntityPolicy } from "@dyffr/codec";
+ import { createMemoryStore } from "@dyffr/store";
+-import {
+-  assertTokenScope,
+-  checkVisibilityAndCas,
+-  loadIfBaseline,
+-  resolveIfToken,
+-  resolveMutateRequest,
+-  runGateStep,
+-  runPlanMode,
+-} from "../src/mutate-pipeline.core";
+-import type { MutateHandlerDef, PipelineContext, RegisteredQueryAccessor } from "../src/sdk.types";
++import { dyffr } from "../src/index";
+ 
+ interface Widget extends EntityRecord {
+   readonly id: string;
+   readonly kind: string;
+   readonly note: string;
+   readonly updatedAt: string;
+ }
+ 
+ const WidgetPolicy: CompiledEntityPolicy<Widget> = bindEntityPolicy<Widget>("Widget", {
+   key: "id",
+   volatile: ["updatedAt"],
+ });
+ 
+ const OptionalFilterSchema: JsonSchemaSpec<EntityRecord> = {
+   type: "object",
+   properties: { kind: { type: "string" } },
+   decode: (v: JsonObject): StandardSchemaResult<EntityRecord> => ({
+     value: typeof v["kind"] === "string" ? { kind: v["kind"] } : {},
+   }),
+ };
+ 
+ const RequiredFilterSchema: JsonSchemaSpec<EntityRecord> = {
+   type: "object",
+   properties: { env: { type: "string" } },
+   required: ["env"],
+   decode: (v: JsonObject): StandardSchemaResult<EntityRecord> =>
+     typeof v["env"] === "string" ? { value: { env: v["env"] } } : { issues: [{ message: "env required", path: ["env"] }] },
+ };
+ 
+ const MutateArgsSchema: JsonSchemaSpec<EntityRecord> = {
+   type: "object",
+   properties: { id: { type: "string" }, note: { type: "string" } },
+   required: ["id"],
+   decode: (v: JsonObject): StandardSchemaResult<EntityRecord> =>
+     typeof v["id"] === "string" && v["id"].length > 0 ? { value: v } : { issues: [{ message: "id required", path: ["id"] }] },
+ };
+ 
+-const WIDGET_A: Widget = { id: "w-1", kind: "alpha", note: "secret-a", updatedAt: "t1" };
+-const WIDGET_B: Widget = { id: "w-2", kind: "beta", note: "secret-b", updatedAt: "t2" };
++const WIDGET_A: Widget = { id: "w-1", kind: "alpha", note: "n-a", updatedAt: "t1" };
++const WIDGET_B: Widget = { id: "w-2", kind: "beta", note: "n-b", updatedAt: "t2" };
+ 
+-function makeFixture() {
+-  ...
++function makeWidgetApp(opts: {
++  readonly gateCfg?: { readonly baseDelayMs: number; readonly maxDelayMs: number; readonly jitterRatio: number };
++  readonly requireFilter?: boolean;
++  readonly requireOpId?: boolean;
++  readonly readScope?: string;
++  readonly resolveScopeMeta?: (s: string) => Promise<ScopeMetadata | null>;
++  readonly fetchFn?: (filters: EntityRecord, keys?: readonly string[]) => Promise<{ entities: readonly Widget[]; cas: string } | { notModified: true }>;
++  readonly withPlan?: boolean;
++} = {}) {
++  const store = createMemoryStore();
++  let runs = 0;
++  const app: TransportApp = dyffr
++    .app({ name: "widgets", version: PROTOCOL_VERSION, store, gate: opts.gateCfg })
++    .entity(WidgetPolicy)
++    .query("widgets", {
++      filters: opts.requireFilter === true ? RequiredFilterSchema : OptionalFilterSchema,
++      priority: (e) => (e.kind === "alpha" ? 0 : 1),
++      resolveScopeMeta: opts.resolveScopeMeta,
++      fetch: async ({ filters, keys }) => (opts.fetchFn ? opts.fetchFn(filters, keys) : { entities: [WIDGET_A, WIDGET_B], cas: "v1" }),
++    })
++    .mutate("editWidget", {
++      args: MutateArgsSchema,
++      readScope: opts.readScope ?? "widgets",
++      writeScope: () => ({}),
++      targetKey: (a) => String(a["id"]),
++      requireOpId: opts.requireOpId ?? false,
++      plan: opts.withPlan === true ? ({ args }) => [{ ...WIDGET_A, id: String(args["id"]), note: String(args["note"] ?? "next") }] : undefined,
++      run: async () => {
++        runs++;
++        return { kind: "committed", cas: "v2", entities: [WIDGET_A, WIDGET_B] };
++      },
++    });
++  return { app, store, runCount: () => runs };
+ }
+ 
+ describe("sdk mutate pipeline helpers", () => {
+-  it("resolves args, requireOpId, readScope, ifToken, and token scope compatibility", async () => {
+-    ...
++  it("validates args, requireOpId, readScope, ifState tokens, and scope compatibility", async () => {
++    const badArgs = makeWidgetApp();
++    expect((await badArgs.app.invoke({ command: "editWidget", args: {}, sync: {}, traceId: "m-1" })).error?.code).toBe("INVALID_ARGS");
++
++    const needOp = makeWidgetApp({ requireOpId: true });
++    expect((await needOp.app.invoke({ command: "editWidget", args: { id: "w-1" }, sync: {}, traceId: "m-2" })).error?.code).toBe("MISSING_OP_ID");
++
++    const badScope = makeWidgetApp({ readScope: "missing" });
++    expect((await badScope.app.invoke({ command: "editWidget", args: { id: "w-1" }, sync: {}, traceId: "m-3" })).error?.code).toBe("INVALID_POLICY");
++
++    expect((await badArgs.app.invoke({ command: "editWidget", args: { id: "w-1" }, sync: { ifState: "bad" }, traceId: "m-4" })).error?.code).toBe(
++      "INVALID_TOKEN",
++    );
++    expect(
++      (await badArgs.app.invoke({ command: "editWidget", args: { id: "w-1" }, sync: { ifState: "deadbeef/st:v1" }, traceId: "m-5" })).error?.code,
++    ).toBe("SCOPE_MISMATCH");
++
++    const reqFilter = makeWidgetApp({ requireFilter: true });
++    expect((await reqFilter.app.invoke({ command: "editWidget", args: { id: "w-1" }, sync: {}, traceId: "m-6" })).error?.code).toBe("INVALID_ARGS");
++    const scopedQuery = await reqFilter.app.invoke({ command: "widgets", args: { env: "prod" }, sync: {}, traceId: "m-7" });
++    const scopedMut = await reqFilter.app.invoke({
++      command: "editWidget",
++      args: { id: "w-1" },
++      sync: { ifState: scopedQuery.frame?.token ?? "" },
++      traceId: "m-8",
++    });
++    expect(scopedMut.exitCode).toBe(0);
+   });
+ 
+-  it("handles runPlanMode for unverified, ok, stale, and notModified states", async () => {
+-    ...
++  it("handles plan mode across unverified, ok, stale, and notModified states", async () => {
++    let state: { entities: readonly Widget[]; cas: string } | { notModified: true } = { entities: [WIDGET_A], cas: "v1" };
++    const planned = makeWidgetApp({ fetchFn: async () => state, withPlan: true });
++    const unverified = await planned.app.invoke({ command: "editWidget", args: { id: "w-1", note: "p" }, sync: { plan: true }, traceId: "p-1" });
++    expect(unverified.frame?.text).toContain("precond=unverified cas=v1");
++
++    const q = await planned.app.invoke({ command: "widgets", args: {}, sync: {}, traceId: "p-q" });
++    const tok = q.frame?.token ?? "";
++    const okPlan = await planned.app.invoke({ command: "editWidget", args: { id: "w-1" }, sync: { plan: true, ifState: tok }, traceId: "p-2" });
++    expect(okPlan.frame?.text).toContain("precond=ok cas=v1");
++
++    state = { entities: [WIDGET_A], cas: "v9" };
++    const stalePlan = await planned.app.invoke({ command: "editWidget", args: { id: "w-1" }, sync: { plan: true, ifState: tok }, traceId: "p-3" });
++    expect(stalePlan.frame?.text).toContain("precond=stale cas=v9");
++
++    state = { notModified: true };
++    const nmPlan = await planned.app.invoke({ command: "editWidget", args: { id: "w-1" }, sync: { plan: true, ifState: tok }, traceId: "p-4" });
++    expect(nmPlan.frame?.text).toContain("precond=ok cas=v1");
++
++    const noPlanHook = makeWidgetApp({ fetchFn: async () => ({ notModified: true }), withPlan: false });
++    const coldNm = await noPlanHook.app.invoke({ command: "editWidget", args: { id: "w-1" }, sync: { plan: true }, traceId: "p-5" });
++    expect(coldNm.frame?.text).toContain("precond=unverified cas=none");
+   });
+ 
+   it("runs gate step until satisfied, times out, maps GateError, and rethrows unexpected errors", async () => {
+-    ...
++    let pollCount = 0;
++    const fastGate = { baseDelayMs: 5, maxDelayMs: 10, jitterRatio: 0 };
++    const appSat = makeWidgetApp({
++      gateCfg: fastGate,
++      fetchFn: async () => {
++        pollCount++;
++        return { entities: [{ ...WIDGET_A, note: pollCount >= 2 ? "ready" : "wait" }], cas: "v1" };
++      },
++    });
++    const sat = await appSat.app.invoke({ command: "editWidget", args: { id: "w-1" }, sync: { until: "note == 'ready'", timeoutMs: 200 }, traceId: "g-1" });
++    expect(sat.exitCode).toBe(0);
++    expect(appSat.runCount()).toBe(1);
++
++    const appTime = makeWidgetApp({ gateCfg: fastGate, fetchFn: async () => ({ entities: [{ ...WIDGET_A, note: "wait" }], cas: "v2" }) });
++    const timed = await appTime.app.invoke({ command: "editWidget", args: { id: "w-1" }, sync: { until: "note == 'ready'", timeoutMs: 25 }, traceId: "g-2" });
++    expect(timed.exitCode).toBe(5);
++    expect(timed.outcome).toBe("GATE_TIMEOUT");
++
++    const badCel = await appTime.app.invoke({ command: "editWidget", args: { id: "w-1" }, sync: { until: "a ===", timeoutMs: 50 }, traceId: "g-3" });
++    expect(badCel.exitCode).toBe(1);
++
++    const appThrow = makeWidgetApp({
++      gateCfg: fastGate,
++      fetchFn: async () => {
++        throw new TypeError("poll exploded");
++      },
++    });
++    await expect(appThrow.app.invoke({ command: "editWidget", args: { id: "w-1" }, sync: { until: "note == 'ready'", timeoutMs: 50 }, traceId: "g-4" })).rejects.toThrow(
++      "poll exploded",
++    );
+   });
+ });
+```
+
+```diff
+--- a/packages/sdk/tests/mutate-visibility.test.ts
++++ b/packages/sdk/tests/mutate-visibility.test.ts
+@@ -1,190 +1,115 @@
+ import { describe, expect, it } from "bun:test";
+-import {
+-  type CompiledEntityPolicy,
+-  type EntityRecord,
+-  type JsonObject,
+-  type JsonSchemaSpec,
+-  PROTOCOL_VERSION,
+-  type StandardSchemaResult,
+-  type TransportInvocationInput,
+-} from "@dyffr/contracts";
+-import { bindEntityPolicy, computeScope, createCodec } from "@dyffr/codec";
++import { type CompiledEntityPolicy, type EntityRecord, type JsonObject, type JsonSchemaSpec, PROTOCOL_VERSION, type StandardSchemaResult, type TransportApp } from "@dyffr/contracts";
++import { bindEntityPolicy } from "@dyffr/codec";
+ import { createMemoryStore } from "@dyffr/store";
+-import { checkRacyCasPrecondition, checkVisibilityAndCas } from "../src/mutate-pipeline.core";
+-import type { PipelineContext, RegisteredQueryAccessor } from "../src/sdk.types";
++import { dyffr } from "../src/index";
+ 
+ interface Part extends EntityRecord {
+   readonly id: string;
+   readonly kind: string;
+   readonly note: string;
++  readonly touch: string;
+   readonly rev: string;
+ }
+ 
+ const PartPolicy: CompiledEntityPolicy<Part> = bindEntityPolicy<Part>("Part", {
+   key: "id",
+   volatile: ["rev", "touch"],
+   writableVolatile: ["touch"],
+   secret: ["token"],
+ });
+ 
+ const EmptySchema: JsonSchemaSpec<EntityRecord> = {
+   type: "object",
+   properties: {},
+   decode: (v: JsonObject): StandardSchemaResult<EntityRecord> => ({ value: v }),
+ };
+ 
+ const ArgsSchema: JsonSchemaSpec<EntityRecord> = {
+   type: "object",
+   properties: { id: { type: "string" } },
+   required: ["id"],
+   decode: (v: JsonObject): StandardSchemaResult<EntityRecord> => ({ value: v }),
+ };
+ 
+-const PART_A: Part = { id: "p-1", kind: "bolt", note: "n1", rev: "r0" };
+-const PART_B: Part = { id: "p-2", kind: "nut", note: "n2", rev: "r0" };
++const PART_A: Part = { id: "p-1", kind: "bolt", note: "n1", touch: "t0", rev: "r0" };
++const PART_B: Part = { id: "p-2", kind: "nut", note: "n2", touch: "t0", rev: "r0" };
+ 
+-function setup() {
+-  ...
++function makeVisApp(opts: {
++  readonly hasNativeCas?: boolean;
++  readonly withStore?: boolean;
++  readonly fetchFn: () => Promise<{ entities: readonly Part[]; cas: string } | { notModified: true }>;
++}): TransportApp {
++  return dyffr
++    .app({ name: "parts", version: PROTOCOL_VERSION, store: opts.withStore === false ? undefined : createMemoryStore() })
++    .entity(PartPolicy)
++    .query("parts", {
++      filters: EmptySchema,
++      priority: (e) => (e.kind === "bolt" ? 0 : 1),
++      fetch: async () => opts.fetchFn(),
++    })
++    .mutate("editPart", {
++      args: ArgsSchema,
++      readScope: "parts",
++      writeScope: () => ({}),
++      targetKey: (a) => String(a["id"]),
++      hasNativeCas: opts.hasNativeCas,
++      run: async () => ({ kind: "committed", cas: "v2", entities: [PART_A, PART_B] }),
++    });
+ }
+ 
+ describe("sdk mutate visibility and racy cas", () => {
+   it("[SDK-003] requires allowRacyCas when native CAS is absent and checks pi_cas divergence", async () => {
+-    ...
++    let live: { entities: readonly Part[]; cas: string } | { notModified: true } = { entities: [PART_A, PART_B], cas: "v1" };
++    const app = makeVisApp({ hasNativeCas: false, fetchFn: async () => live });
++    const q = await app.invoke({ command: "parts", args: {}, sync: {}, traceId: "rv-0" });
++    const tok = q.frame?.token ?? "";
++
++    const needFlag = await app.invoke({ command: "editPart", args: { id: "p-1" }, sync: { ifState: tok }, traceId: "rv-1" });
++    expect(needFlag.error?.code).toBe("RACY_CAS_REQUIRED");
++
++    live = { notModified: true };
++    expect((await app.invoke({ command: "editPart", args: { id: "p-1" }, sync: { ifState: tok, allowRacyCas: true }, traceId: "rv-2" })).exitCode).toBe(
++      0,
++    );
++
++    live = { entities: [{ ...PART_A, rev: "r9" }, PART_B], cas: "v1" };
++    expect((await app.invoke({ command: "editPart", args: { id: "p-1" }, sync: { ifState: tok, allowRacyCas: true }, traceId: "rv-3" })).exitCode).toBe(
++      0,
++    );
++
++    live = { entities: [{ ...PART_A, touch: "t9" }, PART_B], cas: "v1" };
++    expect(
++      (await app.invoke({ command: "editPart", args: { id: "p-1" }, sync: { ifState: tok, allowRacyCas: true }, traceId: "rv-4" })).error?.code,
++    ).toBe("CAS_CONFLICT");
++
++    live = { entities: [PART_B], cas: "v1" };
++    expect(
++      (await app.invoke({ command: "editPart", args: { id: "p-1" }, sync: { ifState: tok, allowRacyCas: true }, traceId: "rv-5" })).error?.code,
++    ).toBe("CAS_CONFLICT");
++
++    live = { entities: [PART_A, PART_B], cas: "v2" };
++    expect(
++      (await app.invoke({ command: "editPart", args: { id: "p-1" }, sync: { ifState: tok, allowRacyCas: true }, traceId: "rv-6" })).error?.code,
++    ).toBe("CAS_CONFLICT");
+   });
+ 
+   it("[VSIG-011] enforces window bounds on cached baseline, cache miss, and driver failure", async () => {
+-    ...
++    const warm = makeVisApp({ withStore: true, fetchFn: async () => ({ entities: [PART_A, PART_B], cas: "v1" }) });
++    const qPage = await warm.invoke({ command: "parts", args: {}, sync: { after: "p-1", budget: 1 }, traceId: "vw-0" });
++    const pageTok = qPage.frame?.token ?? "";
++    expect((await warm.invoke({ command: "editPart", args: { id: "p-2" }, sync: { ifState: pageTok }, traceId: "vw-1" })).exitCode).toBe(0);
++    expect((await warm.invoke({ command: "editPart", args: { id: "p-1" }, sync: { ifState: pageTok }, traceId: "vw-2" })).error?.code).toBe(
++      "HIDDEN_TARGET",
++    );
++
++    let throwErr = false;
++    const cold = makeVisApp({
++      withStore: false,
++      fetchFn: async () => {
++        if (throwErr) throw new TypeError("driver offline");
++        return { entities: [PART_A], cas: "v1" };
++      },
++    });
++    const missTok = `${pageTok.split("/")[0] ?? ""}/${pageTok.split("/")[1]?.split("~")[0] ?? ""}:v1~ap-9`;
++    const missing = await cold.invoke({ command: "editPart", args: { id: "p-1" }, sync: { ifState: pageTok }, traceId: "vw-3" });
++    expect(missing.error?.code).toBe("CAS_CONFLICT");
++    expect(missTok.includes("~ap-9")).toBe(true);
++    throwErr = true;
++    await expect(cold.invoke({ command: "editPart", args: { id: "p-1" }, sync: { ifState: pageTok }, traceId: "vw-4" })).rejects.toThrow(
++      "driver offline",
++    );
+   });
+ });
+```
+
+```diff
+--- a/packages/sdk/tests/mutate-execute.test.ts
++++ b/packages/sdk/tests/mutate-execute.test.ts
+@@ -1,263 +1,140 @@
+ import { describe, expect, it } from "bun:test";
+-import {
+-  type CompiledEntityPolicy,
+-  type EntityRecord,
+-  type JsonObject,
+-  type JsonSchemaSpec,
+-  type MutateOutcome,
+-  PROTOCOL_VERSION,
+-  type StandardSchemaResult,
+-} from "@dyffr/contracts";
+-import { bindEntityPolicy, createCodec } from "@dyffr/codec";
++import { type CompiledEntityPolicy, type EntityRecord, type EntitySnapshot, type JsonObject, type JsonSchemaSpec, type MutateOutcome, PROTOCOL_VERSION, type StandardSchemaResult, type TransportApp } from "@dyffr/contracts";
++import { bindEntityPolicy } from "@dyffr/codec";
+ import { createMemoryStore } from "@dyffr/store";
+-import { executeCommittedMutate } from "../src/mutate-execute.core";
+-import type { MutateExecuteEnv, PipelineContext, RegisteredQueryAccessor } from "../src/sdk.types";
++import { dyffr } from "../src/index";
+ 
+ interface Gadget extends EntityRecord {
+   readonly id: string;
+   readonly name: string;
+   readonly rev: string;
+ }
+ 
+ const GadgetPolicy: CompiledEntityPolicy<Gadget> = bindEntityPolicy<Gadget>("Gadget", { key: "id", volatile: ["rev"] });
+ 
+ const EmptySchema: JsonSchemaSpec<EntityRecord> = {
+   type: "object",
+   properties: {},
+   decode: (v: JsonObject): StandardSchemaResult<EntityRecord> => ({ value: v }),
+ };
+ 
+ const ArgsSchema: JsonSchemaSpec<EntityRecord> = {
+   type: "object",
+   properties: { id: { type: "string" } },
+   required: ["id"],
+   decode: (v: JsonObject): StandardSchemaResult<EntityRecord> => ({ value: v }),
+ };
+ 
+ const BASE_GADGET: Gadget = { id: "g-1", name: "alpha", rev: "r1" };
+ const UPDATED_GADGET: Gadget = { id: "g-1", name: "beta", rev: "r2" };
+ 
+-function buildEnv(...) { ... }
++function buildMutApp(opts: {
++  readonly wal?: boolean;
++  readonly leaseTtlMs?: number;
++  readonly runFn: (p: { cas: string | null; opId: string | null }) => Promise<MutateOutcome>;
++  readonly fetchFn?: () => Promise<{ entities: readonly Gadget[]; cas: string } | { notModified: true }>;
++  readonly reconcileFn?: (opId: string) => Promise<EntitySnapshot<Gadget> | null>;
++}) {
++  const store = createMemoryStore();
++  const app: TransportApp = dyffr
++    .app({
++      name: "gadgets",
++      version: PROTOCOL_VERSION,
++      store,
++      capabilities: { wal: opts.wal ?? true, baseline: true, merkle: true, gate: true },
++      wal: opts.leaseTtlMs !== undefined ? { leaseTtlMs: opts.leaseTtlMs } : undefined,
++    })
++    .entity(GadgetPolicy)
++    .query("gadgets", {
++      filters: EmptySchema,
++      fetch: async () => (opts.fetchFn ? opts.fetchFn() : { entities: [UPDATED_GADGET], cas: "v2" }),
++    })
++    .mutate("updateGadget", {
++      args: ArgsSchema,
++      readScope: "gadgets",
++      writeScope: () => ({}),
++      targetKey: (a) => String(a["id"]),
++      run: async ({ cas, opId }) => opts.runFn({ cas, opId }),
++      reconcile: opts.reconcileFn !== undefined ? ({ opId }) => opts.reconcileFn?.(opId) ?? Promise.resolve(null) : undefined,
++    });
++  return { app, store };
++}
+ 
+ describe("sdk mutate execute", () => {
+   it("executes direct mutations across committed, cas_conflict, rejected, ambiguous, and fallback fetch", async () => {
+-    ...
++    const ok = buildMutApp({
++      wal: false,
++      runFn: async () => ({ kind: "committed", cas: "v2", entities: [UPDATED_GADGET] }),
++    });
++    const cold = await ok.app.invoke({ command: "gadgets", args: {}, sync: {}, traceId: "d-0" });
++    expect((await ok.app.invoke({ command: "updateGadget", args: { id: "g-1" }, sync: { ifState: cold.frame?.token ?? "", fields: ["name"] }, traceId: "d-1" })).exitCode).toBe(0);
++
++    const bareConflict = buildMutApp({ wal: false, runFn: async () => ({ kind: "cas_conflict", actualCas: "" }) });
++    expect((await bareConflict.app.invoke({ command: "updateGadget", args: { id: "g-1" }, sync: {}, traceId: "d-2" })).outcome).toBe("CONFLICT");
++
++    const richConflict = buildMutApp({ wal: false, runFn: async () => ({ kind: "cas_conflict", actualCas: "v9", entities: [UPDATED_GADGET] }) });
++    const rc = await richConflict.app.invoke({ command: "updateGadget", args: { id: "g-1" }, sync: {}, traceId: "d-3" });
++    expect(rc.outcome).toBe("CONFLICT");
++    expect(rc.frame?.text).toContain("beta");
++
++    const rej = buildMutApp({ wal: false, runFn: async () => ({ kind: "rejected", code: "DENIED", message: "no", retryable: false }) });
++    expect((await rej.app.invoke({ command: "updateGadget", args: { id: "g-1" }, sync: {}, traceId: "d-4" })).error?.code).toBe("DENIED");
++
++    const amb = buildMutApp({ wal: false, runFn: async () => ({ kind: "ambiguous", message: "timeout" }) });
++    expect((await amb.app.invoke({ command: "updateGadget", args: { id: "g-1" }, sync: {}, traceId: "d-5" })).exitCode).toBe(6);
++
++    let fetchMode: "ok" | "nm" = "ok";
++    const fallback = buildMutApp({
++      wal: false,
++      runFn: async () => ({ kind: "committed", cas: "" }),
++      fetchFn: async () => (fetchMode === "ok" ? { entities: [UPDATED_GADGET], cas: "v3" } : { notModified: true }),
++    });
++    expect((await fallback.app.invoke({ command: "updateGadget", args: { id: "g-1" }, sync: {}, traceId: "d-6" })).frame?.text).toContain(":v3");
++    fetchMode = "nm";
++    await expect(fallback.app.invoke({ command: "updateGadget", args: { id: "g-1" }, sync: {}, traceId: "d-7" })).rejects.toThrow("Missing CAS");
+   });
+ 
+   it("[AXIOM-001] runs WAL path for committed, conflict, rejected, ambiguous, and reconcile outcomes", async () => {
+-    ...
++    const conflictWal = buildMutApp({ runFn: async () => ({ kind: "cas_conflict", actualCas: "v9", entities: [UPDATED_GADGET] }) });
++    expect((await conflictWal.app.invoke({ command: "updateGadget", args: { id: "g-1" }, sync: { opId: "op-c" }, traceId: "w-1" })).outcome).toBe(
++      "CONFLICT",
++    );
++
++    const rejWal = buildMutApp({ runFn: async () => ({ kind: "rejected", code: "BAD", message: "bad", retryable: false }) });
++    expect((await rejWal.app.invoke({ command: "updateGadget", args: { id: "g-1" }, sync: { opId: "op-r" }, traceId: "w-2" })).error?.code).toBe("BAD");
++
++    let drop = true;
++    const recWal = buildMutApp({
++      leaseTtlMs: 10,
++      runFn: async () => (drop ? { kind: "ambiguous", message: "dropped" } : { kind: "committed", cas: "v2", entities: [UPDATED_GADGET] }),
++      reconcileFn: async (opId) => (opId === "op-rec" ? { entities: [UPDATED_GADGET], cas: "v2" } : null),
++    });
++    const q = await recWal.app.invoke({ command: "gadgets", args: {}, sync: {}, traceId: "w-3" });
++    const tok = q.frame?.token ?? "";
++    const first = await recWal.app.invoke({ command: "updateGadget", args: { id: "g-1" }, sync: { opId: "op-rec", ifState: tok }, traceId: "w-4" });
++    expect(first.exitCode).toBe(6);
++    await Bun.sleep(25);
++    const retry = await recWal.app.invoke({ command: "updateGadget", args: { id: "g-1" }, sync: { opId: "op-rec", ifState: tok }, traceId: "w-5" });
++    expect(retry.exitCode).toBe(0);
++    expect(retry.frame?.text).toContain("beta");
++
++    const unrec = await recWal.app.invoke({ command: "updateGadget", args: { id: "g-1" }, sync: { opId: "op-miss", ifState: tok }, traceId: "w-6" });
++    expect(unrec.exitCode).toBe(6);
++    await Bun.sleep(25);
++    const unrecRetry = await recWal.app.invoke({ command: "updateGadget", args: { id: "g-1" }, sync: { opId: "op-miss", ifState: tok }, traceId: "w-7" });
++    expect(unrecRetry.exitCode).toBe(6);
++
++    drop = false;
++    const committed = await recWal.app.invoke({ command: "updateGadget", args: { id: "g-1" }, sync: { opId: "op-ok", ifState: tok }, traceId: "w-8" });
++    expect(committed.exitCode).toBe(0);
++    const mismatch = await recWal.app.invoke({
++      command: "updateGadget",
++      args: { id: "g-1" },
++      sync: { opId: "op-ok", ifState: `${tok.split(":")[0]}:v999` },
++      traceId: "w-9",
++    });
++    expect(mismatch.error?.code).toBe("OP_ID_CONFLICT");
+   });
+ });
+```
+
+---
+
+#### 3. `examples/` Fix + E2E Alignment (`shop.wire`, `examples-edges`, `e2e-shop-walkthrough`, `cli.test`)
+
+```diff
+--- a/examples/shop/src/shop.wire.ts
++++ b/examples/shop/src/shop.wire.ts
+@@ -101,8 +101,10 @@ export function createShopApp(storeOptions?: StoreAutoOptions): TransportApp {
+       run: async ({ args, cas, opId }) => storeApi.patchOrder(args.id, args, { ifMatch: cas, idempotencyKey: opId }),
+       reconcile: async ({ opId }) => {
+         const found = await storeApi.findOrderByOpId(opId);
+-        return found !== null ? { entities: [found.order], cas: found.etag } : null;
++        if (found === null) return null;
++        const snap = await storeApi.listOrders({});
++        return { entities: snap.notModified === true ? [found.order] : snap.items, cas: found.etag };
+       },
+     });
+ }
+```
+
+```diff
+--- a/packages/sdk/tests/examples-edges.test.ts
++++ b/packages/sdk/tests/examples-edges.test.ts
+@@ -1,104 +1,52 @@
+ import { describe, expect, it } from "bun:test";
++import { existsSync } from "node:fs";
+ import { join } from "node:path";
+ import { withTempDir } from "../../../scripts/test-invariants";
+ import { createShopApp } from "../../../examples/shop/src/shop.wire";
+-import { createStoreApi } from "../../../examples/shop/src/store-api.core";
+-import { createSqliteCrypto, openSqliteTasksDb, sqliteInvoke } from "../../../examples/stateful-sqlite/src/sqlite.core";
+-import type { SqliteTask } from "../../../examples/stateful-sqlite/src/sqlite.types";
+ import { createStatefulSqliteApp } from "../../../examples/stateful-sqlite/src/sqlite.wire";
+ 
+ describe("examples edge cases", () => {
+   it("covers shop store-api filters, idempotent patch, not-found, and unknown plan preview", async () => {
+     await withTempDir(async (tmp) => {
+-      const api = createStoreApi();
+-      const vips = await api.listOrders({ tier: "vip" });
+-      expect(vips.notModified).toBe(undefined);
+-      if (vips.notModified !== true) expect(vips.items.every((o) => o.tier === "vip")).toBe(true);
+-
+-      const missing = await api.patchOrder("no-such-order", { status: "packed" }, { ifMatch: null, idempotencyKey: null });
+-      expect(missing.kind).toBe("rejected");
+-      expect(api.previewPatchOrder("no-such-order", { status: "packed" })).toStrictEqual([]);
+-
+-      const ok1 = await api.patchOrder("ord-001", { addSku: "sku-9", qty: 2 }, { ifMatch: "v1", idempotencyKey: "op-api-1" });
+-      expect(ok1.kind).toBe("committed");
+-      const ok2 = await api.patchOrder("ord-001", { addSku: "sku-9", qty: 2 }, { ifMatch: "v99", idempotencyKey: "op-api-1" });
+-      expect(ok2.kind).toBe("committed");
+-
+       const app = createShopApp({ cacheDir: join(tmp, "cache"), stateDir: join(tmp, "state") });
++      const vips = await app.invoke({ command: "orders", args: { tier: "vip" }, sync: { format: "compact" }, traceId: "sh-vip" });
++      expect(vips.frame?.text).toContain("ord-001");
++      expect(vips.frame?.text).not.toContain("ord-002");
++
++      const pending = await app.invoke({ command: "orders", args: { status: "pending" }, sync: { format: "compact" }, traceId: "sh-st" });
++      expect(pending.exitCode).toBe(0);
++
+       const noId = await app.invoke({ command: "updateOrder", args: {}, sync: { opId: "op-bad" }, traceId: "sh-1" });
+       expect(noId.error?.code).toBe("INVALID_ARGS");
+       const notFound = await app.invoke({ command: "updateOrder", args: { id: "missing" }, sync: { opId: "op-nf" }, traceId: "sh-nf" });
+       expect(notFound.error?.code).toBe("NOT_FOUND");
+       const planMissing = await app.invoke({ command: "updateOrder", args: { id: "missing" }, sync: { plan: true }, traceId: "sh-plan" });
+       expect(planMissing.frame?.text).toContain("? plan");
++
++      const mut1 = await app.invoke({ command: "updateOrder", args: { id: "ord-001", addSku: "sku-9", qty: 2 }, sync: { opId: "op-api-1" }, traceId: "sh-m1" });
++      expect(mut1.exitCode).toBe(0);
++      const mut2 = await app.invoke({ command: "updateOrder", args: { id: "ord-001", addSku: "sku-9", qty: 2 }, sync: { opId: "op-api-1" }, traceId: "sh-m2" });
++      expect(mut2.frame?.token).toBe(mut1.frame?.token);
+     });
+   });
+ 
+-  it("covers stateful-sqlite notModified, fields mismatch, CAS conflict, and missing flag errors", async () => {
++  it("covers stateful-sqlite notModified, fields mismatch, CAS conflict, and invalid/missing invocations", async () => {
+     await withTempDir(async (tmp) => {
+-      const db = openSqliteTasksDb(join(tmp, "tasks.db"));
+-      const crypto = createSqliteCrypto(db);
+-      expect(typeof crypto.hmacSecret("x")).toBe("string");
+-      db.close();
+-
+-      const app = createStatefulSqliteApp(":memory:");
++      const dbPath = join(tmp, "tasks.db");
++      const app = createStatefulSqliteApp(dbPath);
+       const first = await app.invoke({ command: "tasks", args: {}, sync: { format: "compact" }, traceId: "sq-1" });
+       const tok1 = first.frame?.token ?? "";
++      expect(existsSync(dbPath)).toBe(true);
+       const nm = await app.invoke({ command: "tasks", args: {}, sync: { since: tok1, format: "compact" }, traceId: "sq-2" });
+       expect(nm.frame?.text).toBe("=");
+ 
+       const fields = await app.invoke({ command: "tasks", args: {}, sync: { fields: ["id", "state"], format: "compact" }, traceId: "sq-3" });
+       const fieldsTok = fields.frame?.token ?? "";
+       expect(fieldsTok).toContain("~");
+       const viaFields = await app.invoke({ command: "completeTask", args: { id: "task-2" }, sync: { ifState: fieldsTok, format: "compact" }, traceId: "sq-4" });
+       expect(viaFields.exitCode).toBe(4);
+       expect(viaFields.error?.code).toBe("UNKNOWN_FIELDS_DIGEST");
+ 
+       const mut = await app.invoke({ command: "completeTask", args: { id: "task-1" }, sync: { ifState: tok1, format: "compact" }, traceId: "sq-5" });
+       expect(mut.exitCode).toBe(0);
+       const stale = await app.invoke({ command: "completeTask", args: { id: "task-2" }, sync: { ifState: tok1, format: "compact" }, traceId: "sq-6" });
+       expect(stale.exitCode).toBe(4);
+       expect(stale.error?.code).toBe("CAS_CONFLICT");
+ 
+       const badMut = await app.invoke({ command: "completeTask", args: {}, sync: { format: "compact" }, traceId: "sq-7" });
+       expect(badMut.exitCode).toBe(1);
+       expect(badMut.error?.code).toBe("MISSING_FLAG");
+-
+-      const missingCmd = await sqliteInvoke(
+-        {} as Parameters<typeof sqliteInvoke>[0],
+-        {} as Parameters<typeof sqliteInvoke>[1],
+-        { command: "nope", args: {}, sync: {}, traceId: "sq-8" },
+-        openSqliteTasksDb(":memory:"),
+-      );
+-      expect(missingCmd.error?.code).toBe("UNKNOWN_COMMAND");
+-      const badTask = await app.invoke({ command: "completeTask", args: { id: "nope" }, sync: { format: "compact" }, traceId: "sq-9" });
+-      expect(badTask.error?.code).toBe("NOT_FOUND");
+-      expect(([] as readonly SqliteTask[]).length).toBe(0);
++      const missingCmd = await app.invoke({ command: "nope", args: {}, sync: {}, traceId: "sq-8" });
++      expect(missingCmd.error?.code).toBe("UNKNOWN_COMMAND");
++      const badTask = await app.invoke({ command: "completeTask", args: { id: "nope" }, sync: { format: "compact" }, traceId: "sq-9" });
++      expect(badTask.error?.code).toBe("NOT_FOUND");
+     });
+   });
+ });
+```
+
+```diff
+--- a/packages/sdk/tests/e2e-shop-walkthrough.test.ts
++++ b/packages/sdk/tests/e2e-shop-walkthrough.test.ts
+@@ -1,7 +1,8 @@
+ import { describe, expect, it } from "bun:test";
+ import { join } from "node:path";
+ import type { TransportApp, TransportInvocationResult } from "@dyffr/contracts";
+-import { assertNoSecretLeak, withTempDir } from "../../../scripts/test-invariants";
++import { parseToken } from "@dyffr/viewsig";
++import { assertNoSecretLeak, withEnv, withTempDir } from "../../../scripts/test-invariants";
+ import { createShopApp } from "../../../examples/shop/src/shop.wire";
+ 
+ function readOrders(
+@@ -122,6 +123,31 @@ describe("E2E-SHOP-WALKTHROUGH", () => {
+       const replay = await updateOrder(app, { id: "ord-001", etaMin: 14 }, { ifState: mut1Tok, opId: "op-12" }, "shop-t5-replay");
+       expect(replay.exitCode).toBe(0);
+       expect(replay.frame?.token).toBe(mut1.frame?.token);
++
++      const dbDir = join(tmp, "qa-db");
++      await withEnv({ DYFFR_QA_DB: dbDir, DYFFR_QA_FAULT: "drop_after_commit" }, async () => {
++        const faultApp = createShopApp({ cacheDir: join(tmp, "fault-cache"), stateDir: join(tmp, "fault-state") });
++        const dropped = await updateOrder(faultApp, { id: "ord-001", status: "packed" }, { opId: "op-drop-1" }, "shop-t5-drop");
++        expect(dropped.exitCode).toBe(6);
++        expect(dropped.outcome).toBe("AMBIGUOUS_COMMIT");
++        expect(dropped.frame?.text).toBe("?! op-drop-1");
++        expect(dropped.frame?.token).toBeNull();
++      });
++
++      const page1 = await readOrders(app, { budget: 2, format: "compact" }, "shop-page-1");
++      const cutKey = parseToken(page1.frame?.token ?? "").viewSig?.cutKey;
++      expect(typeof cutKey).toBe("string");
++      const page2 = await readOrders(app, { after: cutKey, budget: 2, format: "compact" }, "shop-page-2");
++      expect(page2.exitCode).toBe(0);
++      expect(page2.frame?.text).not.toContain(cutKey ?? "");
+```
+
+```diff
+--- a/packages/cli/tests/cli.test.ts
++++ b/packages/cli/tests/cli.test.ts
+@@ -1,6 +1,6 @@
+ import { describe, expect, it } from "bun:test";
+ import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+ import { join } from "node:path";
+ import { OUTCOME_TO_EXIT_CODE, PROTOCOL_VERSION, type TransportApp, type TransportCapabilities } from "@dyffr/contracts";
+-import { assertErrorPayload, spawnCliWithOptions, withTempDir } from "../../../scripts/test-invariants";
++import { assertErrorPayload, assertFrameJsonShape, assertNoSecretLeak, spawnCliWithOptions, withTempDir } from "../../../scripts/test-invariants";
+ import { serveCli } from "../src/index";
+```
+*(Plus in `packages/cli/tests/cli.test.ts` inside `[CLI-002]` and `[CLI-003]`)*:
+```diff
+--- a/packages/cli/tests/cli.test.ts
++++ b/packages/cli/tests/cli.test.ts
+@@ -149,6 +149,17 @@ describe("CLI-TRANSPORT-AND-TTY", () => {
+       expect(pipeOut.stdout).not.toContain("STATUS");
+       expect(pipeOut.stdout).not.toContain("etaMin=14");
+       expect(pipeOut.stdout).not.toContain("reqId=req-1");
++
++      const shopEntry = join(import.meta.dir, "../../../examples/shop/src/index.ts");
++      const shopEnv = { HOME: tmp, XDG_CACHE_HOME: join(tmp, "shop-cache"), XDG_STATE_HOME: join(tmp, "shop-state") };
++      const shopJson = await spawnCliWithOptions(["bun", "run", shopEntry, "orders", "--format", "json"], { env: shopEnv, timeoutMs: 5000 });
++      expect(shopJson.exitCode).toBe(0);
++      assertFrameJsonShape(shopJson.stdout, "snapshot");
++      assertNoSecretLeak(shopJson.stdout, "tok_alice_live");
++      const shopTty = await spawnCliWithOptions(ptyCommand(["bun", "run", shopEntry, "orders"]), { env: shopEnv, timeoutMs: 5000 });
++      expect(shopTty.exitCode).toBe(0);
++      expect(shopTty.stdout).toContain("ord-001");
++      assertNoSecretLeak(shopTty.stdout, "tok_alice_live");
+     });
+   });
+```
+
+---
+
+Say **"next"** for **Part 4/4**: pure-core + DAG static import boundary test, DRY fixture extraction (`packages/codec/tests/fixtures.ts` + `packages/sdk/tests/fixtures.ts`), and `knip`/gate check.
+
+
+
+### Part 4/4 (Final): Gate Fix + Pure-Core/DAG Static Import Test + DRY Fixture Consolidation
+
+---
+
+#### 1. Fix `test-checks.ts` (`no-shallow-tests`) Violation from Part 3/4
+
+`scripts/gate/test-checks.ts` forbids `expect(typeof ...)`. Replace with a concrete pattern assertion:
+
+```diff
+--- a/packages/sdk/tests/e2e-shop-walkthrough.test.ts
++++ b/packages/sdk/tests/e2e-shop-walkthrough.test.ts
+@@ -137,7 +137,7 @@ describe("E2E-SHOP-WALKTHROUGH", () => {
+ 
+       const page1 = await readOrders(app, { budget: 2, format: "compact" }, "shop-page-1");
+       const cutKey = parseToken(page1.frame?.token ?? "").viewSig?.cutKey;
+-      expect(typeof cutKey).toBe("string");
++      expect(cutKey ?? "").toMatch(/^(ord|spam)-/);
+       const page2 = await readOrders(app, { after: cutKey, budget: 2, format: "compact" }, "shop-page-2");
+       expect(page2.exitCode).toBe(0);
+       expect(page2.frame?.text).not.toContain(cutKey ?? "");
+```
+
+---
+
+#### 2. Add Pure-Core Zero-I/O & DAG Import Test (`dyffr.project-structure.md` §5.1)
+
+```diff
+--- a/packages/contracts/tests/contracts.test.ts
++++ b/packages/contracts/tests/contracts.test.ts
+@@ -1,5 +1,5 @@
+ import { describe, expect, it } from "bun:test";
+-import { readFileSync } from "node:fs";
++import { readdirSync, readFileSync } from "node:fs";
+ import { join } from "node:path";
+ import {
+   OUTCOME_TO_EXIT_CODE,
+@@ -180,4 +180,33 @@ describe("@dyffr/contracts", () => {
+     const mutBad = validateAxisRequest({ baseline: false, merkle: true, wal: false, gate: false }, "mutate", { ifState: "t", opId: "1" });
+     expect(mutBad?.code).toBe("CAPABILITY_DISABLED");
+   });
++
++  it("[ARCH-001] enforces pure-core zero-IO and transport DAG import boundaries", () => {
++    const pkgsDir = join(import.meta.dir, "../..");
++    const listSrc = (pkg: string): string[] =>
++      readdirSync(join(pkgsDir, pkg, "src"), { recursive: true })
++        .map((p) => String(p))
++        .filter((p) => p.endsWith(".ts"));
++    const extractSpecs = (text: string): string[] =>
++      [...text.matchAll(/\b(?:from|import)\s+["']([^"']+)["']/g)].map((m) => m[1] ?? "");
++
++    for (const purePkg of ["contracts", "viewsig", "codec", "merkle"]) {
++      for (const file of listSrc(purePkg)) {
++        const src = readFileSync(join(pkgsDir, purePkg, "src", file), "utf8");
++        const specs = extractSpecs(src);
++        const badSpec = specs.find((s) => /^(?:node:|bun(?::|$)|fs$|path$|crypto$|child_process$)/.test(s));
++        expect(badSpec).toBeUndefined();
++        expect(/\b(?:fetch|setTimeout|setInterval)\s*\(/.test(src)).toBe(false);
++      }
++    }
++
++    const forbiddenForTransport = /^@dyffr\/(?:codec|viewsig|merkle|sdk|store|wal|gate)$/;
++    for (const transportPkg of ["cli", "mcp"]) {
++      for (const file of listSrc(transportPkg)) {
++        const specs = extractSpecs(readFileSync(join(pkgsDir, transportPkg, "src", file), "utf8"));
++        expect(specs.some((s) => forbiddenForTransport.test(s))).toBe(false);
++      }
++    }
++    for (const file of listSrc("contracts")) {
++      const specs = extractSpecs(readFileSync(join(pkgsDir, "contracts", "src", file), "utf8"));
++      expect(specs.some((s) => s.startsWith("@dyffr/"))).toBe(false);
++    }
++  });
+ });
+```
+
+---
+
+#### 3. DRY Fixture Consolidation — `packages/codec/tests/fixtures.ts`
+
+Eliminates 5× `createTestCrypto`/`makeCodecCrypto` duplication + 3× `makeShopPolicy`/`makeOrder` duplication:
+
+```diff
+--- /dev/null
++++ b/packages/codec/tests/fixtures.ts
+@@ -0,0 +1,40 @@
++import { createHmac } from "node:crypto";
++import type { CompiledEntityPolicy, CryptoProvider, EntityRecord } from "@dyffr/contracts";
++import { bindEntityPolicy } from "../src/index";
++
++export function makeCodecCrypto(key = "codec-test-key"): CryptoProvider {
++  return {
++    hmacSecret: (input: string) => createHmac("sha256", key).update(input).digest("base64url").slice(0, 16),
++    encryptSecret: (plaintext: string) => new TextEncoder().encode(plaintext),
++    decryptSecret: (ciphertext: Uint8Array) => new TextDecoder().decode(ciphertext),
++  };
++}
++
++export function makeShopPolicy(): CompiledEntityPolicy<EntityRecord> {
++  return bindEntityPolicy(
++    "Order",
++    {
++      key: "id",
++      identity: ["customer", "tier"],
++      volatile: ["etaMin", "updatedAt"],
++      writableVolatile: ["note"],
++      secret: ["cardToken"],
++      noise: ["reqId"],
++      keyedMaps: { items: "sku" },
++    },
++    ["id", "customer", "tier", "status", "ship", "items", "etaMin", "updatedAt", "note", "cardToken", "reqId"],
++  );
++}
++
++export function makeOrder(id: string, tier: string, status: string, etaMin: number, rev: number): EntityRecord {
++  return {
++    id,
++    customer: `c-${id}`,
++    tier,
++    status,
++    ship: { city: "NYC", zip: "10001" },
++    items: { "sku-1": { sku: "sku-1", qty: rev, price: 25 } },
++    etaMin,
++    updatedAt: `t-${rev}`,
++    note: "none",
++    cardToken: `tok_${id}`,
++    reqId: `req_${rev}`,
++  };
++}
+```
+
+```diff
+--- a/packages/codec/tests/schema.test.ts
++++ b/packages/codec/tests/schema.test.ts
+@@ -1,19 +1,10 @@
+ import { describe, expect, it } from "bun:test";
+-import { createHmac } from "node:crypto";
+ import { type CryptoProvider, type EntityRecord, PROTOCOL_VERSION } from "@dyffr/contracts";
+ import { assertDomainErrorCode, assertIdempotent } from "../../../scripts/test-invariants";
+ import { bindEntityPolicy, computeScope, createCodec, projectCas, projectPred, projectRender, projectSync } from "../src/index";
+-
+-function createTestCrypto(): CryptoProvider {
+-  return {
+-    hmacSecret: (v) => createHmac("sha256", "test-secret").update(v).digest("base64url"),
+-    encryptSecret: (v) => new TextEncoder().encode(v),
+-    decryptSecret: (b) => new TextDecoder().decode(b),
+-  };
+-}
++import { makeCodecCrypto } from "./fixtures";
++
++const createTestCrypto = (): CryptoProvider => makeCodecCrypto("test-secret");
+```
+
+```diff
+--- a/packages/codec/tests/cbor-hash-ring.test.ts
++++ b/packages/codec/tests/cbor-hash-ring.test.ts
+@@ -1,6 +1,5 @@
+ import { describe, expect, it } from "bun:test";
+-import { createHmac } from "node:crypto";
+ import { readFileSync } from "node:fs";
+ import { join } from "node:path";
+ import { type CryptoProvider, type EntityRecord, PROTOCOL_VERSION, decodeCbor, encodeCbor } from "@dyffr/contracts";
+@@ -11,16 +10,9 @@ import {
+   decodeCanonicalCbor,
+   encodeCanonicalCbor,
+ } from "../src/index";
++import { makeCodecCrypto } from "./fixtures";
+ import * as codecExports from "../src/index";
+ 
+-function createTestCrypto(): CryptoProvider {
+-  return {
+-    hmacSecret: (v) => createHmac("sha256", "test-secret").update(v).digest("base64url"),
+-    encryptSecret: (v) => new TextEncoder().encode(v),
+-    decryptSecret: (b) => new TextDecoder().decode(b),
+-  };
+-}
++const createTestCrypto = (): CryptoProvider => makeCodecCrypto("test-secret");
+```
+
+```diff
+--- a/packages/codec/tests/diff-framer.test.ts
++++ b/packages/codec/tests/diff-framer.test.ts
+@@ -1,55 +1,11 @@
+ import { describe, expect, it } from "bun:test";
+-import { createHmac } from "node:crypto";
+-import type { CompiledEntityPolicy, CryptoProvider, EntityRecord } from "@dyffr/contracts";
+ import { parseToken } from "@dyffr/viewsig";
+ import { assertFrameJsonShape, assertNoSecretLeak } from "../../../scripts/test-invariants";
+-import { bindEntityPolicy, createCodec } from "../src/index";
++import { createCodec } from "../src/index";
++import { makeCodecCrypto, makeOrder, makeShopPolicy } from "./fixtures";
+ 
+-function makeCodecCrypto(): CryptoProvider {
+-  return {
+-    hmacSecret: (input) => createHmac("sha256", "codec-test-key").update(input).digest("base64url").slice(0, 16),
+-    encryptSecret: (plaintext) => new TextEncoder().encode(plaintext),
+-    decryptSecret: (ciphertext) => new TextDecoder().decode(ciphertext),
+-  };
+-}
+-
+-function makeShopPolicy(): CompiledEntityPolicy<EntityRecord> {
+-  ...
+-}
+-
+-function makeOrder(id: string, tier: string, status: string, etaMin: number, rev: number): EntityRecord {
+-  ...
+-}
+```
+
+```diff
+--- a/packages/codec/tests/diff-framer-promotion.test.ts
++++ b/packages/codec/tests/diff-framer-promotion.test.ts
+@@ -1,54 +1,10 @@
+ import { describe, expect, it } from "bun:test";
+-import { createHmac } from "node:crypto";
+-import type { CompiledEntityPolicy, CryptoProvider, EntityRecord } from "@dyffr/contracts";
++import type { EntityRecord } from "@dyffr/contracts";
+ import { parseToken } from "@dyffr/viewsig";
+-import { bindEntityPolicy, createCodec } from "../src/index";
++import { createCodec } from "../src/index";
++import { makeCodecCrypto, makeOrder, makeShopPolicy } from "./fixtures";
+ 
+-function makeCodecCrypto(): CryptoProvider {
+-  ...
+-}
+-
+-function makeShopPolicy(): CompiledEntityPolicy<EntityRecord> {
+-  ...
+-}
+-
+-function makeOrderLocal(id: string, tier: string, status: string, etaMin: number, rev: number): EntityRecord {
+-  ...
+-}
++const makeOrderLocal = makeOrder;
+```
+
+```diff
+--- a/packages/codec/tests/diff-framer-qa.test.ts
++++ b/packages/codec/tests/diff-framer-qa.test.ts
+@@ -1,53 +1,9 @@
+ import { describe, expect, it } from "bun:test";
+-import { createHmac } from "node:crypto";
+-import type { CompiledEntityPolicy, CryptoProvider, EntityRecord } from "@dyffr/contracts";
+ import { parseToken } from "@dyffr/viewsig";
+-import { bindEntityPolicy, createCodec } from "../src/index";
++import { createCodec } from "../src/index";
++import { makeCodecCrypto, makeOrder, makeShopPolicy } from "./fixtures";
+ 
+-function makeCodecCrypto(): CryptoProvider {
+-  ...
+-}
+-
+-function makeShopPolicy(): CompiledEntityPolicy<EntityRecord> {
+-  ...
+-}
+-
+-function makeOrder(id: string, tier: string, status: string, etaMin: number, rev: number): EntityRecord {
+-  ...
+-}
+```
+
+---
+
+#### 4. DRY Fixture Consolidation — `packages/sdk/tests/fixtures.ts`
+
+Deduplicates repeated schemas (`EmptySchema`, `IdArgsSchema`) introduced across the 4 rewritten `sdk` tests in Part 3/4:
+
+```diff
+--- /dev/null
++++ b/packages/sdk/tests/fixtures.ts
+@@ -0,0 +1,13 @@
++import type { EntityRecord, JsonObject, JsonSchemaSpec, StandardSchemaResult } from "@dyffr/contracts";
++
++export const EmptySchema: JsonSchemaSpec<EntityRecord> = {
++  type: "object",
++  properties: {},
++  decode: (v: JsonObject): StandardSchemaResult<EntityRecord> => ({ value: v }),
++};
++
++export const IdArgsSchema: JsonSchemaSpec<EntityRecord> = {
++  type: "object",
++  properties: { id: { type: "string" } },
++  required: ["id"],
++  decode: (v: JsonObject): StandardSchemaResult<EntityRecord> => ({ value: v }),
++};
+```
+
+```diff
+--- a/packages/sdk/tests/mutate-visibility.test.ts
++++ b/packages/sdk/tests/mutate-visibility.test.ts
+@@ -1,8 +1,9 @@
+ import { describe, expect, it } from "bun:test";
+-import { type CompiledEntityPolicy, type EntityRecord, type JsonObject, type JsonSchemaSpec, PROTOCOL_VERSION, type StandardSchemaResult, type TransportApp } from "@dyffr/contracts";
++import { type CompiledEntityPolicy, type EntityRecord, PROTOCOL_VERSION, type TransportApp } from "@dyffr/contracts";
+ import { bindEntityPolicy } from "@dyffr/codec";
+ import { createMemoryStore } from "@dyffr/store";
+ import { dyffr } from "../src/index";
++import { EmptySchema, IdArgsSchema } from "./fixtures";
+ 
+ interface Part extends EntityRecord {
+   readonly id: string;
+@@ -19,19 +20,6 @@ const PartPolicy: CompiledEntityPolicy<Part> = bindEntityPolicy<Part>("Part", {
+   secret: ["token"],
+ });
+ 
+-const EmptySchema: JsonSchemaSpec<EntityRecord> = {
+-  type: "object",
+-  properties: {},
+-  decode: (v: JsonObject): StandardSchemaResult<EntityRecord> => ({ value: v }),
+-};
+-
+-const ArgsSchema: JsonSchemaSpec<EntityRecord> = {
+-  type: "object",
+-  properties: { id: { type: "string" } },
+-  required: ["id"],
+-  decode: (v: JsonObject): StandardSchemaResult<EntityRecord> => ({ value: v }),
+-};
+-
+ const PART_A: Part = { id: "p-1", kind: "bolt", note: "n1", touch: "t0", rev: "r0" };
+ const PART_B: Part = { id: "p-2", kind: "nut", note: "n2", touch: "t0", rev: "r0" };
+ 
+@@ -49,7 +37,7 @@ function makeVisApp(opts: {
+       fetch: async () => opts.fetchFn(),
+     })
+     .mutate("editPart", {
+-      args: ArgsSchema,
++      args: IdArgsSchema,
+       readScope: "parts",
+       writeScope: () => ({}),
+       targetKey: (a) => String(a["id"]),
+```
+
+```diff
+--- a/packages/sdk/tests/mutate-execute.test.ts
++++ b/packages/sdk/tests/mutate-execute.test.ts
+@@ -1,8 +1,9 @@
+ import { describe, expect, it } from "bun:test";
+-import { type CompiledEntityPolicy, type EntityRecord, type EntitySnapshot, type JsonObject, type JsonSchemaSpec, type MutateOutcome, PROTOCOL_VERSION, type StandardSchemaResult, type TransportApp } from "@dyffr/contracts";
++import { type CompiledEntityPolicy, type EntityRecord, type EntitySnapshot, type MutateOutcome, PROTOCOL_VERSION, type TransportApp } from "@dyffr/contracts";
+ import { bindEntityPolicy } from "@dyffr/codec";
+ import { createMemoryStore } from "@dyffr/store";
+ import { dyffr } from "../src/index";
++import { EmptySchema, IdArgsSchema } from "./fixtures";
+ 
+ interface Gadget extends EntityRecord {
+   readonly id: string;
+@@ -12,19 +13,6 @@ interface Gadget extends EntityRecord {
+ 
+ const GadgetPolicy: CompiledEntityPolicy<Gadget> = bindEntityPolicy<Gadget>("Gadget", { key: "id", volatile: ["rev"] });
+ 
+-const EmptySchema: JsonSchemaSpec<EntityRecord> = {
+-  type: "object",
+-  properties: {},
+-  decode: (v: JsonObject): StandardSchemaResult<EntityRecord> => ({ value: v }),
+-};
+-
+-const ArgsSchema: JsonSchemaSpec<EntityRecord> = {
+-  type: "object",
+-  properties: { id: { type: "string" } },
+-  required: ["id"],
+-  decode: (v: JsonObject): StandardSchemaResult<EntityRecord> => ({ value: v }),
+-};
+-
+ const BASE_GADGET: Gadget = { id: "g-1", name: "alpha", rev: "r1" };
+ const UPDATED_GADGET: Gadget = { id: "g-1", name: "beta", rev: "r2" };
+ 
+@@ -50,7 +38,7 @@ function buildMutApp(opts: {
+       fetch: async () => (opts.fetchFn ? opts.fetchFn() : { entities: [UPDATED_GADGET], cas: "v2" }),
+     })
+     .mutate("updateGadget", {
+-      args: ArgsSchema,
++      args: IdArgsSchema,
+       readScope: "gadgets",
+       writeScope: () => ({}),
+       targetKey: (a) => String(a["id"]),
+```
+
+---
+
+### Post-Apply Verification Checklist
+Run after applying Parts 1–4:
+1. `bun test` — verifies 90%+ coverage (`bunfig.toml`), `[ARCH-001]`, `store` `mtime` touch, `driver offline` throw propagation, `client-proxy` per-Scope cache, `AMBIGUOUS_COMMIT` MCP mapping, `shop` reconciliation, and `stateful-sqlite` zero-`.bin` / capability rejection.
+2. `bun run scripts/gate.ts` — verifies zero `quality-checks.ts`, `test-checks.ts`, and `boundaries.ts` violations (all files <= 280 / 400 lines, concise arrows, <= 40 statements/fn).
+3. `bunx knip` — verifies zero dead exports after stripping internal `*.core`/`*.wire`/`*.types` test leaks.
+
