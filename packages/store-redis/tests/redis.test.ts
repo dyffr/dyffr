@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { type JsonValue, PROTOCOL_VERSION, encodeBase64Url, encodeUtf8, isJsonArray, isJsonObject, parseJsonValue } from "@dyffr/contracts";
 import { buildRedisKey, createRedisStore } from "../src/index";
-import type { RedisClientAdapter } from "../src/redis.types";
+type RedisClientAdapter = NonNullable<import("../src/index").RedisStoreOptions["client"]>;
 
 function expectRedisVectorKey(item: JsonValue): void {
   if (!isJsonObject(item)) return;

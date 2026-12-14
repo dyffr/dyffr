@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import { createShopApp } from "../../../examples/shop/src/shop.wire";
-import { assertOracleParity, withTempDir } from "../../../scripts/test-invariants";
+import { assertOracleParity, withEnv, withTempDir } from "../../../scripts/test-invariants";
 import { createMcpClientProxy, serveMcp } from "../src/index";
 
 type McpCallResult = Awaited<ReturnType<ReturnType<typeof createMcpClientProxy>["call"]>>;
@@ -85,82 +85,84 @@ describe("@dyffr/mcp", () => {
 
   test("[MCP-007] [MERKLE-004] [WAL-004] [WAL-005] [VSIG-012] replica linearizability, --have, op_id arg-mismatch, and cross-principal bare-token isolation", async () => {
     await withTempDir(async (dir) => {
-      const storeOpts = { cacheDir: join(dir, "cache"), stateDir: join(dir, "state") };
-      const handleA = await serveMcp(createShopApp(storeOpts), { transport: "http", port: 0 });
-      const handleB = await serveMcp(createShopApp(storeOpts), { transport: "http", port: 0 });
-      if (handleA === undefined || handleB === undefined) throw new TypeError("failed to start MCP HTTP handles");
-      const callAs = async (
-        url: string,
-        name: string,
-        args: Record<string, unknown>,
-        headers: Record<string, string> = {},
-      ): Promise<McpCallResult> => {
-        const res = await fetch(url, {
-          method: "POST",
-          headers: { "content-type": "application/json", ...headers },
-          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
-        });
-        return ((await res.json()) as { readonly result: McpCallResult }).result;
-      };
-      try {
-        const readA0 = await callAs(handleA.url, "orders", { _sync: { budget: 10000 } });
-        const tokA0 = (readA0.content[0]?.text.split("\n")[0] ?? "").slice(1);
-        const steadyHeal = await callAs(handleA.url, "orders", { _sync: { since: tokA0, have: "dead0000:0" } });
-        expect(steadyHeal.isError).toBe(false);
-        expect(steadyHeal.content[0]?.text).toContain("+ ord-001");
+      await withEnv({ DYFFR_QA_DB: join(dir, "qa-db") }, async () => {
+        const storeOpts = { cacheDir: join(dir, "cache"), stateDir: join(dir, "state") };
+        const handleA = await serveMcp(createShopApp(storeOpts), { transport: "http", port: 0 });
+        const handleB = await serveMcp(createShopApp(storeOpts), { transport: "http", port: 0 });
+        if (handleA === undefined || handleB === undefined) throw new TypeError("failed to start MCP HTTP handles");
+        const callAs = async (
+          url: string,
+          name: string,
+          args: Record<string, unknown>,
+          headers: Record<string, string> = {},
+        ): Promise<McpCallResult> => {
+          const res = await fetch(url, {
+            method: "POST",
+            headers: { "content-type": "application/json", ...headers },
+            body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
+          });
+          return ((await res.json()) as { readonly result: McpCallResult }).result;
+        };
+        try {
+          const readA0 = await callAs(handleA.url, "orders", { _sync: { budget: 10000 } });
+          const tokA0 = (readA0.content[0]?.text.split("\n")[0] ?? "").slice(1);
+          const steadyHeal = await callAs(handleA.url, "orders", { _sync: { since: tokA0, have: "dead0000:0" } });
+          expect(steadyHeal.isError).toBe(false);
+          expect(steadyHeal.content[0]?.text).toContain("+ ord-001");
 
-        const mutB = await callAs(handleB.url, "updateOrder", {
-          id: "ord-004",
-          status: "shipped",
-          _sync: { op_id: "op-desync-b" },
-        });
-        expect(mutB.isError).toBe(false);
+          const mutB = await callAs(handleB.url, "updateOrder", {
+            id: "ord-004",
+            status: "shipped",
+            _sync: { op_id: "op-desync-b" },
+          });
+          expect(mutB.isError).toBe(false);
 
-        const readAAfter = await callAs(handleA.url, "orders", { _sync: { budget: 10000 } });
-        expect(readAAfter.content[0]?.text).toMatch(/ord-004.*status="shipped"/);
+          const readAAfter = await callAs(handleA.url, "orders", { _sync: { budget: 10000 } });
+          expect(readAAfter.content[0]?.text).toMatch(/ord-004.*status="shipped"/);
 
-        const staleA = await callAs(handleA.url, "updateOrder", {
-          id: "ord-002",
-          status: "packed",
-          _sync: { if_state: tokA0, op_id: "op-desync-stale-a" },
-        });
-        expect(staleA.isError).toBe(true);
-        expect(staleA._meta?.outcome).toBe("CONFLICT");
+          const staleA = await callAs(handleA.url, "updateOrder", {
+            id: "ord-002",
+            status: "packed",
+            _sync: { if_state: tokA0, op_id: "op-desync-stale-a" },
+          });
+          expect(staleA.isError).toBe(true);
+          expect(staleA._meta?.outcome).toBe("CONFLICT");
 
-        const op1 = await callAs(handleA.url, "updateOrder", {
-          id: "spam-07",
-          status: "packed",
-          _sync: { op_id: "op-mcp-fp-1" },
-        });
-        expect(op1.isError).toBe(false);
-        const opMismatch = await callAs(handleA.url, "updateOrder", {
-          id: "spam-08",
-          status: "canceled",
-          _sync: { op_id: "op-mcp-fp-1" },
-        });
-        expect(opMismatch.isError).toBe(true);
-        expect(opMismatch.content[0]?.text).toContain("OP_ID_CONFLICT");
+          const op1 = await callAs(handleA.url, "updateOrder", {
+            id: "spam-07",
+            status: "packed",
+            _sync: { op_id: "op-mcp-fp-1" },
+          });
+          expect(op1.isError).toBe(false);
+          const opMismatch = await callAs(handleA.url, "updateOrder", {
+            id: "spam-08",
+            status: "canceled",
+            _sync: { op_id: "op-mcp-fp-1" },
+          });
+          expect(opMismatch.isError).toBe(true);
+          expect(opMismatch.content[0]?.text).toContain("OP_ID_CONFLICT");
 
-        const p1Read = await callAs(
-          handleA.url,
-          "orders",
-          { _sync: { fields: ["id", "status"] } },
-          { "x-staff-id": "staff-temp-1", "x-warehouse-role": "fulfillment" },
-        );
-        const p1Tok = (p1Read.content[0]?.text.split("\n")[0] ?? "").slice(1);
-        const p1Bare = p1Tok.includes("/") ? p1Tok.slice(p1Tok.indexOf("/") + 1) : p1Tok;
-        const p2BareMut = await callAs(
-          handleA.url,
-          "updateOrder",
-          { id: "ord-003", status: "shipped", _sync: { if_state: p1Bare, op_id: "op-xp-bare" } },
-          { "x-staff-id": "staff-temp-2", "x-warehouse-role": "manager" },
-        );
-        expect(p2BareMut.isError).toBe(true);
-        expect(p2BareMut._meta?.outcome).toBe("CONFLICT");
-      } finally {
-        await handleA.stop();
-        await handleB.stop();
-      }
+          const p1Read = await callAs(
+            handleA.url,
+            "orders",
+            { _sync: { fields: ["id", "status"] } },
+            { "x-staff-id": "staff-temp-1", "x-warehouse-role": "fulfillment" },
+          );
+          const p1Tok = (p1Read.content[0]?.text.split("\n")[0] ?? "").slice(1);
+          const p1Bare = p1Tok.includes("/") ? p1Tok.slice(p1Tok.indexOf("/") + 1) : p1Tok;
+          const p2BareMut = await callAs(
+            handleA.url,
+            "updateOrder",
+            { id: "ord-003", status: "shipped", _sync: { if_state: p1Bare, op_id: "op-xp-bare" } },
+            { "x-staff-id": "staff-temp-2", "x-warehouse-role": "manager" },
+          );
+          expect(p2BareMut.isError).toBe(true);
+          expect(p2BareMut._meta?.outcome).toBe("CONFLICT");
+        } finally {
+          await handleA.stop();
+          await handleB.stop();
+        }
+      });
     });
   });
 });

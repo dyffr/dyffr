@@ -1,5 +1,5 @@
 import { describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { OUTCOME_TO_EXIT_CODE, PROTOCOL_VERSION, type TransportApp, type TransportCapabilities } from "@dyffr/contracts";
 import { assertErrorPayload, spawnCliWithOptions, withTempDir } from "../../../scripts/test-invariants";
@@ -306,6 +306,22 @@ describe("CLI-TRANSPORT-AND-TTY", () => {
       });
       expect(p4.exitCode).toBe(4);
       assertErrorPayload(p4.stderr, "CAS_CONFLICT");
+
+      const hasBinCache =
+        existsSync(env.XDG_CACHE_HOME) &&
+        readdirSync(env.XDG_CACHE_HOME, { recursive: true }).some((entry) => String(entry).endsWith(".bin"));
+      expect(hasBinCache).toBe(false);
+
+      for (const badArgs of [
+        ["tasks", "--until", "true"],
+        ["tasks", "--have", "dead0000:0"],
+        ["tasks", "--repair", "task-1"],
+        ["completeTask", "--id", "task-1", "--op-id", "op-1"],
+      ] as const) {
+        const rejected = await spawnCliWithOptions(["bun", "run", sqliteEntry, ...badArgs], { env, timeoutMs: 5000 });
+        expect(rejected.exitCode).toBe(1);
+        expect(rejected.stdout.trim()).toBe("");
+      }
 
       const probe = Bun.serve({ port: 0, fetch: () => new Response() });
       const port = probe.port;

@@ -66,9 +66,19 @@ describe("@dyffr/mcp client proxy state", () => {
     const first = await proxy.call("stock", { shelf: "a1" });
     expect(first.content[0]?.text).toBe("@alt/9\n+ s1 price=5");
     expect(syncOf(calls[0]?.args)).toStrictEqual({});
-    const second = await proxy.call("stock", {});
-    expect(second.content[0]?.text.startsWith("@alt/9")).toBe(true);
-    expect(syncOf(calls[1]?.args)).toStrictEqual({ since: "alt/9", have: "att-zz:9" });
+
+    await proxy.call("stock", {});
+    expect(syncOf(calls[1]?.args)).toStrictEqual({});
+
+    await proxy.call("stock", { shelf: "a1" });
+    expect(syncOf(calls[2]?.args)["since"]).toBe("alt/9");
     expect(attestations).toStrictEqual(["sku:1:null"]);
+
+    await proxy.call("stock", { shelf: "a1" }, { repair: "s1", allowRacyCas: true, timeoutMs: 2500 });
+    expect(syncOf(calls[3]?.args)).toStrictEqual({
+      repair: "s1",
+      allow_racy_cas: true,
+      timeout: "2500ms",
+    });
   });
 });

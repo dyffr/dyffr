@@ -121,7 +121,7 @@ function readSyncFields(rawSync: JsonObject): readonly string[] | undefined {
 function readSyncBudget(rawSync: JsonObject): number | undefined {
   const rawBudget = rawSync["budget"];
   if (rawBudget === undefined) return undefined;
-  if (typeof rawBudget !== "number" || !Number.isInteger(rawBudget) || rawBudget <= 0) {
+  if (typeof rawBudget !== "number" || !Number.isSafeInteger(rawBudget) || rawBudget <= 0) {
     throw new DyffrDomainError("McpProtocolError", "INVALID_SYNC_ARG", "_sync.budget must be positive integer");
   }
   return rawBudget;

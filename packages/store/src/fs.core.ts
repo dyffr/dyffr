@@ -240,7 +240,18 @@ function createIntentsStore(root: string, deps: FsStoreDeps): IntentStore {
     getIntent: async (ver, scope, opId) => {
       const target = intentPath(ver, scope, opId);
       if (!existsSync(target)) return null;
-      return deps.decodeIntent(readFileSync(target));
+      let record: ReturnType<typeof deps.decodeIntent>;
+      try {
+        record = deps.decodeIntent(readFileSync(target));
+      } catch (err) {
+        if (err instanceof StoreError && err.code === "CORRUPT_RECORD" && err.message === "Unsupported DYFI version") return null;
+        throw err;
+      }
+      if (record.protocolVer !== ver) return null;
+      if (record.scope !== scope || record.opId !== opId) {
+        throw new StoreError("CORRUPT_RECORD", `DYFI metadata mismatch for opId "${opId}"`);
+      }
+      return record;
     },
     putIntentPending: async (record) =>
       writeExclusive(intentPath(record.protocolVer, record.scope, record.opId), deps.encodeIntent(record)),

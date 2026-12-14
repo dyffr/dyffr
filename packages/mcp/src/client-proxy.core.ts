@@ -1,4 +1,4 @@
-import { type AxisFlags, type JsonObject, PROTOCOL_VERSION, type ViewSig } from "@dyffr/contracts";
+import { type AxisFlags, type JsonObject, type JsonValue, PROTOCOL_VERSION, type ViewSig, compareUtf8 } from "@dyffr/contracts";
 import type { McpClientProxy, McpClientProxyOptions, McpToolCallResult } from "./mcp.types";
 import { defaultApplyFrame, defaultComputeAttestation, parseHeaderToken, replaceTokenCas } from "./proxy-frame.core";
 
@@ -15,6 +15,18 @@ function setIfDefined(payload: Record<string, JsonObject[string]>, key: string, 
   if (value !== undefined) payload[key] = value;
 }
 
+function canonicalizeValue(value: JsonValue): JsonValue {
+  if (Array.isArray(value)) return value.map((item) => canonicalizeValue(item));
+  if (typeof value === "object" && value !== null) {
+    const sorted = Object.entries(value)
+      .filter((entry): entry is [string, JsonValue] => entry[1] !== undefined)
+      .toSorted(([a], [b]) => compareUtf8(a, b))
+      .map(([k, v]): [string, JsonValue] => [k, canonicalizeValue(v)]);
+    return Object.fromEntries(sorted);
+  }
+  return value;
+}
+
 function buildSyncPayload(
   sync: AxisFlags | undefined,
   existing: ProxyEntry | undefined,
@@ -28,13 +40,16 @@ function buildSyncPayload(
     if (sync?.have !== undefined) payload["have"] = sync.have;
     else if (existing !== undefined) payload["have"] = computeAttest([...existing.entities.values()], keyField, null);
   }
+  setIfDefined(payload, "repair", sync?.repair);
   setIfDefined(payload, "fields", sync?.fields);
   setIfDefined(payload, "budget", sync?.budget);
   setIfDefined(payload, "after", sync?.after);
   setIfDefined(payload, "if_state", sync?.ifState);
   setIfDefined(payload, "op_id", sync?.opId);
   setIfDefined(payload, "plan", sync?.plan);
+  setIfDefined(payload, "allow_racy_cas", sync?.allowRacyCas);
   setIfDefined(payload, "until", sync?.until);
+  if (sync?.timeoutMs !== undefined) payload["timeout"] = `${String(sync.timeoutMs)}ms`;
   return payload;
 }
 
@@ -76,11 +91,12 @@ export function createMcpClientProxyCore(options: McpClientProxyOptions): McpCli
         sync?.plan === true ||
         sync?.allowRacyCas === true ||
         sync?.until !== undefined;
-      const existing = isMutate ? undefined : states.get(name);
+      const cacheKey = `${name}:${JSON.stringify(canonicalizeValue(args))}`;
+      const existing = isMutate ? undefined : states.get(cacheKey);
       const syncPayload = buildSyncPayload(sync, existing, keyField, isMutate, computeAttest);
       const payload = Object.keys(syncPayload).length > 0 ? { ...args, _sync: syncPayload } : args;
       const result = await options.callTool(name, payload);
-      if (!isMutate) updateProxyState(states, name, existing, result, keyField, applyFrame);
+      if (!isMutate) updateProxyState(states, cacheKey, existing, result, keyField, applyFrame);
       return result;
     },
     resetCache: (): void => {

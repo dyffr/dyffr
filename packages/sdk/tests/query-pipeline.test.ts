@@ -234,7 +234,18 @@ describe("sdk query snapshot decisions", () => {
 
   test("handleNotModifiedQuery emits an unchanged frame on the fast path", async () => {
     const tok = parseOf(tokenFor([SAMPLE_A], "v1"));
-    const fast = await handleNotModifiedQuery(sampleCtx(), sampleCodec, sampleScope, tok, null, true, {}, "tr-nm");
+    const fast = await handleNotModifiedQuery(
+      sampleCtx(),
+      sampleCodec,
+      sampleScope,
+      tok,
+      null,
+      true,
+      {},
+      "tr-nm",
+      null,
+      createFieldsRegistry(undefined),
+    );
     expect(fast.outcome).toBe("OK");
     expect(fast.exitCode).toBe(0);
     expect(fast.frame?.kind).toBe("unchanged");

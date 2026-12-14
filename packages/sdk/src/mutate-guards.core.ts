@@ -10,7 +10,13 @@ import type {
   TransportInvocationResult,
   TransportProgressEvent,
 } from "@dyffr/contracts";
-import { assertTokenScope, checkRacyCasPrecondition, checkVisibilityAndCas, runGateStep } from "./mutate-pipeline.core";
+import {
+  assertTokenScope,
+  checkRacyCasPrecondition,
+  checkVisibilityAndCas,
+  runGateStep,
+  verifyBareTokenState,
+} from "./mutate-pipeline.core";
 import { normalizeCanonicalJson } from "./query-pipeline.core";
 import type { MutateHandlerDef, PipelineContext, RegisteredQueryAccessor } from "./sdk.types";
 
@@ -93,6 +99,8 @@ export async function runMutatePreconditionGuards<TEntity extends EntityRecord, 
   const gateErr = await runGateStep(ctx, queryAcc, codec, crypto, baseline.resolvedScope, readFilters, targetKey, input, onProgress);
   if (gateErr !== null) return gateErr;
   if (ifTok === null) return null;
+  const bareErr = await verifyBareTokenState(ifTok, baseline.prevEntry, input);
+  if (bareErr !== null) return bareErr;
   const tokErr = await assertTokenVisibility(
     ctx,
     def,

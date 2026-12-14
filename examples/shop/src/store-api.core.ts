@@ -1,4 +1,4 @@
-import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { constants, closeSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Order, OrderFilters, StoreApi, UpdateOrderInput } from "./store-api.types";
 
@@ -26,7 +26,7 @@ function loadSeedOrders(): Map<string, Order> {
   if (dir !== null) {
     try {
       const parsed: unknown = JSON.parse(readFileSync(join(dir, "orders.json"), "utf8"));
-      if (Array.isArray(parsed) && parsed.length > 0) {
+      if (Array.isArray(parsed)) {
         return new Map((parsed as Order[]).map((o) => [o.id, o]));
       }
     } catch {
@@ -146,7 +146,13 @@ function applyOrderPatch(existing: Order, input: UpdateOrderInput, nextRev: numb
   };
 }
 
-export function createStoreApi(): StoreApi {
+interface LoadedDbSnapshot {
+  readonly orders: Map<string, Order>;
+  readonly opIndex: Map<string, { readonly order: Order; readonly etag: string }>;
+  rev: number;
+}
+
+function loadSnapshotFromDisk(): LoadedDbSnapshot {
   const orders = loadSeedOrders();
   const saved = loadBackendState();
   const opIndex = new Map<string, { readonly order: Order; readonly etag: string }>();
@@ -154,66 +160,110 @@ export function createStoreApi(): StoreApi {
     const order = orders.get(entry.orderId);
     if (order !== undefined) opIndex.set(opId, { order, etag: entry.etag });
   }
-  let rev = Math.max(1, saved.rev);
+  return { orders, opIndex, rev: Math.max(1, saved.rev) };
+}
 
-  const persist = (): void => {
+function persistSnapshotToDisk(dir: string, snap: LoadedDbSnapshot): void {
+  const ops: Record<string, PersistedOpEntry> = {};
+  for (const [opId, entry] of snap.opIndex) ops[opId] = { orderId: entry.order.id, etag: entry.etag };
+  const suffix = `${String(process.pid)}.${crypto.randomUUID().slice(0, 8)}`;
+  const ordersTmp = join(dir, `orders.json.tmp.${suffix}`);
+  writeFileSync(ordersTmp, `${JSON.stringify([...snap.orders.values()], null, 2)}\n`, "utf8");
+  renameSync(ordersTmp, join(dir, "orders.json"));
+  const stateTmp = join(dir, `backend-state.json.tmp.${suffix}`);
+  writeFileSync(stateTmp, `${JSON.stringify({ rev: snap.rev, ops })}\n`, "utf8");
+  renameSync(stateTmp, join(dir, "backend-state.json"));
+}
+
+async function withDbLock<T>(dir: string | null, fn: () => T | Promise<T>): Promise<T> {
+  if (dir === null) return fn();
+  mkdirSync(dir, { recursive: true, mode: 0o700 });
+  const lockPath = join(dir, ".shop-db.lock");
+  const deadline = Date.now() + 5000;
+  while (true) {
+    try {
+      const fd = openSync(lockPath, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY, 0o600);
+      closeSync(fd);
+      break;
+    } catch (err) {
+      const isExist = typeof err === "object" && err !== null && "code" in err && err.code === "EEXIST";
+      if (!isExist) throw err;
+      if (Date.now() >= deadline) throw new Error("Timed out acquiring shop DB lock");
+      await Bun.sleep(5);
+    }
+  }
+  try {
+    return await fn();
+  } finally {
+    try {
+      unlinkSync(lockPath);
+    } catch {
+      // Lock already removed.
+    }
+  }
+}
+
+export function createStoreApi(): StoreApi {
+  const memSnap = loadSnapshotFromDisk();
+  const getSnap = (): LoadedDbSnapshot => (dbDir() !== null ? loadSnapshotFromDisk() : memSnap);
+
+  const persist = (snap: LoadedDbSnapshot): void => {
     const dir = dbDir();
-    if (dir === null) return;
-    const ops: Record<string, PersistedOpEntry> = {};
-    for (const [opId, entry] of opIndex) ops[opId] = { orderId: entry.order.id, etag: entry.etag };
-    const tmp = join(dir, "backend-state.json.tmp");
-    writeFileSync(tmp, `${JSON.stringify({ rev, ops })}\n`, "utf8");
-    renameSync(tmp, join(dir, "backend-state.json"));
-    writeFileSync(join(dir, "orders.json"), `${JSON.stringify([...orders.values()], null, 2)}\n`, "utf8");
+    if (dir !== null) persistSnapshotToDisk(dir, snap);
   };
 
   return {
     listOrders: async (filters: OrderFilters, keys?: readonly string[], opts?: { readonly ifNoneMatchCas?: string | undefined }) => {
-      const etag = `v${String(rev)}`;
-      if (opts?.ifNoneMatchCas === etag) return { notModified: true };
-      const items = [...orders.values()].filter((o) => {
-        if (keys !== undefined && keys.length > 0 && !keys.includes(o.id)) return false;
-        if (filters.status !== undefined && o.status !== filters.status) return false;
-        if (filters.tier !== undefined && o.tier !== filters.tier) return false;
-        return true;
+      return withDbLock(dbDir(), () => {
+        const snap = getSnap();
+        const etag = `v${String(snap.rev)}`;
+        if (opts?.ifNoneMatchCas === etag) return { notModified: true };
+        const items = [...snap.orders.values()].filter((o) => {
+          if (keys !== undefined && keys.length > 0 && !keys.includes(o.id)) return false;
+          if (filters.status !== undefined && o.status !== filters.status) return false;
+          if (filters.tier !== undefined && o.tier !== filters.tier) return false;
+          return true;
+        });
+        return { items, etag };
       });
-      return { items, etag };
     },
     patchOrder: async (
       id: string,
       input: UpdateOrderInput,
       opts: { readonly ifMatch: string | null; readonly idempotencyKey: string | null },
     ) => {
-      if (opts.idempotencyKey !== null) {
-        const prev = opIndex.get(opts.idempotencyKey);
-        if (prev !== undefined) return { kind: "committed", cas: prev.etag, entities: [...orders.values()] };
-      }
-      const currentEtag = `v${String(rev)}`;
-      if (opts.ifMatch !== null && opts.ifMatch !== currentEtag) {
-        return { kind: "cas_conflict", actualCas: currentEtag, entities: [...orders.values()] };
-      }
-      const existing = orders.get(id);
-      if (existing === undefined) return { kind: "rejected", code: "NOT_FOUND", message: `Order "${id}" not found`, retryable: false };
-      rev++;
-      const next = applyOrderPatch(existing, input, rev);
-      orders.set(id, next);
-      const nextEtag = `v${String(rev)}`;
-      if (opts.idempotencyKey !== null) opIndex.set(opts.idempotencyKey, { order: next, etag: nextEtag });
-      persist();
-      // Simulated backend fault: the commit lands (durably), but the response is
-      // dropped before it reaches the caller (docs/dyffr-qa.architecture.md,
-      // Slot 03). The WAL intent stays PENDING, forcing Exit 6 `?! <op_id>`; a
-      // retry with the same op-id reconciles through findOrderByOpId.
-      if (process.env["DYFFR_QA_FAULT"] === "drop_after_commit") {
-        throw new Error("simulated backend fault: response dropped after commit (drop_after_commit)");
-      }
-      return { kind: "committed", cas: nextEtag, entities: [...orders.values()] };
+      return withDbLock(dbDir(), () => {
+        const snap = getSnap();
+        if (opts.idempotencyKey !== null) {
+          const prev = snap.opIndex.get(opts.idempotencyKey);
+          if (prev !== undefined) return { kind: "committed", cas: prev.etag, entities: [...snap.orders.values()] };
+        }
+        const currentEtag = `v${String(snap.rev)}`;
+        if (opts.ifMatch !== null && opts.ifMatch !== currentEtag) {
+          return { kind: "cas_conflict", actualCas: currentEtag, entities: [...snap.orders.values()] };
+        }
+        const existing = snap.orders.get(id);
+        if (existing === undefined) {
+          return { kind: "rejected", code: "NOT_FOUND", message: `Order "${id}" not found`, retryable: false };
+        }
+        snap.rev++;
+        const next = applyOrderPatch(existing, input, snap.rev);
+        snap.orders.set(id, next);
+        const nextEtag = `v${String(snap.rev)}`;
+        if (opts.idempotencyKey !== null) snap.opIndex.set(opts.idempotencyKey, { order: next, etag: nextEtag });
+        persist(snap);
+        if (process.env["DYFFR_QA_FAULT"] === "drop_after_commit") {
+          throw new Error("simulated backend fault: response dropped after commit (drop_after_commit)");
+        }
+        return { kind: "committed", cas: nextEtag, entities: [...snap.orders.values()] };
+      });
     },
-    findOrderByOpId: async (opId: string) => opIndex.get(opId) ?? null,
+    findOrderByOpId: async (opId: string) => withDbLock(dbDir(), () => getSnap().opIndex.get(opId) ?? null),
     previewPatchOrder: (id: string, input: UpdateOrderInput) => {
-      const existing = orders.get(id);
+      const snap = getSnap();
+      const existing = snap.orders.get(id);
       if (existing === undefined) return [];
-      return [applyOrderPatch(existing, input, rev + 1)];
+      return [applyOrderPatch(existing, input, snap.rev + 1)];
     },
   };
 }

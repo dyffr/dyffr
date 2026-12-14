@@ -302,12 +302,12 @@ describe("STORE-LOCAL-FS-AND-BIN-CODEC", () => {
       if (firstEntry === undefined || secondEntry === undefined) return;
       const firstBin = join(scopeDir, `${firstEntry.stateDigest}.bin`);
       const singleBytes = statSync(firstBin).size;
+      const beforeMtime = statSync(firstBin).mtimeMs;
 
       await Bun.sleep(20);
       const touched = await bundle.baselines.getBaseline(PROTOCOL_VERSION, scope, firstEntry.stateDigest);
       expect(touched?.cas).toBe("v1");
-      const touchBump = new Date((baseTime + 90) * 1000);
-      utimesSync(firstBin, touchBump, touchBump);
+      expect(statSync(firstBin).mtimeMs).toBeGreaterThan(beforeMtime);
 
       const sweep = bundle.baselines.sweep;
       expect(sweep).not.toBeUndefined();

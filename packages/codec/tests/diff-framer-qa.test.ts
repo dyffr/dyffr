@@ -1,58 +1,8 @@
 import { describe, expect, it } from "bun:test";
-import { createHmac } from "node:crypto";
-import {
-  type CompiledEntityPolicy,
-  type CryptoProvider,
-  type EntityRecord,
-  PROTOCOL_VERSION,
-  encodeBase64Url,
-  encodeUtf8,
-} from "@dyffr/contracts";
+import { PROTOCOL_VERSION } from "@dyffr/contracts";
 import { parseToken } from "@dyffr/viewsig";
-import { CodecError, bindEntityPolicy, createCodec } from "../src/index";
-
-function makeCodecCrypto(): CryptoProvider {
-  const key = encodeUtf8("diff-framer-test-key-32-bytes-01");
-  return {
-    hmac: (val: string, fieldPath = ""): string => {
-      const mac = new Uint8Array(
-        createHmac("sha256", key)
-          .update(encodeUtf8(`dyffr:v1:${fieldPath}\0${val}`))
-          .digest(),
-      );
-      return `hmac:${encodeBase64Url(mac.subarray(0, 16))}`;
-    },
-  };
-}
-
-function makeShopPolicy(): CompiledEntityPolicy<EntityRecord> {
-  return bindEntityPolicy(
-    "order",
-    {
-      key: "id",
-      volatile: ["etaMin", "updatedAt"],
-      noise: ["reqId"],
-      secret: ["cardToken"],
-      keyedMaps: { items: "sku" },
-      priorityRanks: [{ path: "tier", map: { vip: 0, std: 1 }, defaultRank: 2 }],
-    },
-    ["id", "tier", "status", "ship", "items", "etaMin", "updatedAt", "reqId", "cardToken"],
-  );
-}
-
-function makeOrder(id: string, tier: "vip" | "std", status: string, etaMin: number, updatedAt: number): EntityRecord {
-  return {
-    id,
-    tier,
-    status,
-    ship: `addr-${id}-payload-padding-to-size-window-cleanly`,
-    items: [{ sku: `sku-${id}`, qty: 1 }],
-    etaMin,
-    updatedAt,
-    reqId: `req-${id}`,
-    cardToken: `sec-${id}`,
-  };
-}
+import { CodecError, createCodec } from "../src/index";
+import { makeCodecCrypto, makeOrder, makeShopPolicy } from "./fixtures";
 
 function runtimeFields(value: unknown): readonly string[] {
   return JSON.parse(JSON.stringify(value)) as readonly string[];

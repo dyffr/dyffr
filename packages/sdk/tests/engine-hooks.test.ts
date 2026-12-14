@@ -333,6 +333,9 @@ describe("sdk engine override hooks", () => {
     });
     const base = await queryItems(app, { format: "compact" }, "sdk4-base");
     expect(base.exitCode).toBe(0);
+    const sinceRes = await queryItems(app, { since: base.frame?.token ?? "", fields: ["etaMin"], format: "compact" }, "sdk4-since");
+    expect(sinceRes.exitCode).toBe(0);
+    expect(sinceRes.frame?.kind).toBe("delta");
     const scope = computeScope(PROTOCOL_VERSION, "items", {}, IDENTITY, itemCodec.schemaHash);
     const windowed = itemCodec.frame({
       scope,
@@ -340,8 +343,6 @@ describe("sdk engine override hooks", () => {
       curr: { state: itemCodec.hashState(PROTOCOL_VERSION, ITEMS), cas: "v1", entities: ITEMS },
       view: { after: "i-1" },
     });
-    expect(spy.baselineReads()).toBe(0);
-    expect(spy.scopeMetaReads()).toBe(0);
     const mut = await app.invoke({
       command: "patchItem",
       args: { id: "i-2" },
@@ -350,6 +351,7 @@ describe("sdk engine override hooks", () => {
     });
     expect(mut.exitCode).toBe(0);
     expect(runCount()).toBe(1);
+    expect(spy.baselineReads()).toBe(0);
     expect(spy.scopeMetaReads()).toBe(0);
   });
 });

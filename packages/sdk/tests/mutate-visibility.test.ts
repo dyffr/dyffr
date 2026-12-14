@@ -192,19 +192,20 @@ describe("sdk visibility and CAS checks", () => {
     const missing = await checkVisibilityAndCas(s.ctx, s.acc, partCodec, unbound, partScope, {}, null, "p-1", [], null, s.input());
     expect(missing?.error?.code).toBe("CAS_CONFLICT");
     s.setFetch(new TypeError("driver offline"));
-    const broken = await checkVisibilityAndCas(
-      s.ctx,
-      s.acc,
-      partCodec,
-      s.tokenFor([PART_A, PART_B], "v1", { after: "p-1" }),
-      partScope,
-      {},
-      null,
-      "p-2",
-      [],
-      null,
-      s.input(),
-    );
-    expect(broken?.error?.code).toBe("HIDDEN_TARGET");
+    await expect(
+      checkVisibilityAndCas(
+        s.ctx,
+        s.acc,
+        partCodec,
+        s.tokenFor([PART_A, PART_B], "v1", { after: "p-1" }),
+        partScope,
+        {},
+        null,
+        "p-2",
+        [],
+        null,
+        s.input(),
+      ),
+    ).rejects.toThrow("driver offline");
   });
 });

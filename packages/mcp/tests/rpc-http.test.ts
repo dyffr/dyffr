@@ -2,7 +2,8 @@ import { describe, expect, test } from "bun:test";
 import { DyffrDomainError, PROTOCOL_VERSION } from "@dyffr/contracts";
 import type { TransportApp, TransportCommandSpec, TransportInvocationResult } from "@dyffr/contracts";
 import { serveMcpHttp } from "../src/index";
-import type { McpToolCallResult, McpTransportDeps } from "../src/mcp.types";
+import type { McpToolCallResult } from "../src/index";
+import type { McpTransportDeps } from "../src/mcp.types";
 import { executeToolCallRpcCore, handleStaticRpcCore, rpcErrPayload, rpcOkPayload } from "../src/rpc.core";
 
 const echoSpec: TransportCommandSpec = {
@@ -134,10 +135,20 @@ describe("@dyffr/mcp rpc core and http transport", () => {
     } finally {
       process.stderr.write = origErr;
     }
-    expect(res).toStrictEqual({
-      isError: true,
-      _meta: { outcome: "ERROR", retryable: true },
-      content: [{ type: "text", text: JSON.stringify({ code: "INVALID_ARGS", message: "bad input" }) }],
+    const payload = res as {
+      isError: boolean;
+      _meta: { outcome: string; retryable: boolean; trace_id: string };
+      content: { type: string; text: string }[];
+    };
+    expect(payload.isError).toBe(true);
+    expect(payload._meta.outcome).toBe("ERROR");
+    expect(payload._meta.retryable).toBe(true);
+    expect(typeof payload._meta.trace_id).toBe("string");
+    expect(JSON.parse(payload.content[0]?.text ?? "{}")).toStrictEqual({
+      code: "INVALID_ARGS",
+      retryable: true,
+      trace_id: payload._meta.trace_id,
+      hint: "h",
     });
     const log = JSON.parse(errChunks.join("").trim()) as { method: string; params: { level: string; data: string; logger: string } };
     expect(log.method).toBe("notifications/message");
@@ -146,13 +157,32 @@ describe("@dyffr/mcp rpc core and http transport", () => {
     expect(log.params.logger).toBe("fake-svc");
   });
 
-  test("rethrows failures that are not domain errors", async () => {
+  test("answers failures that are not domain errors with a fail-closed INTERNAL_ERROR payload", async () => {
+    const errChunks: string[] = [];
+    const origErr = process.stderr.write;
+    process.stderr.write = ((chunk: string) => {
+      errChunks.push(String(chunk));
+      return true;
+    }) as typeof process.stderr.write;
     const boom = fakeApp(async () => {
       throw new TypeError("boom-no-domain");
     });
-    await expect(
-      executeToolCallRpcCore(boom, { name: "echo", args: {}, progressToken: undefined }, deps, undefined, undefined, () => {}),
-    ).rejects.toThrow("boom-no-domain");
+    let res: object | null = null;
+    try {
+      res = await executeToolCallRpcCore(boom, { name: "echo", args: {}, progressToken: undefined }, deps, undefined, undefined, () => {});
+    } finally {
+      process.stderr.write = origErr;
+    }
+    const payload = res as {
+      isError: boolean;
+      _meta: { outcome: string; retryable: boolean; trace_id: string };
+      content: { type: string; text: string }[];
+    };
+    expect(payload.isError).toBe(true);
+    expect(payload._meta.retryable).toBe(true);
+    const parsed = JSON.parse(payload.content[0]?.text ?? "{}") as { code: string; hint: string };
+    expect(parsed.code).toBe("INTERNAL_ERROR");
+    expect(parsed.hint).toBe("boom-no-domain");
   });
 
   test("serves http transport with precise rpc error codes", async () => {
@@ -219,8 +249,8 @@ describe("@dyffr/mcp rpc core and http transport", () => {
       expect(body.startsWith("data: ")).toBe(true);
       expect(body.endsWith("\n\n")).toBe(true);
       expect(body).toContain('"id":9');
-      expect(body).toContain('"code":-32603');
-      expect(body).toContain('"message":"boom-sse"');
+      expect(body).toContain('"isError":true');
+      expect(body).toContain("boom-sse");
     } finally {
       await handle.stop();
     }

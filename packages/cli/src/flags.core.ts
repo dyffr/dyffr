@@ -40,7 +40,9 @@ type AxisFlagHandler = (val: string, sync: MutableSyncAcc) => void;
 
 function parsePositiveInt(raw: string, flagName: string): number {
   if (!/^[1-9][0-9]*$/.test(raw)) throw new CliFlagError("INVALID_FLAG", `${flagName} requires positive integer`);
-  return Number(raw);
+  const val = Number(raw);
+  if (!Number.isSafeInteger(val)) throw new CliFlagError("INVALID_FLAG", `${flagName} exceeds safe integer range`);
+  return val;
 }
 
 function toKebabCase(name: string): string {

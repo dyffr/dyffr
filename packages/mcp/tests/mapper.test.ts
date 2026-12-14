@@ -48,6 +48,16 @@ describe("@dyffr/mcp mapping and schema", () => {
     expect(errorOut.isError).toBe(true);
     expect(errorOut._meta?.retryable).toBe(false);
     expect(errorOut.content[0]?.text).toContain("INVALID_ARGS");
+    const ambiguous = mapOutcomeToMcp({
+      outcome: "AMBIGUOUS_COMMIT",
+      exitCode: 6,
+      frame: { kind: "ambiguous", token: null, text: "?! op-9", json: "{}" },
+      error: { code: "AMBIGUOUS_COMMIT", retryable: false, trace_id: "tr-5", op_id: "op-9" },
+    });
+    expect(ambiguous.isError).toBe(true);
+    expect(ambiguous._meta?.outcome).toBe("AMBIGUOUS_COMMIT");
+    expect(ambiguous.content[0]?.text).toContain("op-9");
+    expect(ambiguous.content[0]?.text.includes("/")).toBe(false);
   });
 
   test("formats progress, log, and resource notifications", () => {
@@ -80,6 +90,10 @@ describe("@dyffr/mcp mapping and schema", () => {
     expect(parsed.sync.opId).toBe("op-1");
     expect(parsed.sync.budget).toBe(5);
     expect(parsed.args["id"]).toBe("x");
+
+    const paged = extractSyncArgs({ _sync: { after: "ord-001", budget: 25 } }, app.capabilities, "query");
+    expect(paged.sync.after).toBe("ord-001");
+    expect(paged.sync.budget).toBe(25);
 
     await assertDomainErrorCode(() => {
       extractSyncArgs({ _sync: { bogus: 1 } }, app.capabilities, "query");

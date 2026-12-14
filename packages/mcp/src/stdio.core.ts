@@ -19,7 +19,7 @@ async function handleRpcMessage(
 ): Promise<string | null> {
   const method = rawMsg["method"];
   const id = rawMsg["id"];
-  if (typeof method !== "string") return id !== undefined ? rpcErr(id, -32600, "Invalid Request") : null;
+  if (rawMsg["jsonrpc"] !== "2.0" || typeof method !== "string") return id !== undefined ? rpcErr(id, -32600, "Invalid Request") : null;
   if (id === undefined) return null;
   const staticRes = handleStaticRpcCore(app, method, options?.protocolVersion ?? "2024-11-05", deps);
   if (staticRes !== null) return rpcOk(id, staticRes);

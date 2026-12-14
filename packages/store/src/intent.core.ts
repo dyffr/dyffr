@@ -29,6 +29,7 @@ function intentToObject(record: IntentRecord): JsonObject {
     expectedCas: record.expectedCas,
     leaseExpiresAtMs: record.leaseExpiresAtMs,
   };
+  if (record.intentHash !== undefined) out["intentHash"] = record.intentHash;
   if (record.resultFrameText !== undefined) out["resultFrameText"] = record.resultFrameText;
   if (record.resultFrameJson !== undefined) out["resultFrameJson"] = record.resultFrameJson;
   if (record.resultToken !== undefined) out["resultToken"] = record.resultToken;
@@ -77,6 +78,7 @@ function parseIntentObject(obj: JsonObject): IntentRecord | null {
     opId,
     status,
     expectedCas,
+    intentHash: optionalString(obj, "intentHash"),
     leaseExpiresAtMs,
     resultFrameText: optionalString(obj, "resultFrameText"),
     resultFrameJson: optionalString(obj, "resultFrameJson"),

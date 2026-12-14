@@ -150,10 +150,17 @@ describe("sdk axioms", () => {
     const { app } = buildAxApp(spy.bundle);
     const cold = await invokeQuery(app, {}, "ax5-cold");
     expect(cold.exitCode).toBe(0);
-    const cross = await invokeQuery(app, { since: foreign.token ?? "" }, "ax5-cross");
-    expect(cross.exitCode).toBe(0);
-    expect(cross.frame?.kind).toBe("snapshot");
-    expect(cross.frame?.text.startsWith("@")).toBe(true);
+    const fullForeign = foreign.token ?? "";
+    const bareForeign = fullForeign.slice(fullForeign.indexOf("/") + 1);
+    for (const [traceId, tok] of [
+      ["ax5-cross-full", fullForeign],
+      ["ax5-cross-bare", bareForeign],
+    ] as const) {
+      const cross = await invokeQuery(app, { since: tok }, traceId);
+      expect(cross.exitCode).toBe(0);
+      expect(cross.frame?.kind).toBe("snapshot");
+      expect(cross.frame?.text.startsWith("@")).toBe(true);
+    }
     expect(spy.readsAt(2)).toBe(0);
     const v1Entry = await store.baselines.getBaseline(PROTOCOL_VERSION, v1Scope, itemCodec.hashState(PROTOCOL_VERSION, ITEMS));
     expect(v1Entry?.cas).toBe("v1");

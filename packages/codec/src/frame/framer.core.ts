@@ -15,6 +15,7 @@ import {
   matchesDigestPrefix,
 } from "@dyffr/contracts";
 import { decodeFieldsTag, encodeFieldsTag } from "@dyffr/viewsig";
+import { CodecError } from "../errors.types";
 import type {
   CodecInstance,
   CodecOptions,
@@ -90,6 +91,12 @@ interface CodecCoreContext<TEntity extends EntityRecord> {
   readonly deps: FramerDeps<TEntity>;
 }
 
+function normalizeViewFields(fields: readonly string[] | undefined): readonly string[] | undefined {
+  if (fields === undefined) return undefined;
+  if (!Array.isArray(fields)) throw new CodecError("INVALID_POLICY", "view.fields must be an array of field paths");
+  return fields;
+}
+
 function buildOrdered<TEntity extends EntityRecord>(
   ctx: CodecCoreContext<TEntity>,
   entities: readonly EntityRecord[],
@@ -98,6 +105,7 @@ function buildOrdered<TEntity extends EntityRecord>(
   alreadyProjected: boolean,
   typedLookup?: ReadonlyMap<string, TEntity>,
 ): readonly OrderedItem<EntityRecord>[] {
+  const normalizedFields = normalizeViewFields(fields);
   const items: OrderedItem<EntityRecord>[] = [];
   const staticPriority = typeof priority === "function" ? undefined : priority;
   for (const raw of entities) {
@@ -105,8 +113,10 @@ function buildOrdered<TEntity extends EntityRecord>(
     const sync = ctx.deps.projectSync(ctx.policy, raw, ctx.options.crypto, alreadyProjected);
     const render = ctx.deps.projectRender(ctx.policy, raw);
     const base =
-      fields !== undefined && fields.length > 0 ? ctx.deps.projectPred(ctx.policy, raw, ctx.options.crypto, alreadyProjected) : sync;
-    const selected = ctx.deps.selectFieldsOnEntity(ctx.policy.keyField, base, fields);
+      normalizedFields !== undefined && normalizedFields.length > 0
+        ? ctx.deps.projectPred(ctx.policy, raw, ctx.options.crypto, alreadyProjected)
+        : sync;
+    const selected = ctx.deps.selectFieldsOnEntity(ctx.policy.keyField, base, normalizedFields);
     const typedEntity = typedLookup?.get(key);
     const rank =
       typeof priority === "function" && typedEntity !== undefined
@@ -131,15 +141,16 @@ function computeFieldsTagInfo<TEntity extends EntityRecord>(
   fields: readonly string[] | undefined,
   registry: FieldsLookup | undefined,
 ): { readonly tag: string | undefined; readonly entry: readonly [string, readonly string[]] | undefined } {
-  if (fields === undefined || fields.length === 0) return { tag: undefined, entry: undefined };
-  const tag = encodeFieldsTag(ctx.policy.knownPaths, fields, ctx.policy.isClosedSchema, ctx.options.hasher);
+  const normalized = normalizeViewFields(fields);
+  if (normalized === undefined || normalized.length === 0) return { tag: undefined, entry: undefined };
+  const tag = encodeFieldsTag(ctx.policy.knownPaths, normalized, ctx.policy.isClosedSchema, ctx.options.hasher);
   if (!tag.startsWith("d")) return { tag, entry: undefined };
-  if (registry !== undefined && typeof registry !== "function") registry.register(fields, ctx.options.hasher);
-  return { tag, entry: [tag.slice(1), [...fields].toSorted(compareUtf8)] };
+  if (registry !== undefined && typeof registry !== "function") registry.register(normalized, ctx.options.hasher);
+  return { tag, entry: [tag.slice(1), [...normalized].toSorted(compareUtf8)] };
 }
 
 function hasVolatileField<TEntity extends EntityRecord>(ctx: CodecCoreContext<TEntity>, fields: readonly string[] | undefined): boolean {
-  for (const field of fields ?? []) {
+  for (const field of normalizeViewFields(fields) ?? []) {
     if (ctx.deps.pathTouchesVolatile(ctx.policy, field)) return true;
   }
   return false;
@@ -159,13 +170,15 @@ function hashCodecStateCore<TEntity extends EntityRecord>(
 
 function canTryUnchangedCore<TEntity extends EntityRecord>(
   ctx: CodecCoreContext<TEntity>,
-  input: Pick<TryUnchangedInput<TEntity>, "scope" | "since" | "view">,
+  input: Pick<TryUnchangedInput<TEntity>, "scope" | "since" | "view" | "hasAttestation">,
 ): boolean {
+  const fields = normalizeViewFields(input.view.fields);
+  if (input.hasAttestation === true) return false;
   if (input.since.scope !== null && !matchesDigestPrefix(input.since.scope, input.scope)) return false;
   if (input.view.budget !== undefined || input.since.viewSig?.cutKey !== undefined || input.view.repairPrefix !== undefined) return false;
   if ((input.view.after ?? undefined) !== input.since.viewSig?.afterKey) return false;
-  if (hasVolatileField(ctx, input.view.fields)) return false;
-  const { tag } = computeFieldsTagInfo(ctx, input.view.fields, input.view.fieldsRegistry ?? ctx.options.fieldsRegistry);
+  if (hasVolatileField(ctx, fields)) return false;
+  const { tag } = computeFieldsTagInfo(ctx, fields, input.view.fieldsRegistry ?? ctx.options.fieldsRegistry);
   return tag === input.since.viewSig?.fieldsTag;
 }
 

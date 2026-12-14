@@ -30,6 +30,7 @@ export interface WalRunParams {
   readonly scope: string;
   readonly opId: string;
   readonly expectedCas: string | null;
+  readonly intentHash?: string | undefined;
   readonly execute: () => Promise<MutateOutcome>;
   readonly reconcile: (opId: string) => Promise<MutateOutcome | null>;
   readonly renderCommitted: (outcome: Extract<MutateOutcome, { readonly kind: "committed" }>) => Promise<FramePayload>;

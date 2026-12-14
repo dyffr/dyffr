@@ -1,4 +1,4 @@
-import { type FrameResult, projectPred } from "@dyffr/codec";
+import { type FrameResult, encodeCanonicalCbor, projectPred } from "@dyffr/codec";
 import {
   DyffrDomainError,
   type EntityRecord,
@@ -8,10 +8,12 @@ import {
   type MutateOutcome,
   type TransportInvocationInput,
   type TransportInvocationResult,
+  blake3Digest,
+  encodeBase64Url,
 } from "@dyffr/contracts";
 import { createIntentWal, formatAmbiguousFrame } from "@dyffr/wal";
 import { conflictResult } from "./mutate.types";
-import { failResult, isNotModified } from "./query-pipeline.core";
+import { failResult, isNotModified, normalizeCanonicalJson } from "./query-pipeline.core";
 import type { MutateExecuteEnv } from "./sdk.types";
 
 function ambiguousResult(input: TransportInvocationInput, opId: string, hint: string): TransportInvocationResult {
@@ -46,11 +48,24 @@ async function runWalMutate<TEntity extends EntityRecord, TArgs extends EntityRe
   getRenderEntities: () => readonly JsonObject[] | undefined,
 ): Promise<TransportInvocationResult> {
   const wal = createIntentWal({ protocolVer: env.ctx.config.version, leaseTtlMs: env.ctx.config.wal?.leaseTtlMs });
+  const intentHash = encodeBase64Url(
+    blake3Digest(
+      encodeCanonicalCbor([
+        env.ctx.config.version,
+        env.input.command,
+        env.scope,
+        env.def.targetKey(env.args),
+        normalizeCanonicalJson(env.args),
+      ]),
+      16,
+    ),
+  );
   const walRes = await wal.run({
     store: intents,
     scope: env.scope,
     opId,
     expectedCas: env.ifTok?.cas ?? null,
+    intentHash,
     execute: executeMutate,
     reconcile: reconcileMutate,
     renderCommitted: (c) => renderPost(c.entities, c.cas),

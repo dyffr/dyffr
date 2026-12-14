@@ -73,6 +73,12 @@ export async function serveCli(app: TransportApp, options?: ServeCliOptions): Pr
       });
       return error instanceof ViewSigError ? 4 : 1;
     }
-    throw error;
+    writeStderrError({
+      code: "INTERNAL_ERROR",
+      retryable: true,
+      trace_id: crypto.randomUUID(),
+      hint: error instanceof Error ? error.message : "Internal CLI execution error",
+    });
+    return 1;
   }
 }

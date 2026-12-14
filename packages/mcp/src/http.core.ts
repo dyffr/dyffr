@@ -60,7 +60,7 @@ export async function serveMcpHttpCore(
       const method = parsed["method"];
       const hasId = Object.hasOwn(parsed, "id") && parsed["id"] !== undefined;
       const id = hasId ? (parsed["id"] ?? null) : null;
-      if (typeof method !== "string") return rpcError(id, -32600, "Invalid Request");
+      if (parsed["jsonrpc"] !== "2.0" || typeof method !== "string") return rpcError(id, -32600, "Invalid Request");
       if (!hasId) return new Response(null, { status: 202 });
       const staticRes = handleStaticRpcCore(app, method, "2024-11-05", deps);
       if (staticRes !== null) return Response.json(rpcOkPayload(id, staticRes));

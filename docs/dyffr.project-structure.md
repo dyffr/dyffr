@@ -236,7 +236,7 @@ Root toolchain settings live solely in `package.json`, `tsconfig.base.json`, `bu
 > **Isolated Declarations Constraint:** With `"isolatedDeclarations": true`, all exported functions, constants, and fluent builder signatures (`dyffr.app()`, `dyffr.bind()`, `createCodec()`, `serveCli()`, `serveMcp()`) must declare explicit TypeScript return types across package boundaries.
 
 ### Package Export Convention (`packages/*/package.json`)
-Zero-build development inside Bun via conditional exports (`"bun"` resolves straight to TypeScript source; `"default"` resolves compiled JS + `.d.ts` for external Node consumers):
+Zero-build development inside Bun via conditional exports (`"bun"` resolves straight to TypeScript source; `"default"` resolves compiled JS + `.d.ts` for external Node consumers on pure-core and CLI packages `@dyffr/{contracts,viewsig,codec,merkle,cli}`, while Bun-native packages `@dyffr/{store,store-redis,store-s3,wal,gate,mcp,sdk}` require the Bun runtime):
 
 ```json
 {

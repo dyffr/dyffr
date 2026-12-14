@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { PROTOCOL_VERSION } from "@dyffr/contracts";
 import { buildRedisKey, createRedisStore } from "../src/index";
-import type { RedisClientAdapter } from "../src/redis.types";
+type RedisClientAdapter = NonNullable<import("../src/index").RedisStoreOptions["client"]>;
 
 interface RecordedRedis {
   readonly kv: Map<string, string>;

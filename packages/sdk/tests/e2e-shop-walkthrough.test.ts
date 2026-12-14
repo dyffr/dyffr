@@ -1,8 +1,9 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
 import type { JsonObject, TransportInvocationResult } from "@dyffr/contracts";
+import { parseToken } from "@dyffr/viewsig";
 import { createShopApp } from "../../../examples/shop/src/shop.wire";
-import { withTempDir } from "../../../scripts/test-invariants";
+import { withEnv, withTempDir } from "../../../scripts/test-invariants";
 
 type Sync = TransportInvocationResult extends never ? never : Record<string, unknown>;
 
@@ -306,6 +307,40 @@ describe("shop walkthrough turn 6", () => {
         updateOrder(app, { id: "ord-002", status: "shipped" }, { ifState: raceTok, opId: "op-race-b" }, "race-b"),
       ]);
       expect([rA.exitCode, rB.exitCode].sort((a, b) => a - b)).toStrictEqual([0, 4]);
+    });
+  });
+
+  test("[WAL-006] dropped response after commit yields AMBIGUOUS_COMMIT with no token and reconciles on retry", async () => {
+    await withTempDir(async (dir) => {
+      const dbDir = join(dir, "qa-db");
+      await withEnv({ DYFFR_QA_DB: dbDir, DYFFR_QA_FAULT: "drop_after_commit" }, async () => {
+        const faultApp = createShopApp({ cacheDir: join(dir, "fault-cache"), stateDir: join(dir, "fault-state") });
+        const dropped = await updateOrder(faultApp, { id: "ord-001", status: "packed" }, { opId: "op-drop-1" }, "shop-drop-1");
+        expect(dropped.exitCode).toBe(6);
+        expect(dropped.outcome).toBe("AMBIGUOUS_COMMIT");
+        expect(dropped.frame?.text).toBe("?! op-drop-1");
+        expect(dropped.frame?.token).toBeNull();
+      });
+      await withEnv({ DYFFR_QA_DB: dbDir, DYFFR_QA_FAULT: undefined }, async () => {
+        const healedApp = createShopApp({ cacheDir: join(dir, "heal-cache"), stateDir: join(dir, "heal-state") });
+        const reconciled = await updateOrder(healedApp, { id: "ord-001", status: "packed" }, { opId: "op-drop-1" }, "shop-drop-retry");
+        expect(reconciled.exitCode).toBe(0);
+        expect(reconciled.frame?.text).toContain("packed");
+      });
+    });
+  });
+
+  test("[VSIG-014] budget pagination exposes a stable cutKey and resumes without overlap", async () => {
+    await withTempDir(async (dir) => {
+      const app = createShopApp({ cacheDir: join(dir, "cache"), stateDir: join(dir, "state") });
+      const page1 = await readOrders(app, { budget: 2, format: "compact" }, "shop-page-1");
+      expect(page1.exitCode).toBe(0);
+      const cutKey = parseToken(page1.frame?.token ?? "").viewSig?.cutKey;
+      expect(cutKey ?? "").toMatch(/^(ord|spam)-/);
+      const page2 = await readOrders(app, { after: cutKey, budget: 2, format: "compact" }, "shop-page-2");
+      expect(page2.exitCode).toBe(0);
+      expect(page2.frame?.text).toContain("ord-002");
+      expect(page2.frame?.text.includes("ord-001 cardToken")).toBe(false);
     });
   });
 });

@@ -1,4 +1,5 @@
 import { CodecError, bindEntityPolicy, extractJsonSchema, validateWithSchema } from "@dyffr/codec";
+import type { DyffrDomainError } from "@dyffr/contracts";
 import type {
   AuthzIdentity,
   CompiledEntityPolicy,
@@ -156,13 +157,48 @@ function createBuilder<TEntity extends EntityRecord>(state: BuilderState<TEntity
     },
     invoke: (input: TransportInvocationInput, onProgress?: (event: TransportProgressEvent) => void): Promise<TransportInvocationResult> => {
       const query = state.queries.get(input.command);
-      if (query) return query.invoke(state.config, state.authzFn, input, onProgress);
       const mutate = state.mutates.get(input.command);
-      if (mutate) return mutate.invoke(state.config, state.authzFn, input, onProgress);
-      return Promise.resolve({
-        outcome: "ERROR",
-        exitCode: 1,
-        error: { code: "UNKNOWN_COMMAND", retryable: false, trace_id: input.traceId, hint: `Unknown command: ${input.command}` },
+      const runner = query
+        ? (): Promise<TransportInvocationResult> => query.invoke(state.config, state.authzFn, input, onProgress)
+        : mutate
+          ? (): Promise<TransportInvocationResult> => mutate.invoke(state.config, state.authzFn, input, onProgress)
+          : null;
+      if (runner === null) {
+        return Promise.resolve({
+          outcome: "ERROR",
+          exitCode: 1,
+          error: { code: "UNKNOWN_COMMAND", retryable: false, trace_id: input.traceId, hint: `Unknown command: ${input.command}` },
+        });
+      }
+      return runner().catch((err: unknown): TransportInvocationResult => {
+        const domain = err as DyffrDomainError;
+        const isDomain =
+          domain instanceof Error &&
+          typeof (domain as DyffrDomainError).code === "string" &&
+          typeof (domain as DyffrDomainError).retryable === "boolean";
+        if (isDomain && !(err instanceof CodecError)) {
+          return {
+            outcome: "ERROR",
+            exitCode: 1,
+            error: {
+              code: domain.code,
+              retryable: domain.retryable,
+              trace_id: input.traceId,
+              hint: domain.details?.hint ?? domain.message,
+            },
+          };
+        }
+        if (isDomain || err instanceof CodecError) throw err;
+        return {
+          outcome: "ERROR",
+          exitCode: 1,
+          error: {
+            code: "INTERNAL_ERROR",
+            retryable: true,
+            trace_id: input.traceId,
+            hint: err instanceof Error ? err.message : "Uncaught engine exception",
+          },
+        };
       });
     },
   };

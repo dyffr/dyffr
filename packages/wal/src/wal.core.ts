@@ -131,6 +131,14 @@ async function replayOrReconcile(params: WalRunParams, ver: ProtocolVersion): Pr
       retryable: false,
     };
   }
+  if (existing.intentHash !== undefined && params.intentHash !== undefined && existing.intentHash !== params.intentHash) {
+    return {
+      status: "rejected",
+      code: "OP_ID_CONFLICT",
+      message: `op-id "${params.opId}" reused with mismatched command arguments`,
+      retryable: false,
+    };
+  }
   if (existing.status === "COMMITTED") return { status: "committed", frame: committedReplayFrame(existing), replayed: true };
   if (existing.status === "ABORTED") return abortedReplayResult(existing);
   return reconcileExistingIntent(params, ver, existing);
@@ -148,6 +156,7 @@ export function createIntentWalCore(config?: WalConfig): IntentWal {
         opId: params.opId,
         status: "PENDING",
         expectedCas: params.expectedCas,
+        intentHash: params.intentHash,
         leaseExpiresAtMs: Date.now() + leaseTtlMs,
       });
       if (!inserted) return replayOrReconcile(params, ver);

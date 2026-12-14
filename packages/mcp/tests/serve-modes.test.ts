@@ -2,8 +2,8 @@ import { describe, expect, test } from "bun:test";
 import type { TransportApp } from "@dyffr/contracts";
 import { createShopApp } from "../../../examples/shop/src/shop.wire";
 import { serveMcp, serveMcpStdio } from "../src/index";
+import type { McpHttpOptions, McpHttpServerHandle, McpStdioOptions } from "../src/index";
 import { serveMcpCore } from "../src/mcp.core";
-import type { McpHttpOptions, McpHttpServerHandle, McpStdioOptions } from "../src/mcp.types";
 
 async function withStdinFeed(requests: readonly string[], run: () => Promise<void>): Promise<string[]> {
   const outChunks: string[] = [];

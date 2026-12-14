@@ -30,13 +30,15 @@ interface TaskRow {
 const SQLITE_AUTHZ = { principal: "local", scope: "sqlite" };
 
 export function createSqliteCrypto(db: Database): CryptoProvider {
-  const row = db.query<{ readonly v: string }, []>("SELECT v FROM meta WHERE k = 'hmac_key'").get();
+  let row = db.query<{ readonly v: string }, []>("SELECT v FROM meta WHERE k = 'hmac_key'").get();
   let key = row !== null ? fromHex(row.v) : null;
   if (key === null || key.length !== 32) {
-    key = crypto.getRandomValues(new Uint8Array(32));
-    db.run("INSERT OR REPLACE INTO meta (k, v) VALUES ('hmac_key', ?)", [toHex(key)]);
+    const generated = crypto.getRandomValues(new Uint8Array(32));
+    db.run("INSERT OR IGNORE INTO meta (k, v) VALUES ('hmac_key', ?)", [toHex(generated)]);
+    row = db.query<{ readonly v: string }, []>("SELECT v FROM meta WHERE k = 'hmac_key'").get();
+    key = row !== null ? fromHex(row.v) : generated;
   }
-  const stableKey = key;
+  const stableKey: Uint8Array = key ?? crypto.getRandomValues(new Uint8Array(32));
   return {
     hmac: (value: string, fieldPath?: string): string => {
       const digest = new Bun.CryptoHasher("sha256", stableKey).update(encodeUtf8(`dyffr:v1:${fieldPath ?? ""}\0${value}`)).digest();
@@ -47,12 +49,21 @@ export function createSqliteCrypto(db: Database): CryptoProvider {
 
 export function openSqliteTasksDb(dbPath: string): Database {
   const db = new Database(dbPath);
-  db.run("CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)");
-  db.run("CREATE TABLE IF NOT EXISTS scope_revs (scope TEXT PRIMARY KEY, rev INTEGER NOT NULL)");
-  db.run("CREATE TABLE IF NOT EXISTS scope_filters (scope TEXT PRIMARY KEY, filters TEXT NOT NULL)");
-  db.run("CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, title TEXT NOT NULL, state TEXT NOT NULL, updatedAt TEXT NOT NULL)");
-  db.run("INSERT OR IGNORE INTO tasks (id, title, state, updatedAt) VALUES ('task-1', 'index-cache', 'open', 't1')");
-  db.run("INSERT OR IGNORE INTO tasks (id, title, state, updatedAt) VALUES ('task-2', 'ship-release', 'done', 't1')");
+  db.run("PRAGMA busy_timeout = 5000");
+  if (dbPath !== ":memory:") db.run("PRAGMA journal_mode = WAL");
+  db.run("BEGIN IMMEDIATE");
+  try {
+    db.run("CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)");
+    db.run("CREATE TABLE IF NOT EXISTS scope_revs (scope TEXT PRIMARY KEY, rev INTEGER NOT NULL)");
+    db.run("CREATE TABLE IF NOT EXISTS scope_filters (scope TEXT PRIMARY KEY, filters TEXT NOT NULL)");
+    db.run("CREATE TABLE IF NOT EXISTS tasks (id TEXT PRIMARY KEY, title TEXT NOT NULL, state TEXT NOT NULL, updatedAt TEXT NOT NULL)");
+    db.run("INSERT OR IGNORE INTO tasks (id, title, state, updatedAt) VALUES ('task-1', 'index-cache', 'open', 't1')");
+    db.run("INSERT OR IGNORE INTO tasks (id, title, state, updatedAt) VALUES ('task-2', 'ship-release', 'done', 't1')");
+    db.run("COMMIT");
+  } catch (err) {
+    db.run("ROLLBACK");
+    throw err;
+  }
   return db;
 }
 
@@ -169,56 +180,73 @@ function completeSqliteTask(
   let targetScope = defaultScope;
   let stateFilter: string | undefined;
   let tok: ParsedToken | null = null;
-  if (input.sync.ifState !== undefined) {
-    try {
-      tok = parseToken(input.sync.ifState);
-      const resolved = resolveStoredScopeFilter(conn, tok.scope, defaultScope);
-      targetScope = resolved.scope;
-      stateFilter = resolved.stateFilter;
-      const snapBefore = queryTasksFromDb(conn, targetScope, stateFilter);
-      const currCas = `v${String(snapBefore.rev)}`;
-      if (tok.cas !== currCas) {
-        const div = codec.frame({
-          scope: targetScope,
-          prev: null,
-          curr: { state: codec.hashState(PROTOCOL_VERSION, snapBefore.tasks), cas: currCas, entities: snapBefore.tasks },
-          view: { format: input.sync.format },
-        });
-        return {
-          outcome: "CONFLICT",
-          exitCode: 4,
-          frame: div,
-          error: { code: "CAS_CONFLICT", retryable: true, trace_id: input.traceId, expected: tok.cas, actual: currCas },
-        };
+  conn.run("BEGIN IMMEDIATE");
+  let inTx = true;
+  try {
+    if (input.sync.ifState !== undefined) {
+      try {
+        tok = parseToken(input.sync.ifState);
+        const resolved = resolveStoredScopeFilter(conn, tok.scope, defaultScope);
+        targetScope = resolved.scope;
+        stateFilter = resolved.stateFilter;
+        const snapBefore = queryTasksFromDb(conn, targetScope, stateFilter);
+        const currCas = `v${String(snapBefore.rev)}`;
+        if (tok.cas !== currCas) {
+          const div = codec.frame({
+            scope: targetScope,
+            prev: null,
+            curr: { state: codec.hashState(PROTOCOL_VERSION, snapBefore.tasks), cas: currCas, entities: snapBefore.tasks },
+            view: { format: input.sync.format },
+          });
+          conn.run("ROLLBACK");
+          inTx = false;
+          return {
+            outcome: "CONFLICT",
+            exitCode: 4,
+            frame: div,
+            error: { code: "CAS_CONFLICT", retryable: true, trace_id: input.traceId, expected: tok.cas, actual: currCas },
+          };
+        }
+        if (tok.scope === null && ring.get(PROTOCOL_VERSION, targetScope, tok.state) === null) {
+          const beforeState = codec.hashState(PROTOCOL_VERSION, snapBefore.tasks);
+          if (!matchesDigestPrefix(tok.state, beforeState)) throw new ViewSigError("SCOPE_MISMATCH");
+        }
+        if (tok.viewSig !== null) {
+          const win = codec.checkWindow({ entities: snapBefore.tasks, viewSig: tok.viewSig, targetKey: id });
+          if (win === "missing_bound") throw new ViewSigError("CAS_CONFLICT");
+          assertVisible(codec.policy, tok.viewSig, {
+            targetKey: id,
+            requiredFields: ["state"],
+            inWindow: win === "in",
+          });
+        }
+      } catch (err) {
+        conn.run("ROLLBACK");
+        inTx = false;
+        const code = err instanceof ViewSigError ? err.code : "INVALID_TOKEN";
+        return { outcome: "CONFLICT", exitCode: 4, error: { code, retryable: code === "CAS_CONFLICT", trace_id: input.traceId } };
       }
-      if (tok.viewSig !== null) {
-        const win = codec.checkWindow({ entities: snapBefore.tasks, viewSig: tok.viewSig, targetKey: id });
-        if (win === "missing_bound") throw new ViewSigError("CAS_CONFLICT");
-        assertVisible(codec.policy, tok.viewSig, {
-          targetKey: id,
-          requiredFields: ["state"],
-          inWindow: win === "in",
-        });
-      }
-    } catch (err) {
-      const code = err instanceof ViewSigError ? err.code : "INVALID_TOKEN";
-      return { outcome: "CONFLICT", exitCode: 4, error: { code, retryable: code === "CAS_CONFLICT", trace_id: input.traceId } };
     }
+    const prevEntities = tok !== null ? ring.get(PROTOCOL_VERSION, targetScope, tok.state) : null;
+    const nextRev = getScopeRev(conn, targetScope) + 1;
+    conn.run("UPDATE tasks SET state = 'done', updatedAt = ? WHERE id = ?", [`t${String(nextRev)}`, id]);
+    conn.run("INSERT OR REPLACE INTO scope_revs (scope, rev) VALUES (?, ?)", [targetScope, nextRev]);
+    const snapAfter = queryTasksFromDb(conn, targetScope, stateFilter);
+    conn.run("COMMIT");
+    inTx = false;
+    const currState = codec.hashState(PROTOCOL_VERSION, snapAfter.tasks);
+    ring.put(PROTOCOL_VERSION, targetScope, currState, snapAfter.tasks);
+    const frame = codec.frame({
+      scope: targetScope,
+      prev: buildPrevInput(tok, prevEntities),
+      curr: { state: currState, cas: `v${String(nextRev)}`, entities: snapAfter.tasks },
+      view: { format: input.sync.format },
+    });
+    return { outcome: "OK", exitCode: 0, frame, renderEntities: frame.renderEntities };
+  } catch (err) {
+    if (inTx) conn.run("ROLLBACK");
+    throw err;
   }
-  const prevEntities = tok !== null ? ring.get(PROTOCOL_VERSION, targetScope, tok.state) : null;
-  const nextRev = getScopeRev(conn, targetScope) + 1;
-  conn.run("UPDATE tasks SET state = 'done', updatedAt = ? WHERE id = ?", [`t${String(nextRev)}`, id]);
-  conn.run("INSERT OR REPLACE INTO scope_revs (scope, rev) VALUES (?, ?)", [targetScope, nextRev]);
-  const snapAfter = queryTasksFromDb(conn, targetScope, stateFilter);
-  const currState = codec.hashState(PROTOCOL_VERSION, snapAfter.tasks);
-  ring.put(PROTOCOL_VERSION, targetScope, currState, snapAfter.tasks);
-  const frame = codec.frame({
-    scope: targetScope,
-    prev: buildPrevInput(tok, prevEntities),
-    curr: { state: currState, cas: `v${String(nextRev)}`, entities: snapAfter.tasks },
-    view: { format: input.sync.format },
-  });
-  return { outcome: "OK", exitCode: 0, frame, renderEntities: frame.renderEntities };
 }
 
 export async function sqliteInvoke(

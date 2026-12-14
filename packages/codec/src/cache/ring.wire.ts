@@ -2,17 +2,13 @@ import type { BaselineCache, EntityRecord, ProtocolVersion } from "@dyffr/contra
 import { createRingStateCore, ringGetCore, ringPutCore } from "./ring.core";
 import type { MemoryBaselineRingOptions, MemoryBaselineRingState } from "./ring.types";
 
-export interface MemoryBaselineRing<TEntity extends EntityRecord = EntityRecord> extends BaselineCache<TEntity> {
-  readonly maxEntriesPerScope: number;
-}
-
-class MemoryBaselineRingImpl<TEntity extends EntityRecord> implements MemoryBaselineRing<TEntity> {
+export class MemoryBaselineRing<TEntity extends EntityRecord = EntityRecord> implements BaselineCache<TEntity> {
   public readonly maxEntriesPerScope: number;
   private ringState: MemoryBaselineRingState<TEntity>;
 
-  public constructor(maxEntriesPerScope: number) {
-    this.maxEntriesPerScope = maxEntriesPerScope;
-    this.ringState = createRingStateCore<TEntity>(maxEntriesPerScope);
+  public constructor(options?: MemoryBaselineRingOptions) {
+    this.maxEntriesPerScope = options?.maxEntriesPerScope ?? 8;
+    this.ringState = createRingStateCore<TEntity>(this.maxEntriesPerScope);
   }
 
   public get(ver: ProtocolVersion, scopeOrPrefix: string, stateOrPrefix: string): readonly TEntity[] | null {
@@ -24,12 +20,8 @@ class MemoryBaselineRingImpl<TEntity extends EntityRecord> implements MemoryBase
   }
 }
 
-type RingCtor = new <TEntity extends EntityRecord = EntityRecord>(maxEntriesPerScope: number) => MemoryBaselineRing<TEntity>;
-
-const RingCtor: RingCtor = MemoryBaselineRingImpl;
-
 export function createMemoryBaselineRing<TEntity extends EntityRecord = EntityRecord>(
   options?: MemoryBaselineRingOptions,
 ): MemoryBaselineRing<TEntity> {
-  return new RingCtor(options?.maxEntriesPerScope ?? 8);
+  return new MemoryBaselineRing<TEntity>(options);
 }

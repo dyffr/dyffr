@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { assertDomainErrorCode, assertIdempotent, assertProperty, assertRoundTrip } from "../../../scripts/test-invariants";
 import {
@@ -322,5 +322,36 @@ describe("@dyffr/contracts primitives", () => {
         expect(toHex(blake3Digest(mutated, 16))).not.toBe(digest);
       },
     );
+  });
+
+  test("[ARCH-001] enforces pure-core zero-IO and transport DAG import boundaries", () => {
+    const pkgsDir = join(import.meta.dir, "../..");
+    const listSrc = (pkg: string): string[] =>
+      readdirSync(join(pkgsDir, pkg, "src"), { recursive: true })
+        .map((p) => String(p))
+        .filter((p) => p.endsWith(".ts"));
+    const extractSpecs = (text: string): string[] => [...text.matchAll(/\b(?:from|import)\s+["']([^"']+)["']/g)].map((m) => m[1] ?? "");
+
+    for (const purePkg of ["contracts", "viewsig", "codec", "merkle"]) {
+      for (const file of listSrc(purePkg)) {
+        const src = readFileSync(join(pkgsDir, purePkg, "src", file), "utf8");
+        const specs = extractSpecs(src);
+        const badSpec = specs.find((s) => /^(?:node:|bun(?::|$)|fs$|path$|crypto$|child_process$)/.test(s));
+        expect(badSpec).toBeUndefined();
+        expect(/\b(?:fetch|setTimeout|setInterval)\s*\(/.test(src)).toBe(false);
+      }
+    }
+
+    const forbiddenForTransport = /^@dyffr\/(?:codec|viewsig|merkle|sdk|store|wal|gate)$/;
+    for (const transportPkg of ["cli", "mcp"]) {
+      for (const file of listSrc(transportPkg)) {
+        const specs = extractSpecs(readFileSync(join(pkgsDir, transportPkg, "src", file), "utf8"));
+        expect(specs.some((s) => forbiddenForTransport.test(s))).toBe(false);
+      }
+    }
+    for (const file of listSrc("contracts")) {
+      const specs = extractSpecs(readFileSync(join(pkgsDir, "contracts", "src", file), "utf8"));
+      expect(specs.some((s) => s.startsWith("@dyffr/"))).toBe(false);
+    }
   });
 });

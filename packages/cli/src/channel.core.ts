@@ -1,4 +1,4 @@
-import { writeSync } from "node:fs";
+import { fstatSync, writeSync } from "node:fs";
 import type { TransportErrorPayload, TransportProgressEvent } from "@dyffr/contracts";
 import { type CliChannelOptions, CliFlagError } from "./cli.types";
 
@@ -9,7 +9,12 @@ export function resolveProgressFdCore(rawFd?: number): number | null {
     throw new CliFlagError("INVALID_FLAG", `Invalid progress fd "${candidate}"`);
   }
   const fd = Number(candidate);
-  if (fd <= 2) throw new CliFlagError("INVALID_FLAG", "Progress fd must be >= 3");
+  if (!Number.isSafeInteger(fd) || fd <= 2) throw new CliFlagError("INVALID_FLAG", "Progress fd must be >= 3");
+  try {
+    fstatSync(fd);
+  } catch {
+    throw new CliFlagError("INVALID_FLAG", `Progress fd ${String(fd)} is not an open file descriptor`);
+  }
   return fd;
 }
 
@@ -37,7 +42,11 @@ export function writeProgressHeartbeatCore(event: TransportProgressEvent, option
   const line = `${JSON.stringify({ ...event, trace_id: options?.traceParent })}\n`;
   const fd = options?.progressFd;
   if (fd !== undefined && fd > 2) {
-    writeSync(fd, line);
+    try {
+      writeSync(fd, line);
+    } catch {
+      throw new CliFlagError("INVALID_FLAG", `Failed to write progress to fd ${String(fd)}`);
+    }
     return;
   }
   process.stderr.write(line);

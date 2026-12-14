@@ -2,7 +2,7 @@ import { describe, expect, it } from "bun:test";
 import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type IntentRecord, PROTOCOL_VERSION } from "@dyffr/contracts";
-import { withTempDir } from "../../../scripts/test-invariants";
+import { assertDomainErrorCode, withTempDir } from "../../../scripts/test-invariants";
 import { createFsStore, resolveCacheRoot } from "../src/index";
 
 describe("STORE-INTENT-VERIFY-ON-READ-QA", () => {
@@ -31,8 +31,10 @@ describe("STORE-INTENT-VERIFY-ON-READ-QA", () => {
       const seedBytes = new Uint8Array(readFileSync(join(intentsDir, "op-seed.bin")));
 
       writeFileSync(join(intentsDir, "op-forged.bin"), seedBytes);
-      const forged = await bundle.intents.getIntent(PROTOCOL_VERSION, scope, "op-forged");
-      expect(forged === null || forged.opId === "op-forged").toBe(true);
+      await assertDomainErrorCode(() => {
+        if (bundle.intents === null) throw new TypeError("intents required");
+        return bundle.intents.getIntent(PROTOCOL_VERSION, scope, "op-forged").then(() => undefined);
+      }, "CORRUPT_RECORD");
       unlinkSync(join(intentsDir, "op-forged.bin"));
       expect(
         await bundle.intents.putIntentPending({

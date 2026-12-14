@@ -6,6 +6,7 @@ import {
   type JsonObject,
   type ParsedToken,
   type PrecondStatus,
+  type ProtocolVersion,
   type ScopeMetadata,
   type TransportInvocationInput,
   type TransportInvocationResult,
@@ -168,8 +169,8 @@ export async function checkVisibilityAndCas<TEntity extends EntityRecord>(
     assertVisible(queryAcc.policy, ifTok.viewSig, { targetKey, requiredFields, fieldsRegistry: registry, inWindow });
     return null;
   } catch (err) {
-    const code = err instanceof ViewSigError ? err.code : "HIDDEN_TARGET";
-    return conflictResult(code, input.traceId, err instanceof Error ? err.message : undefined);
+    if (err instanceof ViewSigError) return conflictResult(err.code, input.traceId, err.message);
+    throw err;
   }
 }
 
@@ -266,11 +267,32 @@ export async function loadIfBaseline<TEntity extends EntityRecord>(
   ifTok: ParsedToken,
   defaultReadScope: string,
   resolveScopeMeta: (s: string) => Promise<ScopeMetadata | null>,
+  fetchBaseline?: ((ver: ProtocolVersion, scope: string, stateDigest: string) => Promise<readonly EntityRecord[] | null>) | undefined,
 ): Promise<{ readonly resolvedScope: string; readonly meta: ScopeMetadata | null; readonly prevEntry: BaselineEntry | null }> {
   const lookupScope = ifTok.scope ?? defaultReadScope;
   const meta = await resolveScopeMeta(lookupScope);
   const resolvedScope = meta?.scope ?? (ifTok.scope === null ? defaultReadScope : lookupScope);
+  if (fetchBaseline !== undefined) {
+    const entities = await fetchBaseline(ctx.config.version, resolvedScope, ifTok.state);
+    return {
+      resolvedScope,
+      meta,
+      prevEntry:
+        entities !== null
+          ? { protocolVer: ctx.config.version, scope: resolvedScope, stateDigest: ifTok.state, cas: ifTok.cas, entities }
+          : null,
+    };
+  }
   const store = ctx.config.store;
   const prevEntry = store !== undefined ? await store.baselines.getBaseline(ctx.config.version, resolvedScope, ifTok.state) : null;
   return { resolvedScope, meta, prevEntry };
+}
+
+export async function verifyBareTokenState(
+  ifTok: ParsedToken,
+  prevEntry: BaselineEntry | null,
+  input: TransportInvocationInput,
+): Promise<TransportInvocationResult | null> {
+  if (ifTok.scope !== null || prevEntry !== null) return null;
+  return conflictResult("SCOPE_MISMATCH", input.traceId, "Bare token state not present under the resolved scope (cache miss)");
 }

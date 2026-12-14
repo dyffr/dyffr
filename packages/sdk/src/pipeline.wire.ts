@@ -69,15 +69,35 @@ async function runQueryPipeline<TEntity extends EntityRecord, TFilters extends E
     priority: def.priority,
     fieldsRegistry: registry,
   };
+  const forceSnapshot = shouldForceSnapshot(ctx, codec, prevEntry, sinceTok, sameScope, have.value, registry, def.priority);
   const canFast = tryFastUnchangedEligible(codec, scope, sinceTok, sameScope, input, view);
   const fetched = await def.fetch({
     filters: parsedArgs.value,
-    ifNoneMatchCas: ifNoneMatchCasFor(sinceTok, sameScope, canFast, prevEntry),
+    ifNoneMatchCas: forceSnapshot ? undefined : ifNoneMatchCasFor(sinceTok, sameScope, canFast, prevEntry),
   });
-  if (isNotModified(fetched)) return handleNotModifiedQuery(ctx, codec, scope, sinceTok, prevEntry, canFast, view, input.traceId);
+  if (isNotModified(fetched)) {
+    return handleNotModifiedQuery(ctx, codec, scope, sinceTok, prevEntry, canFast, view, input.traceId, have.value, registry);
+  }
   const currState = codec.hashState(ver, fetched.entities);
+  if (
+    sinceTok !== null &&
+    sameScope &&
+    prevEntry !== null &&
+    !forceSnapshot &&
+    fetched.cas === sinceTok.cas &&
+    matchesDigestPrefix(sinceTok.state, currState)
+  ) {
+    return handleNotModifiedQuery(ctx, codec, scope, sinceTok, prevEntry, canFast, view, input.traceId, have.value, registry);
+  }
   if (canFast && sinceTok !== null) {
-    const fast = codec.tryFrameUnchanged({ scope, since: sinceTok, currState, currCas: fetched.cas, view });
+    const fast = codec.tryFrameUnchanged({
+      scope,
+      since: sinceTok,
+      currState,
+      currCas: fetched.cas,
+      view,
+      hasAttestation: have.value !== null,
+    });
     if (fast !== null) return { outcome: "OK", exitCode: 0, frame: fast, renderEntities: fast.renderEntities };
   }
   const frameEntities = resolveRepairFrameEntities(
@@ -89,7 +109,6 @@ async function runQueryPipeline<TEntity extends EntityRecord, TFilters extends E
     input.sync.repair,
     caps.merkle,
   );
-  const forceSnapshot = shouldForceSnapshot(ctx, codec, prevEntry, sinceTok, sameScope, have.value, registry, def.priority);
   const framed = codec.frame({
     scope,
     prev: buildPrevInput(prevEntry, sinceTok),
@@ -111,6 +130,7 @@ async function runQueryPipeline<TEntity extends EntityRecord, TFilters extends E
     crypto,
     meta,
     fieldsEntry: framed.fieldsEntry,
+    skipBaseline: input.sync.repair !== undefined,
   });
   return { outcome: "OK", exitCode: 0, frame: framed, renderEntities: framed.renderEntities };
 }
@@ -143,7 +163,7 @@ const runMutatePipeline: MutatePipelineFn = async (ctx, def, queryRegistry, inpu
   const resolveScopeMeta = (s: string): Promise<ScopeMetadata | null> => resolveScopeMetaFor(queryAcc.hooks, ctx.config.store, ver, s);
   const baseline =
     ifTok !== null
-      ? await loadIfBaseline(ctx, ifTok, readScope, resolveScopeMeta)
+      ? await loadIfBaseline(ctx, ifTok, readScope, resolveScopeMeta, queryAcc.hooks.fetchBaseline)
       : { resolvedScope: readScope, meta: null, prevEntry: null };
   const readFilters =
     baseline.meta !== null && isJsonObject(baseline.meta.canonical_filters) ? baseline.meta.canonical_filters : defaultFilters;

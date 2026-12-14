@@ -13,8 +13,11 @@ export function extractCallParamsCore(rawMsg: JsonObject): McpCallParams | null 
   const name = params["name"];
   if (typeof name !== "string") return null;
   const rawArgs = params["arguments"] !== undefined && isJsonObject(params["arguments"]) ? params["arguments"] : {};
-  const meta = params["_meta"];
-  const rawTok = meta !== undefined && isJsonObject(meta) ? meta["progressToken"] : undefined;
+  const paramMeta = params["_meta"];
+  const topMeta = rawMsg["_meta"];
+  const meta =
+    paramMeta !== undefined && isJsonObject(paramMeta) ? paramMeta : topMeta !== undefined && isJsonObject(topMeta) ? topMeta : undefined;
+  const rawTok = meta !== undefined ? meta["progressToken"] : undefined;
   const progressToken = typeof rawTok === "string" || typeof rawTok === "number" ? rawTok : undefined;
   return { name, args: rawArgs, progressToken };
 }
@@ -35,10 +38,11 @@ export async function executeToolCallRpcCore(
   headers: Readonly<Record<string, string>> | undefined,
   onProgressEvent: (payload: object) => void,
 ): Promise<object> {
+  const traceId = crypto.randomUUID();
   try {
     const cmdKind = app.commands.find((c) => c.name === params.name)?.kind ?? null;
     const { args, sync } = deps.extractSync(params.args, app.capabilities, cmdKind);
-    const res = await app.invoke({ command: params.name, args, sync, traceId: crypto.randomUUID(), authHeader, headers }, (ev) => {
+    const res = await app.invoke({ command: params.name, args, sync, traceId, authHeader, headers }, (ev) => {
       if (params.progressToken !== undefined) onProgressEvent({ jsonrpc: "2.0", ...deps.formatProgress(params.progressToken, ev) });
     });
     return deps.mapOutcome(res);
@@ -47,11 +51,27 @@ export async function executeToolCallRpcCore(
       process.stderr.write(`${JSON.stringify({ jsonrpc: "2.0", ...deps.formatLog("error", `${err.code}: ${err.message}`, app.name) })}\n`);
       return {
         isError: true,
-        _meta: { outcome: "ERROR", retryable: err.retryable },
-        content: [{ type: "text", text: JSON.stringify({ code: err.code, message: err.message }) }],
+        _meta: { outcome: "ERROR", retryable: err.retryable, trace_id: traceId },
+        content: [
+          {
+            type: "text",
+            text: JSON.stringify({
+              code: err.code,
+              retryable: err.retryable,
+              trace_id: traceId,
+              hint: err.details.hint ?? err.message,
+            }),
+          },
+        ],
       };
     }
-    throw err;
+    const msg = err instanceof Error ? err.message : "Internal execution error";
+    process.stderr.write(`${JSON.stringify({ jsonrpc: "2.0", ...deps.formatLog("error", msg, app.name) })}\n`);
+    return {
+      isError: true,
+      _meta: { outcome: "ERROR", retryable: true, trace_id: traceId },
+      content: [{ type: "text", text: JSON.stringify({ code: "INTERNAL_ERROR", retryable: true, trace_id: traceId, hint: msg }) }],
+    };
   }
 }
 

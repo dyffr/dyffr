@@ -60,10 +60,20 @@ export async function handleNotModifiedQuery<TEntity extends EntityRecord>(
   canFast: boolean,
   view: ViewOptions<TEntity>,
   traceId: string,
+  haveAttestation: MerkleAttestation | null,
+  registry: FieldsLookup,
 ): Promise<TransportInvocationResult> {
   if (since === null) return failResult("STALE_BASELINE", "NotModified without token", traceId, true);
-  if (canFast) {
-    const fast = codec.tryFrameUnchanged({ scope, since, currState: since.state, currCas: since.cas, view });
+  const forceSnapshot = shouldForceSnapshot(ctx, codec, prevEntry, since, true, haveAttestation, registry, view.priority);
+  if (!forceSnapshot && canFast) {
+    const fast = codec.tryFrameUnchanged({
+      scope,
+      since,
+      currState: since.state,
+      currCas: since.cas,
+      view,
+      hasAttestation: haveAttestation !== null,
+    });
     if (fast !== null) return { outcome: "OK", exitCode: 0, frame: fast, renderEntities: fast.renderEntities };
   }
   if (prevEntry === null) return failResult("STALE_BASELINE", "NotModified without cached baseline", traceId, true);
@@ -77,13 +87,15 @@ export async function handleNotModifiedQuery<TEntity extends EntityRecord>(
     scope,
     prev: {
       state: prevEntry.stateDigest,
-      cas: prevEntry.cas,
+      cas: since.cas,
       entities: prevEntry.entities,
       viewSig: since.viewSig,
       alreadyProjected: true,
     },
     curr: { state: prevEntry.stateDigest, cas: since.cas, entities: prevEntry.entities, alreadyProjected: true },
     view: recView,
+    forceSnapshot,
+    hasAttestation: haveAttestation !== null,
   });
   return { outcome: "OK", exitCode: 0, frame: framed, renderEntities: framed.renderEntities };
 }
@@ -101,19 +113,22 @@ interface QueryPersistInput<TEntity extends EntityRecord> {
   readonly crypto: CryptoProvider;
   readonly meta: ScopeMetadata | null;
   readonly fieldsEntry: readonly [string, readonly string[]] | undefined;
+  readonly skipBaseline?: boolean | undefined;
 }
 
 export async function persistQueryMetaAndBaseline<TEntity extends EntityRecord>(input: QueryPersistInput<TEntity>): Promise<void> {
   const store = input.ctx.config.store;
   if (store === undefined) return;
   const ver = input.ctx.config.version;
-  await store.baselines.putBaseline({
-    protocolVer: ver,
-    scope: input.scope,
-    stateDigest: input.currState,
-    cas: input.cas,
-    entities: input.entities.map((e) => projectPred(input.ctx.policy, e, input.crypto)),
-  });
+  if (!input.skipBaseline) {
+    await store.baselines.putBaseline({
+      protocolVer: ver,
+      scope: input.scope,
+      stateDigest: input.currState,
+      cas: input.cas,
+      entities: input.entities.map((e) => projectPred(input.ctx.policy, e, input.crypto)),
+    });
+  }
   const knownFields =
     input.fieldsEntry !== undefined
       ? { ...(input.meta?.known_fields ?? {}), [input.fieldsEntry[0]]: input.fieldsEntry[1] }

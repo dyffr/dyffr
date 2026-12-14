@@ -5,6 +5,7 @@ import {
   type IntentStore,
   type ProtocolVersion,
   type StoreBundle,
+  StoreError,
   WIRE_PREFIX_CHARS,
   decodeBase64Url,
   encodeBase64Url,
@@ -125,7 +126,12 @@ function createRedisIntents(client: RedisClientAdapter, prefix: string, ttlSecon
       const raw = await client.get(buildRedisKeyCore(prefix, ver, "intent", scope, opId));
       if (raw === null) return null;
       const bytes = decodeBase64Url(raw);
-      return bytes !== null ? deps.decodeIntent(bytes) : null;
+      if (bytes === null) throw new StoreError("CORRUPT_RECORD", `Corrupt base64 intent record for "${opId}"`);
+      const record = deps.decodeIntent(bytes);
+      if (record.protocolVer !== ver || record.scope !== scope || record.opId !== opId) {
+        throw new StoreError("CORRUPT_RECORD", `DYFI metadata mismatch for opId "${opId}"`);
+      }
+      return record;
     },
     putIntentPending: async (record) => {
       const key = buildRedisKeyCore(prefix, record.protocolVer, "intent", record.scope, record.opId);

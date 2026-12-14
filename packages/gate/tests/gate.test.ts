@@ -5,7 +5,7 @@ import { GateError, waitForGate } from "../src/index";
 
 describe("@dyffr/gate waiter", () => {
   test("[GATE-002] --until polls with jittered exponential backoff and progress events", async () => {
-    const policy = bindEntityPolicy("O", { key: "id", secret: ["items.*.token"] });
+    const policy = bindEntityPolicy("O", { key: "id", volatile: ["etaMin"], noise: ["reqId"], secret: ["items.*.token"] });
     const pollTimes: number[] = [];
     const progress: string[] = [];
     const gaps: number[] = [];
@@ -23,7 +23,7 @@ describe("@dyffr/gate waiter", () => {
           lastPollAt = now;
           pollTimes.push(now);
           const etaMin = pollTimes.length === 3 ? 14 : 20;
-          return { cas: "v1", entities: [{ id: "o1", etaMin }] };
+          return { cas: "v1", entities: [{ id: "o1", etaMin, reqId: `req-${pollTimes.length}` }] };
         },
         onProgress: (event) => {
           progress.push(event.message);

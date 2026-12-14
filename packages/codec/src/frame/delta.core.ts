@@ -131,6 +131,7 @@ function buildWindowDeltaOps<TEntity extends EntityRecord>(
   prevShown: readonly OrderedItem<EntityRecord>[],
   currShown: readonly OrderedItem<EntityRecord>[],
   viewFields: readonly string[] | undefined,
+  windowed: boolean,
 ): { readonly ops: readonly DiffOp[]; readonly touchedCount: number } {
   const prevShownMap = new Map(prevShown.map((item) => [item.key, item]));
   const currShownMap = new Map(currShown.map((item) => [item.key, item]));
@@ -146,6 +147,9 @@ function buildWindowDeltaOps<TEntity extends EntityRecord>(
       ops.push(...entityOps);
     } else if (prevAllKeys.has(item.key)) {
       ops.push({ kind: "reveal", key: item.key, attrs: item.selected });
+    } else if (windowed) {
+      touched++;
+      ops.push({ kind: "reveal", key: item.key, attrs: item.selected });
     } else {
       touched++;
       ops.push({ kind: "add", key: item.key, attrs: item.selected });
@@ -160,7 +164,12 @@ function buildWindowDeltaOps<TEntity extends EntityRecord>(
     }
   }
   if (hidden > 0) ops.push({ kind: "hide", count: hidden });
-  return { ops: deps.collapseTombstones(ops, [...currAllKeys]), touchedCount: touched };
+  const collapsed = deps.collapseTombstones(ops, [...currAllKeys]);
+  const rawRemovals = ops.filter((op) => op.kind === "remove").length;
+  const remainingRemovals = collapsed.filter((op) => op.kind === "remove").length;
+  const collapseOps = collapsed.filter((op) => op.kind === "collapse").length;
+  const effectiveTouched = touched - (rawRemovals - remainingRemovals) + collapseOps;
+  return { ops: collapsed, touchedCount: effectiveTouched };
 }
 
 export function buildUnchangedFrameCore<TEntity extends EntityRecord>(
@@ -202,6 +211,9 @@ export function emitDeltaFrameCore<TEntity extends EntityRecord>(
   const currShown = deps.sliceAfterKey(currOrdered, input.view.after).slice(0, snapResult.sliceEntities.length);
   if (
     matchesDigestPrefix(prev.state, input.curr.state) &&
+    prev.viewSig?.fieldsTag === fieldsTag &&
+    prev.viewSig?.afterKey === input.view.after &&
+    prev.viewSig?.cutKey === snapResult.envelope.boundary?.after &&
     deps.slicesEqual(
       prevShown.map((p) => p.selected),
       currShown.map((c) => c.selected),
@@ -211,7 +223,8 @@ export function emitDeltaFrameCore<TEntity extends EntityRecord>(
   }
   const prevKeys = new Set(prevOrdered.map((p) => p.key));
   const currKeys = new Set(currOrdered.map((c) => c.key));
-  const { ops, touchedCount } = buildWindowDeltaOps(deps, prevKeys, currKeys, prevShown, currShown, input.view.fields);
+  const windowed = prev.viewSig?.cutKey !== undefined || prev.viewSig?.afterKey !== undefined || snapResult.envelope.boundary !== undefined;
+  const { ops, touchedCount } = buildWindowDeltaOps(deps, prevKeys, currKeys, prevShown, currShown, input.view.fields, windowed);
   if (!input.hasAttestation && prevOrdered.length > 0 && touchedCount / prevOrdered.length >= (deps.options.maxDeltaFraction ?? 0.3)) {
     return snapResult;
   }

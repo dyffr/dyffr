@@ -44,6 +44,7 @@ export interface IntentRecord extends IntentResultFields {
   readonly opId: string;
   readonly status: IntentStatus;
   readonly expectedCas: string | null;
+  readonly intentHash?: string | undefined;
   readonly leaseExpiresAtMs: number;
 }
 

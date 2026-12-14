@@ -34,29 +34,33 @@ describe("stateful-sqlite example edges", () => {
   });
 
   test("[E2E-SQLITE-001] filters tasks by state and serves unchanged fast frames", async () => {
-    const app = createStatefulSqliteApp();
-    const openOnly = await app.invoke({ command: "tasks", args: { state: "open" }, sync: { format: "compact" }, traceId: "sq-open" });
-    expect(openOnly.exitCode).toBe(0);
-    expect(openOnly.frame?.text ?? "").toContain("task-1");
-    expect(openOnly.frame?.text.includes("task-2")).toBe(false);
-    const base = await app.invoke({ command: "tasks", args: {}, sync: { format: "compact" }, traceId: "sq-base" });
-    const tok = base.frame?.token ?? "";
-    const unchanged = await app.invoke({ command: "tasks", args: {}, sync: { since: tok, format: "compact" }, traceId: "sq-same" });
-    expect(unchanged.exitCode).toBe(0);
-    expect(unchanged.frame?.kind).toBe("unchanged");
-    expect(unchanged.frame?.text).toBe("=");
+    await withTempDir(async (dir) => {
+      const app = createStatefulSqliteApp(`${dir}/tasks.db`);
+      const openOnly = await app.invoke({ command: "tasks", args: { state: "open" }, sync: { format: "compact" }, traceId: "sq-open" });
+      expect(openOnly.exitCode).toBe(0);
+      expect(openOnly.frame?.text ?? "").toContain("task-1");
+      expect(openOnly.frame?.text.includes("task-2")).toBe(false);
+      const base = await app.invoke({ command: "tasks", args: {}, sync: { format: "compact" }, traceId: "sq-base" });
+      const tok = base.frame?.token ?? "";
+      const unchanged = await app.invoke({ command: "tasks", args: {}, sync: { since: tok, format: "compact" }, traceId: "sq-same" });
+      expect(unchanged.exitCode).toBe(0);
+      expect(unchanged.frame?.kind).toBe("unchanged");
+      expect(unchanged.frame?.text).toBe("=");
+    });
   });
 
   test("frames a delta against the cached ring baseline after a mutation", async () => {
-    const app = createStatefulSqliteApp();
-    const base = await app.invoke({ command: "tasks", args: {}, sync: { format: "compact" }, traceId: "sq-d1" });
-    const tok = base.frame?.token ?? "";
-    const done = await app.invoke({ command: "completeTask", args: { id: "task-1" }, sync: { ifState: tok }, traceId: "sq-d2" });
-    expect(done.exitCode).toBe(0);
-    const after = await app.invoke({ command: "tasks", args: {}, sync: { since: tok, format: "compact" }, traceId: "sq-d3" });
-    expect(after.exitCode).toBe(0);
-    expect(after.frame?.text ?? "").toContain('state="done"');
-    expect(after.frame?.text).not.toBe("=");
+    await withTempDir(async (dir) => {
+      const app = createStatefulSqliteApp(`${dir}/tasks.db`);
+      const base = await app.invoke({ command: "tasks", args: {}, sync: { format: "compact" }, traceId: "sq-d1" });
+      const tok = base.frame?.token ?? "";
+      const done = await app.invoke({ command: "completeTask", args: { id: "task-1" }, sync: { ifState: tok }, traceId: "sq-d2" });
+      expect(done.exitCode).toBe(0);
+      const after = await app.invoke({ command: "tasks", args: {}, sync: { since: tok, format: "compact" }, traceId: "sq-d3" });
+      expect(after.exitCode).toBe(0);
+      expect(after.frame?.text ?? "").toContain('state="done"');
+      expect(after.frame?.text).not.toBe("=");
+    });
   });
 
   test("[E2E-SQLITE-001] rejects malformed and mismatched --if-state tokens on completeTask", async () => {

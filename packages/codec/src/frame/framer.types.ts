@@ -48,6 +48,7 @@ export interface TryUnchangedInput<TEntity extends EntityRecord = EntityRecord> 
   readonly currState: string;
   readonly currCas: string;
   readonly view: ViewOptions<TEntity>;
+  readonly hasAttestation?: boolean | undefined;
 }
 
 export interface FrameInput<TEntity extends EntityRecord = EntityRecord> {
@@ -96,7 +97,7 @@ export interface CodecInstance<TEntity extends EntityRecord = EntityRecord> {
   readonly schemaHash: string;
   readonly policy: CompiledEntityPolicy<TEntity>;
   readonly hashState: (protocolVer: ProtocolVersion, entities: readonly TEntity[]) => string;
-  readonly canTryUnchanged: (input: Pick<TryUnchangedInput<TEntity>, "scope" | "since" | "view">) => boolean;
+  readonly canTryUnchanged: (input: Pick<TryUnchangedInput<TEntity>, "scope" | "since" | "view" | "hasAttestation">) => boolean;
   readonly tryFrameUnchanged: (input: TryUnchangedInput<TEntity>) => FrameResult | null;
   readonly frame: (input: FrameInput<TEntity>) => FrameResult;
   readonly framePlan: (input: FramePlanInput<TEntity>) => FrameResult;

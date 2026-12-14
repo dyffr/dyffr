@@ -66,7 +66,7 @@ export function tryFastUnchangedEligible<TEntity extends EntityRecord>(
   view: ViewOptions<TEntity>,
 ): boolean {
   if (!sameScope || since === null || input.sync.have !== undefined) return false;
-  return codec.canTryUnchanged({ scope, since, view });
+  return codec.canTryUnchanged({ scope, since, view, hasAttestation: false });
 }
 
 export async function loadPrevEntry<TEntity extends EntityRecord, TFilters extends EntityRecord>(
@@ -125,7 +125,7 @@ export function ifNoneMatchCasFor(
 
 export function buildPrevInput(prevEntry: BaselineEntry | null, since: ParsedToken | null): FramePrevInput | null {
   if (prevEntry === null || since === null) return null;
-  return { state: prevEntry.stateDigest, cas: prevEntry.cas, entities: prevEntry.entities, viewSig: since.viewSig, alreadyProjected: true };
+  return { state: prevEntry.stateDigest, cas: since.cas, entities: prevEntry.entities, viewSig: since.viewSig, alreadyProjected: true };
 }
 
 export function createQueryCodec<TEntity extends EntityRecord>(

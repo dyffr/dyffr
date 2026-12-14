@@ -102,7 +102,9 @@ export function createShopApp(storeOptions?: StoreAutoOptions): TransportApp {
       run: async ({ args, cas, opId }) => storeApi.patchOrder(args.id, args, { ifMatch: cas, idempotencyKey: opId }),
       reconcile: async ({ opId }) => {
         const found = await storeApi.findOrderByOpId(opId);
-        return found !== null ? { entities: [found.order], cas: found.etag } : null;
+        if (found === null) return null;
+        const snap = await storeApi.listOrders({});
+        return { entities: snap.notModified === true ? [found.order] : snap.items, cas: found.etag };
       },
     });
 }

@@ -1,18 +1,15 @@
 import { describe, expect, it } from "bun:test";
-import { createHmac } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import {
   type AuthzIdentity,
   type Blake3Hasher,
-  type CryptoProvider,
   type EntityRecord,
   type JsonObject,
   type JsonValue,
   PROTOCOL_VERSION,
   blake3Digest,
   bytesEqual,
-  encodeBase64Url,
   encodeUtf8,
   fromHex,
   isJsonArray,
@@ -38,20 +35,7 @@ import {
   decodeCanonicalCbor,
   encodeCanonicalCbor,
 } from "../src/index";
-
-function makeTestCrypto(): CryptoProvider {
-  const key = encodeUtf8("cbor-hash-ring-test-key-32-bytes");
-  return {
-    hmac: (val: string, fieldPath = ""): string => {
-      const mac = new Uint8Array(
-        createHmac("sha256", key)
-          .update(encodeUtf8(`dyffr:v1:${fieldPath}\0${val}`))
-          .digest(),
-      );
-      return `hmac:${encodeBase64Url(mac.subarray(0, 16))}`;
-    },
-  };
-}
+import { makeCodecCrypto as makeTestCrypto } from "./fixtures";
 
 function indexOfSubbytes(haystack: Uint8Array, needle: Uint8Array): number {
   for (let i = 0; i <= haystack.length - needle.length; i++) {
