@@ -5,6 +5,7 @@ import {
   type JsonObject,
   type JsonSchemaSpec,
   PROTOCOL_VERSION,
+  type StandardSchemaLike,
   type StandardSchemaResult,
   type TransportInvocationResult,
   encodeBase64Url,
@@ -203,5 +204,26 @@ describe("sdk app builder edges", () => {
       "INVALID_ARGS",
     );
     expect(res.error?.hint ?? "").toContain("requires filters");
+  });
+
+  test("[SDK-007] accepts spec-conformant @standard-schema/v1 filters without optional jsonSchema property", async () => {
+    const specOnlyFilters: StandardSchemaLike<JsonObject> = {
+      "~standard": {
+        version: 1,
+        vendor: "legacy-api",
+        validate: (value) => ({ value: typeof value === "object" && value !== null ? (value as JsonObject) : {} }),
+      },
+    };
+    const app = dyffr
+      .app({ name: "std-only", version: PROTOCOL_VERSION, capabilities: { wal: false } })
+      .authz(async () => ({ principal: "p-std", scope: "ops" }))
+      .entity(EdgePolicy)
+      .query("edges", {
+        filters: specOnlyFilters,
+        fetch: async () => ({ entities: [{ id: "e-1" }], cas: "v1" }),
+      });
+    const res = await app.invoke({ command: "edges", args: {}, sync: { format: "compact" }, traceId: "tr-std-only" });
+    expect(res.outcome).toBe("OK");
+    expect(res.exitCode).toBe(0);
   });
 });

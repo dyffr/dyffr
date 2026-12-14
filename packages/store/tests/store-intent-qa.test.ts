@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { readFileSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { type IntentRecord, PROTOCOL_VERSION } from "@dyffr/contracts";
+import { DYFR_MAGIC, type IntentRecord, PROTOCOL_VERSION, decodeUtf8 } from "@dyffr/contracts";
 import { assertDomainErrorCode, withTempDir } from "../../../scripts/test-invariants";
 import { createFsStore, resolveCacheRoot } from "../src/index";
 
@@ -73,6 +73,28 @@ describe("STORE-INTENT-VERIFY-ON-READ-QA", () => {
           leaseExpiresAtMs: Date.now() + 10_000,
         }),
       ).toBe(true);
+    });
+  });
+
+  it("[STORE-007] intent .bin header magic matches spec-documented DYFR (conflicts with DYFI until spec or code aligns)", async () => {
+    await withTempDir(async (tmp) => {
+      const cacheDir = join(tmp, "cache");
+      const stateDir = join(tmp, "state");
+      const bundle = createFsStore({ binName: "dyffr-intent-magic", cacheDir, stateDir });
+      if (bundle.intents === null) throw new TypeError("intents required");
+      const scope = "scopeMagic000000000001";
+      await bundle.intents.putIntentPending({
+        protocolVer: PROTOCOL_VERSION,
+        scope,
+        opId: "op-magic",
+        status: "PENDING",
+        expectedCas: "v1",
+        leaseExpiresAtMs: Date.now() + 10_000,
+      });
+      const raw = new Uint8Array(
+        readFileSync(join(resolveCacheRoot("dyffr-intent-magic", cacheDir), "intents", "1", scope, "op-magic.bin")),
+      );
+      expect(decodeUtf8(raw.subarray(0, 4))).toBe(DYFR_MAGIC);
     });
   });
 });

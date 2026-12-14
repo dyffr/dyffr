@@ -2,7 +2,7 @@
   "plan": "dyffr-v1-full-coverage-test-plan",
   "protocol_version": 1,
   "total_suites": 18,
-  "total_cases": 87,
+  "total_cases": 137,
   "suites": [
     {
       "suite_id": "DAG-AND-BUILD-GATES",
@@ -118,6 +118,16 @@
       "suite_id": "SYSTEM-AXIOMS-AND-ORTHOGONALITY",
       "description": "Cross-axis protocol invariants and ProtocolVer=1 isolation rules",
       "cases": [
+        {
+          "id": "ARCH-001",
+          "area": "arch-qa-regression",
+          "title": "enforces pure-core zero-IO and transport DAG import boundaries",
+          "type": "unit",
+          "target": "@dyffr/cli/node_modules/@dyffr/contracts tests/contracts.test.ts",
+          "preconditions": ["Workspace installed and test runner available"],
+          "steps": ["Run: bun test packages/cli/node_modules/@dyffr/contracts/tests/contracts.test.ts -t \"ARCH-001\""],
+          "expected": ["Regression assertion for tag [ARCH-001] passes (enforces pure-core zero-IO and transport DAG import boundaries)"]
+        },
         {
           "id": "AXIOM-001",
           "area": "zero-session-state",
@@ -516,6 +526,54 @@
             "All four forgery/stripping attempts fail closed with CONFLICT (Exit 4: HIDDEN_TARGET / FIELD_MASKED / CAS_CONFLICT)",
             "Mutating write never executes; backend state remains untouched"
           ]
+        },
+        {
+          "id": "VSIG-014",
+          "area": "vsig-qa-regression",
+          "title": "budget pagination exposes a stable cutKey and resumes without overlap",
+          "type": "unit",
+          "target": "@dyffr/sdk tests/e2e-shop-walkthrough.test.ts",
+          "preconditions": ["Workspace installed and test runner available"],
+          "steps": ["Run: bun test packages/sdk/tests/e2e-shop-walkthrough.test.ts -t \"VSIG-014\""],
+          "expected": [
+            "Regression assertion for tag [VSIG-014] passes (budget pagination exposes a stable cutKey and resumes without overlap)"
+          ]
+        },
+        {
+          "id": "VSIG-015",
+          "area": "vsig-qa-regression",
+          "title": "bindEntityPolicy preserves config knownPaths for closed-schema pure-core assertVisible",
+          "type": "unit",
+          "target": "@dyffr/sdk/node_modules/@dyffr/merkle/node_modules/@dyffr/codec tests/schema.test.ts",
+          "preconditions": ["Workspace installed and test runner available"],
+          "steps": ["Run: bun test packages/sdk/node_modules/@dyffr/merkle/node_modules/@dyffr/codec/tests/schema.test.ts -t \"VSIG-015\""],
+          "expected": [
+            "Regression assertion for tag [VSIG-015] passes (bindEntityPolicy preserves config knownPaths for closed-schema pure-core assertVisible)"
+          ]
+        },
+        {
+          "id": "VSIG-016",
+          "area": "vsig-qa-regression",
+          "title": "priority window guard obeys (priority, key) order even when lexical key order inverts it",
+          "type": "unit",
+          "target": "@dyffr/sdk tests/mutate-pipeline.test.ts",
+          "preconditions": ["Workspace installed and test runner available"],
+          "steps": ["Run: bun test packages/sdk/tests/mutate-pipeline.test.ts -t \"VSIG-016\""],
+          "expected": [
+            "Regression assertion for tag [VSIG-016] passes (priority window guard obeys (priority, key) order even when lexical key order inverts it)"
+          ]
+        },
+        {
+          "id": "VSIG-017",
+          "area": "vsig-qa-regression",
+          "title": "CAS_CONFLICT divergence frame honors ViewSig window cut without leaking out-of-cut entities",
+          "type": "unit",
+          "target": "@dyffr/sdk tests/mutate-pipeline.test.ts",
+          "preconditions": ["Workspace installed and test runner available"],
+          "steps": ["Run: bun test packages/sdk/tests/mutate-pipeline.test.ts -t \"VSIG-017\""],
+          "expected": [
+            "Regression assertion for tag [VSIG-017] passes (CAS_CONFLICT divergence frame honors ViewSig window cut without leaking out-of-cut entities)"
+          ]
         }
       ]
     },
@@ -587,12 +645,12 @@
     },
     {
       "suite_id": "CODEC-CBOR-AND-HASHING",
-      "description": "RFC 8949 §4.2 deterministic CBOR, UTF-8 NFC byte sorting, BLAKE3-128 Scope/State digests, and MemoryBaselineRing",
+      "description": "RFC 8949 \u00a74.2 deterministic CBOR, UTF-8 NFC byte sorting, BLAKE3-128 Scope/State digests, and MemoryBaselineRing",
       "cases": [
         {
           "id": "CODEC-005",
           "area": "canonical-cbor",
-          "title": "RFC 8949 §4.2 rejects NaN/Inf, normalizes -0.0, and sorts keys by UTF-8 NFC bytes",
+          "title": "RFC 8949 \u00a74.2 rejects NaN/Inf, normalizes -0.0, and sorts keys by UTF-8 NFC bytes",
           "type": "property",
           "target": "packages/codec/src/codec/cbor.core.ts",
           "preconditions": [],
@@ -824,6 +882,104 @@
             "Windowed --since does not blindly short-circuit to '='; emits rotated State header and '~ ord-001 /status:' transition",
             "Off-window delete rotates State digest in delta header (never echoes stale since-State) with zero spurious '< N'"
           ]
+        },
+        {
+          "id": "CODEC-018",
+          "area": "codec-qa-regression",
+          "title": "sorts entity keys by UTF-8 NFC byte order and rejects NFC-equivalent duplicate entity keys",
+          "type": "unit",
+          "target": "@dyffr/sdk/node_modules/@dyffr/merkle/node_modules/@dyffr/codec tests/cbor-hash-ring.test.ts",
+          "preconditions": ["Workspace installed and test runner available"],
+          "steps": [
+            "Run: bun test packages/sdk/node_modules/@dyffr/merkle/node_modules/@dyffr/codec/tests/cbor-hash-ring.test.ts -t \"CODEC-018\""
+          ],
+          "expected": [
+            "Regression assertion for tag [CODEC-018] passes (sorts entity keys by UTF-8 NFC byte order and rejects NFC-equivalent duplicate entity keys)"
+          ]
+        },
+        {
+          "id": "CODEC-019",
+          "area": "codec-qa-regression",
+          "title": "pure field widening below 0.7x threshold emits ~ +/field delta ops instead of snapshot",
+          "type": "unit",
+          "target": "@dyffr/sdk/node_modules/@dyffr/merkle/node_modules/@dyffr/codec tests/diff-framer-qa.test.ts",
+          "preconditions": ["Workspace installed and test runner available"],
+          "steps": [
+            "Run: bun test packages/sdk/node_modules/@dyffr/merkle/node_modules/@dyffr/codec/tests/diff-framer-qa.test.ts -t \"CODEC-019\""
+          ],
+          "expected": [
+            "Regression assertion for tag [CODEC-019] passes (pure field widening below 0.7x threshold emits ~ +/field delta ops instead of snapshot)"
+          ]
+        },
+        {
+          "id": "CODEC-020",
+          "area": "codec-qa-regression",
+          "title": "volatile field in view.fields disables unchanged shortcut when CAS is unchanged and renders live values",
+          "type": "unit",
+          "target": "@dyffr/sdk/node_modules/@dyffr/merkle/node_modules/@dyffr/codec tests/diff-framer-qa.test.ts",
+          "preconditions": ["Workspace installed and test runner available"],
+          "steps": [
+            "Run: bun test packages/sdk/node_modules/@dyffr/merkle/node_modules/@dyffr/codec/tests/diff-framer-qa.test.ts -t \"CODEC-020\""
+          ],
+          "expected": [
+            "Regression assertion for tag [CODEC-020] passes (volatile field in view.fields disables unchanged shortcut when CAS is unchanged and renders live values)"
+          ]
+        },
+        {
+          "id": "CODEC-021",
+          "area": "codec-qa-regression",
+          "title": "trailer-less delta with >=2 changed entities below 30% threshold stays delta instead of snapshot",
+          "type": "unit",
+          "target": "@dyffr/sdk/node_modules/@dyffr/merkle/node_modules/@dyffr/codec tests/diff-framer-qa.test.ts",
+          "preconditions": ["Workspace installed and test runner available"],
+          "steps": [
+            "Run: bun test packages/sdk/node_modules/@dyffr/merkle/node_modules/@dyffr/codec/tests/diff-framer-qa.test.ts -t \"CODEC-021\""
+          ],
+          "expected": [
+            "Regression assertion for tag [CODEC-021] passes (trailer-less delta with >=2 changed entities below 30% threshold stays delta instead of snapshot)"
+          ]
+        },
+        {
+          "id": "CODEC-022",
+          "area": "codec-qa-regression",
+          "title": "window entrant sorting inside prior cutKey emits '>' reveal and suppresses spurious '< N'",
+          "type": "unit",
+          "target": "@dyffr/sdk/node_modules/@dyffr/merkle/node_modules/@dyffr/codec tests/diff-framer-qa.test.ts",
+          "preconditions": ["Workspace installed and test runner available"],
+          "steps": [
+            "Run: bun test packages/sdk/node_modules/@dyffr/merkle/node_modules/@dyffr/codec/tests/diff-framer-qa.test.ts -t \"CODEC-022\""
+          ],
+          "expected": [
+            "Regression assertion for tag [CODEC-022] passes (window entrant sorting inside prior cutKey emits '>' reveal and suppresses spurious '< N')"
+          ]
+        },
+        {
+          "id": "CODEC-023",
+          "area": "codec-qa-regression",
+          "title": "open-schema d<Fields4> widened slice emits =:<NewCAS> without false displacement after priority shift",
+          "type": "unit",
+          "target": "@dyffr/sdk/node_modules/@dyffr/merkle/node_modules/@dyffr/codec tests/diff-framer-qa.test.ts",
+          "preconditions": ["Workspace installed and test runner available"],
+          "steps": [
+            "Run: bun test packages/sdk/node_modules/@dyffr/merkle/node_modules/@dyffr/codec/tests/diff-framer-qa.test.ts -t \"CODEC-023\""
+          ],
+          "expected": [
+            "Regression assertion for tag [CODEC-023] passes (open-schema d<Fields4> widened slice emits =:<NewCAS> without false displacement after priority shift)"
+          ]
+        },
+        {
+          "id": "CODEC-024",
+          "area": "codec-qa-regression",
+          "title": "normalizes spec-conformant StandardSchemaLike without optional jsonSchema hook",
+          "type": "unit",
+          "target": "@dyffr/sdk/node_modules/@dyffr/merkle/node_modules/@dyffr/codec tests/schema.test.ts",
+          "preconditions": ["Workspace installed and test runner available"],
+          "steps": [
+            "Run: bun test packages/sdk/node_modules/@dyffr/merkle/node_modules/@dyffr/codec/tests/schema.test.ts -t \"CODEC-024\""
+          ],
+          "expected": [
+            "Regression assertion for tag [CODEC-024] passes (normalizes spec-conformant StandardSchemaLike without optional jsonSchema hook)"
+          ]
         }
       ]
     },
@@ -1013,6 +1169,18 @@
             "Forged opId mismatch is purged/ignored and never replays op-seed's cached result (Exit 0 replay forbidden)",
             "Foreign ProtocolVer and corrupt bytes in intents/1/ purge/ignore safely and allow fresh execution rather than sticky Exit 6 AMBIGUOUS_COMMIT"
           ]
+        },
+        {
+          "id": "STORE-007",
+          "area": "store-qa-regression",
+          "title": "intent .bin header magic matches spec-documented DYFR (conflicts with DYFI until spec or code aligns)",
+          "type": "unit",
+          "target": "@dyffr/store-s3/node_modules/@dyffr/store tests/store-intent-qa.test.ts",
+          "preconditions": ["Workspace installed and test runner available"],
+          "steps": ["Run: bun test packages/store-s3/node_modules/@dyffr/store/tests/store-intent-qa.test.ts -t \"STORE-007\""],
+          "expected": [
+            "Regression assertion for tag [STORE-007] passes (intent .bin header magic matches spec-documented DYFR (conflicts with DYFI until spec or code aligns))"
+          ]
         }
       ]
     },
@@ -1048,6 +1216,102 @@
             "Read via 8-char prefix, inject bit-flip object corruption, and test ambiguous prefix listing"
           ],
           "expected": ["Matches DYFR .bin integrity and degrades safely to null/Snapshot on corruption or prefix collision"]
+        },
+        {
+          "id": "DIST-003",
+          "area": "dist-qa-regression",
+          "title": "compiled dist @dyffr/codec and @dyffr/sdk emit ~ transition deltas on upstream changes",
+          "type": "integration",
+          "target": "@dyffr/sdk tests/dist-qa.test.ts",
+          "preconditions": ["Workspace installed and test runner available"],
+          "steps": ["Run: bun test packages/sdk/tests/dist-qa.test.ts -t \"DIST-003\""],
+          "expected": [
+            "Regression assertion for tag [DIST-003] passes (compiled dist @dyffr/codec and @dyffr/sdk emit ~ transition deltas on upstream changes)"
+          ]
+        },
+        {
+          "id": "DIST-004",
+          "area": "dist-qa-regression",
+          "title": "compiled dist @dyffr/sdk first mutation commits and returns exit 0 frame without walRes crash",
+          "type": "integration",
+          "target": "@dyffr/sdk tests/dist-qa.test.ts",
+          "preconditions": ["Workspace installed and test runner available"],
+          "steps": ["Run: bun test packages/sdk/tests/dist-qa.test.ts -t \"DIST-004\""],
+          "expected": [
+            "Regression assertion for tag [DIST-004] passes (compiled dist @dyffr/sdk first mutation commits and returns exit 0 frame without walRes crash)"
+          ]
+        },
+        {
+          "id": "DIST-005",
+          "area": "dist-qa-regression",
+          "title": "compiled dist @dyffr/codec + @dyffr/viewsig handle closed knownPaths without UNKNOWN_FIELDS_DIGEST",
+          "type": "integration",
+          "target": "@dyffr/sdk tests/dist-qa.test.ts",
+          "preconditions": ["Workspace installed and test runner available"],
+          "steps": ["Run: bun test packages/sdk/tests/dist-qa.test.ts -t \"DIST-005\""],
+          "expected": [
+            "Regression assertion for tag [DIST-005] passes (compiled dist @dyffr/codec + @dyffr/viewsig handle closed knownPaths without UNKNOWN_FIELDS_DIGEST)"
+          ]
+        },
+        {
+          "id": "DIST-006",
+          "area": "dist-qa-regression",
+          "title": "compiled dist @dyffr/sdk maps driver CAS throw, volatile rotation, and priority guard",
+          "type": "integration",
+          "target": "@dyffr/sdk tests/dist-qa.test.ts",
+          "preconditions": ["Workspace installed and test runner available"],
+          "steps": ["Run: bun test packages/sdk/tests/dist-qa.test.ts -t \"DIST-006\""],
+          "expected": [
+            "Regression assertion for tag [DIST-006] passes (compiled dist @dyffr/sdk maps driver CAS throw, volatile rotation, and priority guard)"
+          ]
+        },
+        {
+          "id": "DIST-007",
+          "area": "dist-qa-regression",
+          "title": "compiled dist @dyffr/sdk maps driver CAS throw, volatile rotation, and priority guard",
+          "type": "integration",
+          "target": "@dyffr/sdk tests/dist-qa.test.ts",
+          "preconditions": ["Workspace installed and test runner available"],
+          "steps": ["Run: bun test packages/sdk/tests/dist-qa.test.ts -t \"DIST-007\""],
+          "expected": [
+            "Regression assertion for tag [DIST-007] passes (compiled dist @dyffr/sdk maps driver CAS throw, volatile rotation, and priority guard)"
+          ]
+        },
+        {
+          "id": "DIST-008",
+          "area": "dist-qa-regression",
+          "title": "compiled dist @dyffr/sdk maps driver CAS throw, volatile rotation, and priority guard",
+          "type": "integration",
+          "target": "@dyffr/sdk tests/dist-qa.test.ts",
+          "preconditions": ["Workspace installed and test runner available"],
+          "steps": ["Run: bun test packages/sdk/tests/dist-qa.test.ts -t \"DIST-008\""],
+          "expected": [
+            "Regression assertion for tag [DIST-008] passes (compiled dist @dyffr/sdk maps driver CAS throw, volatile rotation, and priority guard)"
+          ]
+        },
+        {
+          "id": "DIST-009",
+          "area": "dist-qa-regression",
+          "title": "Node-supported dist bundles import cleanly and dist .d.ts relative imports end in .js",
+          "type": "integration",
+          "target": "@dyffr/sdk tests/dist-qa.test.ts",
+          "preconditions": ["Workspace installed and test runner available"],
+          "steps": ["Run: bun test packages/sdk/tests/dist-qa.test.ts -t \"DIST-009\""],
+          "expected": [
+            "Regression assertion for tag [DIST-009] passes (Node-supported dist bundles import cleanly and dist .d.ts relative imports end in .js)"
+          ]
+        },
+        {
+          "id": "DIST-010",
+          "area": "dist-qa-regression",
+          "title": "Node-supported dist bundles import cleanly and dist .d.ts relative imports end in .js",
+          "type": "integration",
+          "target": "@dyffr/sdk tests/dist-qa.test.ts",
+          "preconditions": ["Workspace installed and test runner available"],
+          "steps": ["Run: bun test packages/sdk/tests/dist-qa.test.ts -t \"DIST-010\""],
+          "expected": [
+            "Regression assertion for tag [DIST-010] passes (Node-supported dist bundles import cleanly and dist .d.ts relative imports end in .js)"
+          ]
         }
       ]
     },
@@ -1139,6 +1403,30 @@
             "Concurrent CLI race: strictly 1 process exits 0; the loser exits 4 (CAS_CONFLICT) with zero fabricated success frame",
             "Cross-surface race: stale pre-CLI HTTP token is rejected with _meta.outcome='CONFLICT'; CLI commit is never clobbered"
           ]
+        },
+        {
+          "id": "WAL-006",
+          "area": "wal-qa-regression",
+          "title": "dropped response after commit yields AMBIGUOUS_COMMIT with no token and reconciles on retry",
+          "type": "unit",
+          "target": "@dyffr/sdk tests/e2e-shop-walkthrough.test.ts",
+          "preconditions": ["Workspace installed and test runner available"],
+          "steps": ["Run: bun test packages/sdk/tests/e2e-shop-walkthrough.test.ts -t \"WAL-006\""],
+          "expected": [
+            "Regression assertion for tag [WAL-006] passes (dropped response after commit yields AMBIGUOUS_COMMIT with no token and reconciles on retry)"
+          ]
+        },
+        {
+          "id": "WAL-007",
+          "area": "wal-qa-regression",
+          "title": "driver-thrown CAS_CONFLICT maps to ABORTED intent and retryable exit-4 CONFLICT instead of AMBIGUOUS_COMMIT",
+          "type": "unit",
+          "target": "@dyffr/sdk tests/mutate-execute.test.ts",
+          "preconditions": ["Workspace installed and test runner available"],
+          "steps": ["Run: bun test packages/sdk/tests/mutate-execute.test.ts -t \"WAL-007\""],
+          "expected": [
+            "Regression assertion for tag [WAL-007] passes (driver-thrown CAS_CONFLICT maps to ABORTED intent and retryable exit-4 CONFLICT instead of AMBIGUOUS_COMMIT)"
+          ]
         }
       ]
     },
@@ -1210,6 +1498,54 @@
             "Gate observes etaMin <= 15 (satisfied), THEN pre-commit OCC check detects CAS v3 != v4",
             "Mutation does NOT execute; returns CONFLICT (Exit 4) with divergence frame"
           ]
+        },
+        {
+          "id": "GATE-005",
+          "area": "gate-qa-regression",
+          "title": "distinct scopes with colliding sanitized characters do not share flock waiter slots",
+          "type": "unit",
+          "target": "@dyffr/sdk/node_modules/@dyffr/gate tests/gate.test.ts",
+          "preconditions": ["Workspace installed and test runner available"],
+          "steps": ["Run: bun test packages/sdk/node_modules/@dyffr/gate/tests/gate.test.ts -t \"GATE-005\""],
+          "expected": [
+            "Regression assertion for tag [GATE-005] passes (distinct scopes with colliding sanitized characters do not share flock waiter slots)"
+          ]
+        },
+        {
+          "id": "GATE-006",
+          "area": "gate-qa-regression",
+          "title": "GATE_TIMEOUT frame emits anchored canonical StateDigest usable for subsequent delta --since",
+          "type": "unit",
+          "target": "@dyffr/sdk tests/gate-intent.test.ts",
+          "preconditions": ["Workspace installed and test runner available"],
+          "steps": ["Run: bun test packages/sdk/tests/gate-intent.test.ts -t \"GATE-006\""],
+          "expected": [
+            "Regression assertion for tag [GATE-006] passes (GATE_TIMEOUT frame emits anchored canonical StateDigest usable for subsequent delta --since)"
+          ]
+        },
+        {
+          "id": "GATE-007",
+          "area": "gate-qa-regression",
+          "title": "GATE_TIMEOUT latest-observed frame preserves ViewSig field mask without leaking masked attributes",
+          "type": "unit",
+          "target": "@dyffr/sdk tests/gate-intent.test.ts",
+          "preconditions": ["Workspace installed and test runner available"],
+          "steps": ["Run: bun test packages/sdk/tests/gate-intent.test.ts -t \"GATE-007\""],
+          "expected": [
+            "Regression assertion for tag [GATE-007] passes (GATE_TIMEOUT latest-observed frame preserves ViewSig field mask without leaking masked attributes)"
+          ]
+        },
+        {
+          "id": "GATE-008",
+          "area": "gate-qa-regression",
+          "title": "docs/dyffr.landing-copy.md Turn 5b aligns with pre-commit gate-before-intent semantics",
+          "type": "unit",
+          "target": "@dyffr/sdk tests/gate-intent.test.ts",
+          "preconditions": ["Workspace installed and test runner available"],
+          "steps": ["Run: bun test packages/sdk/tests/gate-intent.test.ts -t \"GATE-008\""],
+          "expected": [
+            "Regression assertion for tag [GATE-008] passes (docs/dyffr.landing-copy.md Turn 5b aligns with pre-commit gate-before-intent semantics)"
+          ]
         }
       ]
     },
@@ -1263,6 +1599,90 @@
             "Default rejects safely with CONFLICT (Exit 4)",
             "--allow-racy-cas permits mutation when pi_cas matches despite read-only volatile/noise drift",
             "--allow-racy-cas aborts with CONFLICT when semantic or writableVolatile drifted"
+          ]
+        },
+        {
+          "id": "SDK-004",
+          "area": "sdk-qa-regression",
+          "title": "post-commit frame with ViewSig baseline emits bounded delta without full snapshot bloat",
+          "type": "unit",
+          "target": "@dyffr/sdk tests/mutate-execute.test.ts",
+          "preconditions": ["Workspace installed and test runner available"],
+          "steps": ["Run: bun test packages/sdk/tests/mutate-execute.test.ts -t \"SDK-004\""],
+          "expected": [
+            "Regression assertion for tag [SDK-004] passes (post-commit frame with ViewSig baseline emits bounded delta without full snapshot bloat)"
+          ]
+        },
+        {
+          "id": "SDK-005",
+          "area": "sdk-qa-regression",
+          "title": "plan mode emits intended transition lines without requiring an undocumented plan hook",
+          "type": "unit",
+          "target": "@dyffr/sdk tests/mutate-pipeline.test.ts",
+          "preconditions": ["Workspace installed and test runner available"],
+          "steps": ["Run: bun test packages/sdk/tests/mutate-pipeline.test.ts -t \"SDK-005\""],
+          "expected": [
+            "Regression assertion for tag [SDK-005] passes (plan mode emits intended transition lines without requiring an undocumented plan hook)"
+          ]
+        },
+        {
+          "id": "SDK-006",
+          "area": "sdk-qa-regression",
+          "title": "app.invoke maps non-array sync.fields to structured ERROR instead of throwing uncaught CodecError",
+          "type": "unit",
+          "target": "@dyffr/sdk tests/query-pipeline.test.ts",
+          "preconditions": ["Workspace installed and test runner available"],
+          "steps": ["Run: bun test packages/sdk/tests/query-pipeline.test.ts -t \"SDK-006\""],
+          "expected": [
+            "Regression assertion for tag [SDK-006] passes (app.invoke maps non-array sync.fields to structured ERROR instead of throwing uncaught CodecError)"
+          ]
+        },
+        {
+          "id": "SDK-007",
+          "area": "sdk-qa-regression",
+          "title": "accepts spec-conformant @standard-schema/v1 filters without optional jsonSchema property",
+          "type": "unit",
+          "target": "@dyffr/sdk tests/sdk-factory.test.ts",
+          "preconditions": ["Workspace installed and test runner available"],
+          "steps": ["Run: bun test packages/sdk/tests/sdk-factory.test.ts -t \"SDK-007\""],
+          "expected": [
+            "Regression assertion for tag [SDK-007] passes (accepts spec-conformant @standard-schema/v1 filters without optional jsonSchema property)"
+          ]
+        },
+        {
+          "id": "SDK-008",
+          "area": "sdk-qa-regression",
+          "title": "volatile field in sync.fields bypasses unchanged shortcut and emits live values on CAS-unchanged widening",
+          "type": "unit",
+          "target": "@dyffr/sdk tests/engine-hooks.test.ts",
+          "preconditions": ["Workspace installed and test runner available"],
+          "steps": ["Run: bun test packages/sdk/tests/engine-hooks.test.ts -t \"SDK-008\""],
+          "expected": [
+            "Regression assertion for tag [SDK-008] passes (volatile field in sync.fields bypasses unchanged shortcut and emits live values on CAS-unchanged widening)"
+          ]
+        },
+        {
+          "id": "SDK-009",
+          "area": "sdk-qa-regression",
+          "title": "windowed --since omits ifNoneMatchCas and detects upstream state change even when CAS matches",
+          "type": "unit",
+          "target": "@dyffr/sdk tests/engine-hooks.test.ts",
+          "preconditions": ["Workspace installed and test runner available"],
+          "steps": ["Run: bun test packages/sdk/tests/engine-hooks.test.ts -t \"SDK-009\""],
+          "expected": [
+            "Regression assertion for tag [SDK-009] passes (windowed --since omits ifNoneMatchCas and detects upstream state change even when CAS matches)"
+          ]
+        },
+        {
+          "id": "SDK-010",
+          "area": "sdk-qa-regression",
+          "title": "open-schema d<Fields4> windowed slice emits =:<NewCAS> without false displacement after priority shift",
+          "type": "unit",
+          "target": "@dyffr/sdk tests/engine-hooks.test.ts",
+          "preconditions": ["Workspace installed and test runner available"],
+          "steps": ["Run: bun test packages/sdk/tests/engine-hooks.test.ts -t \"SDK-010\""],
+          "expected": [
+            "Regression assertion for tag [SDK-010] passes (open-schema d<Fields4> windowed slice emits =:<NewCAS> without false displacement after priority shift)"
           ]
         }
       ]
@@ -1339,6 +1759,28 @@
             "Unopened --progress-fd 99 exits 1 with empty stdout and valid single-object structured JSON error on stderr (no EBADF crash dump or Bun paths)",
             "Non-safe-integer budgets (> Number.MAX_SAFE_INTEGER) reject with INVALID_FLAG JSON on stderr"
           ]
+        },
+        {
+          "id": "CLI-005",
+          "area": "cli-qa-regression",
+          "title": "shop CLI masks secret fields in --format json and rejects non-positive --qty",
+          "type": "unit",
+          "target": "@dyffr/cli tests/cli.test.ts",
+          "preconditions": ["Workspace installed and test runner available"],
+          "steps": ["Run: bun test packages/cli/tests/cli.test.ts -t \"CLI-005\""],
+          "expected": [
+            "Regression assertion for tag [CLI-005] passes (shop CLI masks secret fields in --format json and rejects non-positive --qty)"
+          ]
+        },
+        {
+          "id": "CLI-006",
+          "area": "cli-qa-regression",
+          "title": "serveCli with isTty true emits ANSI escapes in human table output",
+          "type": "unit",
+          "target": "@dyffr/cli tests/cli.test.ts",
+          "preconditions": ["Workspace installed and test runner available"],
+          "steps": ["Run: bun test packages/cli/tests/cli.test.ts -t \"CLI-006\""],
+          "expected": ["Regression assertion for tag [CLI-006] passes (serveCli with isTty true emits ANSI escapes in human table output)"]
         }
       ]
     },
@@ -1465,6 +1907,78 @@
             "Pod A immediately observes ord-004 status='shipped' and Pod B's advanced CAS",
             "Stale mutation on Pod A returns _meta.outcome='CONFLICT' with accurate forward divergence diff (never rewinds Pod B writes)"
           ]
+        },
+        {
+          "id": "MCP-008",
+          "area": "mcp-qa-regression",
+          "title": "rejects non-boolean _sync.plan and numeric _sync.timeout per advertised schema",
+          "type": "unit",
+          "target": "@dyffr/mcp tests/mapper.test.ts",
+          "preconditions": ["Workspace installed and test runner available"],
+          "steps": ["Run: bun test packages/mcp/tests/mapper.test.ts -t \"MCP-008\""],
+          "expected": [
+            "Regression assertion for tag [MCP-008] passes (rejects non-boolean _sync.plan and numeric _sync.timeout per advertised schema)"
+          ]
+        },
+        {
+          "id": "MCP-009",
+          "area": "mcp-qa-regression",
+          "title": "stdio enforces diagnostics, id types, >53-bit ids, and __proto__ keys",
+          "type": "unit",
+          "target": "@dyffr/mcp tests/stdio.test.ts",
+          "preconditions": ["Workspace installed and test runner available"],
+          "steps": ["Run: bun test packages/mcp/tests/stdio.test.ts -t \"MCP-009\""],
+          "expected": [
+            "Regression assertion for tag [MCP-009] passes (stdio enforces diagnostics, id types, >53-bit ids, and __proto__ keys)"
+          ]
+        },
+        {
+          "id": "MCP-010",
+          "area": "mcp-qa-regression",
+          "title": "stdio enforces diagnostics, id types, >53-bit ids, and __proto__ keys",
+          "type": "unit",
+          "target": "@dyffr/mcp tests/stdio.test.ts",
+          "preconditions": ["Workspace installed and test runner available"],
+          "steps": ["Run: bun test packages/mcp/tests/stdio.test.ts -t \"MCP-010\""],
+          "expected": [
+            "Regression assertion for tag [MCP-010] passes (stdio enforces diagnostics, id types, >53-bit ids, and __proto__ keys)"
+          ]
+        },
+        {
+          "id": "MCP-011",
+          "area": "mcp-qa-regression",
+          "title": "stdio enforces diagnostics, id types, >53-bit ids, and __proto__ keys",
+          "type": "unit",
+          "target": "@dyffr/mcp tests/stdio.test.ts",
+          "preconditions": ["Workspace installed and test runner available"],
+          "steps": ["Run: bun test packages/mcp/tests/stdio.test.ts -t \"MCP-011\""],
+          "expected": [
+            "Regression assertion for tag [MCP-011] passes (stdio enforces diagnostics, id types, >53-bit ids, and __proto__ keys)"
+          ]
+        },
+        {
+          "id": "MCP-012",
+          "area": "mcp-qa-regression",
+          "title": "stdio enforces diagnostics, id types, >53-bit ids, and __proto__ keys",
+          "type": "unit",
+          "target": "@dyffr/mcp tests/stdio.test.ts",
+          "preconditions": ["Workspace installed and test runner available"],
+          "steps": ["Run: bun test packages/mcp/tests/stdio.test.ts -t \"MCP-012\""],
+          "expected": [
+            "Regression assertion for tag [MCP-012] passes (stdio enforces diagnostics, id types, >53-bit ids, and __proto__ keys)"
+          ]
+        },
+        {
+          "id": "MCP-013",
+          "area": "mcp-qa-regression",
+          "title": "pre-flight ViewSig guard CONFLICT over MCP does not return a raw JSON error payload in content",
+          "type": "unit",
+          "target": "@dyffr/mcp tests/mcp.e2e.test.ts",
+          "preconditions": ["Workspace installed and test runner available"],
+          "steps": ["Run: bun test packages/mcp/tests/mcp.e2e.test.ts -t \"MCP-013\""],
+          "expected": [
+            "Regression assertion for tag [MCP-013] passes (pre-flight ViewSig guard CONFLICT over MCP does not return a raw JSON error payload in content)"
+          ]
         }
       ]
     },
@@ -1490,6 +2004,102 @@
           ],
           "expected": [
             "Every wire token, delta op, boundary count, JSON envelope, exit code, and MCP notification matches Specification & Demo Turns 1-7"
+          ]
+        },
+        {
+          "id": "E2E-SHOP-002",
+          "area": "E2E-SHOP-002",
+          "title": "CAS_CONFLICT divergence frame honors ViewSig window cut without leaking out-of-cut entities",
+          "type": "e2e",
+          "target": "@dyffr/sdk tests/e2e-shop-walkthrough.test.ts",
+          "preconditions": ["Workspace installed and test runner available"],
+          "steps": ["Run: bun test packages/sdk/tests/e2e-shop-walkthrough.test.ts -t \"E2E-SHOP-002\""],
+          "expected": [
+            "Regression assertion for tag [E2E-SHOP-002] passes (CAS_CONFLICT divergence frame honors ViewSig window cut without leaking out-of-cut entities)"
+          ]
+        },
+        {
+          "id": "E2E-SHOP-003",
+          "area": "E2E-SHOP-003",
+          "title": "trailer-less CAS_CONFLICT with >=2 upstream changes emits exact ~ divergence instead of snapshot",
+          "type": "e2e",
+          "target": "@dyffr/sdk tests/e2e-shop-walkthrough.test.ts",
+          "preconditions": ["Workspace installed and test runner available"],
+          "steps": ["Run: bun test packages/sdk/tests/e2e-shop-walkthrough.test.ts -t \"E2E-SHOP-003\""],
+          "expected": [
+            "Regression assertion for tag [E2E-SHOP-003] passes (trailer-less CAS_CONFLICT with >=2 upstream changes emits exact ~ divergence instead of snapshot)"
+          ]
+        },
+        {
+          "id": "E2E-SHOP-004",
+          "area": "E2E-SHOP-004",
+          "title": "shop rejects empty addSku and non-positive qty and masks secrets in --format json",
+          "type": "e2e",
+          "target": "@dyffr/sdk tests/e2e-shop-walkthrough.test.ts",
+          "preconditions": ["Workspace installed and test runner available"],
+          "steps": ["Run: bun test packages/sdk/tests/e2e-shop-walkthrough.test.ts -t \"E2E-SHOP-004\""],
+          "expected": [
+            "Regression assertion for tag [E2E-SHOP-004] passes (shop rejects empty addSku and non-positive qty and masks secrets in --format json)"
+          ]
+        },
+        {
+          "id": "E2E-SHOP-005",
+          "area": "E2E-SHOP-005",
+          "title": "pure field widening on shop emits ~ +/tier delta ops instead of full snapshot",
+          "type": "e2e",
+          "target": "@dyffr/sdk tests/e2e-shop-walkthrough.test.ts",
+          "preconditions": ["Workspace installed and test runner available"],
+          "steps": ["Run: bun test packages/sdk/tests/e2e-shop-walkthrough.test.ts -t \"E2E-SHOP-005\""],
+          "expected": [
+            "Regression assertion for tag [E2E-SHOP-005] passes (pure field widening on shop emits ~ +/tier delta ops instead of full snapshot)"
+          ]
+        },
+        {
+          "id": "E2E-SHOP-006",
+          "area": "E2E-SHOP-006",
+          "title": "windowed --since poll detects direct upstream orders.json edits without CAS bump",
+          "type": "e2e",
+          "target": "@dyffr/sdk tests/e2e-shop-walkthrough.test.ts",
+          "preconditions": ["Workspace installed and test runner available"],
+          "steps": ["Run: bun test packages/sdk/tests/e2e-shop-walkthrough.test.ts -t \"E2E-SHOP-006\""],
+          "expected": [
+            "Regression assertion for tag [E2E-SHOP-006] passes (windowed --since poll detects direct upstream orders.json edits without CAS bump)"
+          ]
+        },
+        {
+          "id": "E2E-SHOP-007",
+          "area": "E2E-SHOP-007",
+          "title": "deleting in-window vip reveals entrant inside prior cutKey and rejects unrevealed blind-spot writes",
+          "type": "e2e",
+          "target": "@dyffr/sdk tests/e2e-shop-walkthrough.test.ts",
+          "preconditions": ["Workspace installed and test runner available"],
+          "steps": ["Run: bun test packages/sdk/tests/e2e-shop-walkthrough.test.ts -t \"E2E-SHOP-007\""],
+          "expected": [
+            "Regression assertion for tag [E2E-SHOP-007] passes (deleting in-window vip reveals entrant inside prior cutKey and rejects unrevealed blind-spot writes)"
+          ]
+        },
+        {
+          "id": "E2E-SHOP-008",
+          "area": "E2E-SHOP-008",
+          "title": "shop GATE_TIMEOUT frame respects field mask and emits anchored StateDigest for next delta",
+          "type": "e2e",
+          "target": "@dyffr/sdk tests/e2e-shop-walkthrough.test.ts",
+          "preconditions": ["Workspace installed and test runner available"],
+          "steps": ["Run: bun test packages/sdk/tests/e2e-shop-walkthrough.test.ts -t \"E2E-SHOP-008\""],
+          "expected": [
+            "Regression assertion for tag [E2E-SHOP-008] passes (shop GATE_TIMEOUT frame respects field mask and emits anchored StateDigest for next delta)"
+          ]
+        },
+        {
+          "id": "E2E-SHOP-009",
+          "area": "E2E-SHOP-009",
+          "title": "shop compact pagination cut_key with '/' replays into --after without page overlap",
+          "type": "e2e",
+          "target": "@dyffr/sdk tests/e2e-shop-walkthrough.test.ts",
+          "preconditions": ["Workspace installed and test runner available"],
+          "steps": ["Run: bun test packages/sdk/tests/e2e-shop-walkthrough.test.ts -t \"E2E-SHOP-009\""],
+          "expected": [
+            "Regression assertion for tag [E2E-SHOP-009] passes (shop compact pagination cut_key with '/' replays into --after without page overlap)"
           ]
         },
         {

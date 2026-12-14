@@ -11,10 +11,12 @@ import {
   type StandardSchemaResult,
   type StoreBundle,
   type TransportInvocationInput,
+  ViewSigError,
   encodeBase64Url,
   encodeUtf8,
 } from "@dyffr/contracts";
 import { createMemoryStore } from "@dyffr/store";
+import { parseToken } from "@dyffr/viewsig";
 import { executeCommittedMutate } from "../src/mutate-execute.core";
 import type { DriverFetchResult, MutateExecuteEnv, MutateHandlerDef, PipelineContext, RegisteredQueryAccessor } from "../src/sdk.types";
 
@@ -265,5 +267,68 @@ describe("sdk WAL-backed mutate execution", () => {
     expect(res.frame?.text ?? "").toBe("?! op-wal-3");
     expect(res.error?.hint ?? "").toBe("reconcile or cold read");
     expect(res.error?.retryable).toBe(false);
+  });
+
+  test("[WAL-007] driver-thrown CAS_CONFLICT maps to ABORTED intent and retryable exit-4 CONFLICT instead of AMBIGUOUS_COMMIT", async () => {
+    const throwCases = [
+      [
+        "op-drv-cas-vsig",
+        () => {
+          throw new ViewSigError("CAS_CONFLICT", "cas mismatch", { details: { expected: "v1", actual: "v2" } });
+        },
+      ],
+      [
+        "op-drv-cas-err",
+        () => {
+          const err = new Error("cas") as Error & { code: string; actual: string };
+          err.code = "CAS_CONFLICT";
+          err.actual = "v2";
+          throw err;
+        },
+      ],
+    ] as const;
+    for (const [opId, runFn] of throwCases) {
+      const f = makeEnv(runFn, { caps: walCaps, sync: { opId } });
+      const res = await executeCommittedMutate(f.env);
+      expect(res.outcome).toBe("CONFLICT");
+      expect(res.exitCode).toBe(4);
+      expect(res.error?.code).toBe("CAS_CONFLICT");
+      expect(res.error?.retryable).toBe(true);
+      const rec = await f.store.intents?.getIntent(PROTOCOL_VERSION, "gscope", opId);
+      expect(rec?.status).toBe("ABORTED");
+    }
+  });
+
+  test("[SDK-004] post-commit frame with ViewSig baseline emits bounded delta without full snapshot bloat", async () => {
+    const prevEntities = [GADGET_A, GADGET_B];
+    const s1 = gadgetCodec.hashState(PROTOCOL_VERSION, prevEntities);
+    const framedPrev = gadgetCodec.frame({
+      scope: "gscope",
+      prev: null,
+      curr: { state: s1, cas: "v1", entities: prevEntities },
+      view: { fields: ["zone"], budget: 1 },
+    });
+    const tok = parseToken(framedPrev.token ?? "");
+    const nextA = { ...GADGET_A, zone: "south", rev: "r2" };
+    const f = makeEnv(async () => commit("v2", [nextA, GADGET_B]), { sync: { ifState: framedPrev.token ?? "" } });
+    const prevEntry = { protocolVer: PROTOCOL_VERSION, scope: "gscope", stateDigest: s1, cas: "v1", entities: prevEntities };
+    await f.store.baselines.putBaseline(prevEntry);
+    await f.store.baselines.putScopeMeta(PROTOCOL_VERSION, "gscope", {
+      scope: "gscope",
+      command: "putGadget",
+      canonical_filters: {},
+      authz_identity: "auth-g",
+      schema_hash: gadgetCodec.schemaHash,
+      known_fields: tok.viewSig?.fieldsTag?.startsWith("d") ? { [tok.viewSig.fieldsTag.slice(1)]: ["zone"] } : {},
+    });
+    const res = await executeCommittedMutate({
+      ...f.env,
+      ifTok: tok,
+      prevEntry,
+    });
+    expect(res.outcome).toBe("OK");
+    expect(res.frame?.kind).toBe("delta");
+    expect(res.frame?.text ?? "").toContain("~ g-1 /zone:");
+    expect(res.frame?.text ?? "").not.toContain("+ g-2");
   });
 });

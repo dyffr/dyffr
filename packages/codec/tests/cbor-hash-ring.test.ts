@@ -218,4 +218,36 @@ describe("CODEC-CBOR-AND-HASHING", () => {
     ring.put(PROTOCOL_VERSION, scope, state, [{ id: "ord-1" }]);
     expect(ring.get(PROTOCOL_VERSION, scope, state)).toStrictEqual([{ id: "ord-1" }]);
   });
+
+  it("[CODEC-018] sorts entity keys by UTF-8 NFC byte order and rejects NFC-equivalent duplicate entity keys", async () => {
+    const policy = bindEntityPolicy("order", { key: "id", volatile: ["etaMin"], noise: ["reqId"], secret: ["cardToken"] }, [
+      "id",
+      "status",
+      "etaMin",
+      "reqId",
+      "cardToken",
+    ]);
+    const codec = createCodec(policy, { crypto: makeTestCrypto(), protocolVer: PROTOCOL_VERSION });
+    const scope = "nfcScope00000000000001";
+    const nfc1: EntityRecord = { id: "caf\u00E9-1", status: "nfc-one", etaMin: 5, reqId: "r1", cardToken: "c1" };
+    const nfd2: EntityRecord = { id: "cafe\u0301-2", status: "nfd-two", etaMin: 5, reqId: "r2", cardToken: "c2" };
+    const sliced = codec.slice({ entities: [nfd2, nfc1], viewSig: null });
+    expect(sliced.map((e) => e["id"])).toStrictEqual(["caf\u00E9-1", "cafe\u0301-2"]);
+
+    const dupEntities: readonly EntityRecord[] = [
+      { id: "caf\u00E9", status: "nfc-entity", etaMin: 5, reqId: "r1", cardToken: "c1" },
+      { id: "cafe\u0301", status: "nfd-entity", etaMin: 5, reqId: "r2", cardToken: "c2" },
+    ];
+    await assertDomainErrorCode(() => {
+      codec.hashState(PROTOCOL_VERSION, dupEntities);
+    }, "INVALID_CBOR");
+    await assertDomainErrorCode(() => {
+      codec.frame({
+        scope,
+        prev: null,
+        curr: { state: "AAAAAAAAAAAAAAAAAAAAAA", cas: "v1", entities: dupEntities },
+        view: { fields: ["status"] },
+      });
+    }, "INVALID_CBOR");
+  });
 });

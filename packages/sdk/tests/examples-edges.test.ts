@@ -102,15 +102,15 @@ describe("stateful-sqlite example edges", () => {
       traceId: "sq-s3",
     });
     const fieldsTok = fields.frame?.token ?? "";
-    expect(fieldsTok).toContain("~");
+    expect(fieldsTok).toContain("~f");
     const viaFields = await app.invoke({
       command: "completeTask",
       args: { id: "task-2" },
       sync: { ifState: fieldsTok, format: "compact" },
       traceId: "sq-s4",
     });
-    expect(viaFields.exitCode).toBe(4);
-    expect(viaFields.error?.code).toBe("UNKNOWN_FIELDS_DIGEST");
+    expect(viaFields.exitCode).toBe(0);
+    expect(viaFields.error?.code).not.toBe("UNKNOWN_FIELDS_DIGEST");
   });
 
   test("sqliteInvoke covers the direct entrypoint including unknown commands", async () => {

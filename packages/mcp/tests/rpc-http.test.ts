@@ -301,4 +301,96 @@ describe("@dyffr/mcp rpc core and http transport", () => {
       await handle.stop();
     }
   });
+
+  test("[MCP-009] emits notifications/message diagnostics in-band over RPC notify callback and HTTP SSE", async () => {
+    const notified: object[] = [];
+    const failing = fakeApp(async () => {
+      throw new DyffrDomainError("ToolError", "INVALID_ARGS", "bad input", { retryable: false });
+    });
+    await executeToolCallRpcCore(failing, { name: "echo", args: {}, progressToken: undefined }, deps, undefined, undefined, (payload) => {
+      notified.push(payload);
+    });
+    expect(notified.some((p) => (p as { method?: string }).method === "notifications/message")).toBe(true);
+
+    const handle = await serveMcpHttp(failing, { port: 0 });
+    try {
+      const res = await fetch(handle.url, {
+        method: "POST",
+        headers: { "content-type": "application/json", accept: "text/event-stream" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 11, method: "tools/call", params: { name: "echo", arguments: {} } }),
+      });
+      const sse = await res.text();
+      expect(sse).toContain("notifications/message");
+    } finally {
+      await handle.stop();
+    }
+  });
+
+  test("[MCP-010] rejects non-primitive JSON-RPC id and primitive params with -32600 Invalid Request", async () => {
+    let invoked = 0;
+    const handle = await serveMcpHttp(
+      fakeApp(async () => {
+        invoked += 1;
+        return okResult;
+      }),
+      { port: 0 },
+    );
+    try {
+      for (const payload of [
+        '{"jsonrpc":"2.0","id":{"x":1},"method":"tools/list"}',
+        '{"jsonrpc":"2.0","id":[1],"method":"tools/list"}',
+        '{"jsonrpc":"2.0","id":true,"method":"tools/list"}',
+        '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":"x"}',
+      ] as const) {
+        const res = await postRaw(handle.url, payload);
+        expect(res.wire.error?.code).toBe(-32600);
+        expect(res.wire.result).toBe(undefined);
+      }
+      expect(invoked).toBe(0);
+    } finally {
+      await handle.stop();
+    }
+  });
+
+  test("[MCP-011] echoes >53-bit integer JSON-RPC ids without IEEE-754 precision loss", async () => {
+    const handle = await serveMcpHttp(
+      fakeApp(async () => okResult),
+      { port: 0 },
+    );
+    try {
+      const bigId = "123456789012345678901234567890";
+      const res = await fetch(handle.url, {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: `{"jsonrpc":"2.0","id":${bigId},"method":"tools/list"}`,
+      });
+      const raw = await res.text();
+      expect(raw).toContain(`"id":${bigId}`);
+      expect(raw).not.toContain("e+");
+    } finally {
+      await handle.stop();
+    }
+  });
+
+  test("[MCP-012] handles valid JSON containing __proto__ or constructor keys without -32700 or id:null", async () => {
+    const handle = await serveMcpHttp(
+      fakeApp(async () => okResult),
+      { port: 0 },
+    );
+    try {
+      const protoBody =
+        '{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"echo","arguments":{"_sync":{"__proto__":{"polluted":true}}}}}';
+      const r1 = await postRaw(handle.url, protoBody);
+      expect(r1.wire.id).toBe(9);
+      expect(r1.wire.error?.code).not.toBe(-32700);
+
+      const ctorBody =
+        '{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"echo","arguments":{"_sync":{"constructor":{"x":1}}}}}';
+      const r2 = await postRaw(handle.url, ctorBody);
+      expect(r2.wire.id).toBe(10);
+      expect(r2.wire.error?.code).not.toBe(-32700);
+    } finally {
+      await handle.stop();
+    }
+  });
 });

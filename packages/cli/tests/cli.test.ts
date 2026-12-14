@@ -192,6 +192,7 @@ describe("CLI-TRANSPORT-AND-TTY", () => {
       expect(ptyRes.stdout).toContain("ord-001");
       expect(ptyRes.stdout).toContain("\r\n");
       expect(ptyRes.stdout).not.toContain("ord-001 status=open");
+      expect(ptyRes.stdout).toContain("\u001b[");
     });
   });
 
@@ -277,6 +278,16 @@ describe("CLI-TRANSPORT-AND-TTY", () => {
         expect(bad.exitCode).toBe(1);
         expect(bad.stdout.trim()).toBe("");
         assertErrorPayload(bad.stderr, "INVALID_FLAG");
+      }
+
+      for (const hugeFd of ["2147483647", "999999999999"] as const) {
+        const huge = await spawnCliWithOptions(
+          ["bun", "run", runnerPath, "fail", "--mode", "RESOLVED", "--until", "etaMin <= 15", "--progress-fd", hugeFd],
+          { timeoutMs: 3000 },
+        );
+        expect(huge.exitCode).toBe(1);
+        expect(huge.stdout.trim()).toBe("");
+        assertErrorPayload(huge.stderr, "INVALID_FLAG");
       }
     });
   });

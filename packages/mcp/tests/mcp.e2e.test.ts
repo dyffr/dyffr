@@ -1,7 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
+import { type EntityRecord, type JsonObject, PROTOCOL_VERSION, type StoreBundle } from "@dyffr/contracts";
 import { createShopApp } from "../../../examples/shop/src/shop.wire";
 import { assertOracleParity, withEnv, withTempDir } from "../../../scripts/test-invariants";
+import { bindEntityPolicy } from "../../codec/src/index";
+import { dyffr } from "../../sdk/src/index";
+import { createMemoryStore } from "../../store/src/index";
 import { createMcpClientProxy, serveMcp } from "../src/index";
 
 type McpCallResult = Awaited<ReturnType<ReturnType<typeof createMcpClientProxy>["call"]>>;
@@ -163,6 +167,89 @@ describe("@dyffr/mcp", () => {
           await handleB.stop();
         }
       });
+    });
+  });
+
+  test("[MCP-005] serveMcp HTTP returns JSON-RPC ERROR (never HTTP 500 HTML) when driver fetch or store adapter throws", async () => {
+    const Policy = bindEntityPolicy<EntityRecord>("Item", { key: "id" }, ["id", "status"]);
+    const emptyFilters = { type: "object" as const, properties: {}, decode: (v: JsonObject) => ({ value: v }) };
+    const badStore: StoreBundle = {
+      ...createMemoryStore(),
+      baselines: {
+        getBaseline: async () => {
+          throw new Error("redis down");
+        },
+        putBaseline: async () => {
+          throw new Error("s3 down");
+        },
+        getScopeMeta: async () => {
+          throw new Error("redis down");
+        },
+        putScopeMeta: async () => {
+          throw new Error("s3 down");
+        },
+      },
+    };
+    const fetchThrowApp = dyffr
+      .app({ name: "err-http-fetch", version: PROTOCOL_VERSION, store: createMemoryStore() })
+      .authz(async () => ({ principal: "p", scope: "s" }))
+      .entity(Policy)
+      .query("items", {
+        filters: emptyFilters,
+        fetch: async () => {
+          throw new Error("backend list failed: 503");
+        },
+      });
+    const storeThrowApp = dyffr
+      .app({ name: "err-http-store", version: PROTOCOL_VERSION, store: badStore })
+      .authz(async () => ({ principal: "p", scope: "s" }))
+      .entity(Policy)
+      .query("items", {
+        filters: emptyFilters,
+        fetch: async () => ({ entities: [{ id: "i-1", status: "open" }], cas: "v1" }),
+      });
+
+    for (const app of [fetchThrowApp, storeThrowApp] as const) {
+      const handle = await serveMcp(app, { transport: "http", port: 0 });
+      if (handle === undefined) throw new TypeError("failed to start MCP HTTP handle");
+      try {
+        const res = await fetch(handle.url, {
+          method: "POST",
+          headers: { "content-type": "application/json", accept: "application/json" },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "items", arguments: {} } }),
+        });
+        expect(res.status).toBe(200);
+        expect(res.headers.get("content-type")).toContain("application/json");
+        const wire = (await res.json()) as { result?: McpCallResult };
+        expect(wire.result?.isError).toBe(true);
+        expect(wire.result?._meta?.outcome).toBe("ERROR");
+      } finally {
+        await handle.stop();
+      }
+    }
+  });
+
+  test("[MCP-013] pre-flight ViewSig guard CONFLICT over MCP does not return a raw JSON error payload in content", async () => {
+    await withTempDir(async (dir) => {
+      const handle = await serveMcp(createShopApp({ cacheDir: join(dir, "cache"), stateDir: join(dir, "state") }), {
+        transport: "http",
+        port: 0,
+      });
+      if (handle === undefined) throw new TypeError("failed to start MCP HTTP handle");
+      try {
+        const read = await callMcpTool(handle.url, "orders", { _sync: { budget: 100 } });
+        const tok = (read.content[0]?.text.split("\n")[0] ?? "").slice(1);
+        const hidden = await callMcpTool(handle.url, "updateOrder", {
+          id: "ord-003",
+          status: "packed",
+          _sync: { if_state: tok, op_id: "op-guard-e2e" },
+        });
+        expect(hidden.isError).toBe(true);
+        expect(hidden._meta?.outcome).toBe("CONFLICT");
+        expect((hidden.content[0]?.text ?? "").trimStart().startsWith("{")).toBe(false);
+      } finally {
+        await handle.stop();
+      }
     });
   });
 });

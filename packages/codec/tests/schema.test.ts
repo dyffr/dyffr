@@ -6,10 +6,12 @@ import {
   type JsonObject,
   type JsonSchemaObject,
   type StandardSchemaLike,
+  ViewSigError,
   encodeBase64Url,
   encodeUtf8,
   isJsonObject,
 } from "@dyffr/contracts";
+import { assertVisible, parseToken } from "@dyffr/viewsig";
 import { assertDomainErrorCode, assertIdempotent, assertNoSecretLeak } from "../../../scripts/test-invariants";
 import {
   bindEntityPolicy,
@@ -129,6 +131,7 @@ describe("CODEC-SCHEMA-AND-PROJECTIONS", () => {
     expect(renderObj["note"]).toBe("door");
     expect(renderObj["reqId"]).toBe("req-abc");
     expect(renderObj["cardToken"]).not.toBe("tok_secret_123");
+    expect(String(renderObj["cardToken"]).startsWith("hmac:")).toBe(false);
     assertNoSecretLeak(renderObj, "tok_secret_123");
   });
 
@@ -228,5 +231,65 @@ describe("CODEC-SCHEMA-AND-PROJECTIONS", () => {
     expect(wrappedOk.issues).toBeUndefined();
     const wrappedBad = await validateWithSchema(wrapped, { status: "invalid-enum" });
     expect(wrappedBad.issues !== undefined && wrappedBad.issues.length > 0).toBe(true);
+  });
+
+  it("[CODEC-024] normalizes spec-conformant StandardSchemaLike without optional jsonSchema hook", async () => {
+    const specOnlyFilters: StandardSchemaLike<JsonObject> = {
+      "~standard": {
+        version: 1,
+        vendor: "spec-only-fixture",
+        validate: (value) => (isJsonObject(value) ? { value } : { issues: [{ message: "expected object" }] }),
+      },
+    };
+    const extracted = extractJsonSchema(specOnlyFilters);
+    expect(extracted.type).toBe("object");
+    const res = await validateWithSchema(specOnlyFilters, { status: "open" });
+    expect(res.issues).toBeUndefined();
+  });
+
+  it("[VSIG-015] bindEntityPolicy preserves config knownPaths for closed-schema pure-core assertVisible", async () => {
+    const known = ["cardToken", "customer", "etaMin", "id", "items", "reqId", "status", "tier", "updatedAt"];
+    const configWithKnownPaths = JSON.parse(
+      JSON.stringify({
+        key: "id",
+        identity: ["customer", "tier"],
+        volatile: ["etaMin", "updatedAt"],
+        secret: ["cardToken"],
+        noise: ["reqId"],
+        keyedMaps: { items: "sku" },
+        knownPaths: known,
+      }),
+    ) as Parameters<typeof bindEntityPolicy>[1];
+    const policy = bindEntityPolicy("Order", configWithKnownPaths);
+    const ir = exportPolicyIr(policy);
+    expect(ir.isClosedSchema).toBe(true);
+    expect(ir.knownPaths.length).toBeGreaterThan(0);
+
+    const crypto = createTestCrypto(encodeUtf8("0123456789abcdef0123456789abcdef"));
+    const codec = createCodec(policy, { crypto, protocolVer: 1 });
+    const e1: EntityRecord = {
+      id: "o1",
+      customer: "alice",
+      tier: "vip",
+      status: "pending",
+      etaMin: 25,
+      updatedAt: 111,
+      cardToken: "t1",
+      reqId: "r1",
+      items: { "sku-9": { qty: 1 } },
+    };
+    const snap = codec.frame({
+      scope: "scope12345678901234567",
+      prev: null,
+      curr: { state: codec.hashState(1, [e1]), cas: "v1", entities: [e1] },
+      view: { fields: ["status"] },
+    });
+    const tok = parseToken(snap.token ?? "");
+    expect(tok.viewSig?.fieldsTag?.startsWith("f")).toBe(true);
+    expect(() => assertVisible(policy, tok.viewSig, { targetKey: "o1", requiredFields: ["status"], inWindow: () => true })).not.toThrow();
+    const err = await assertDomainErrorCode(() => {
+      assertVisible(policy, tok.viewSig, { targetKey: "o1", requiredFields: ["customer"], inWindow: () => true });
+    }, "FIELD_MASKED");
+    expect(err).toBeInstanceOf(ViewSigError);
   });
 });

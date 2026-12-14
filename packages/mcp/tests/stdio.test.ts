@@ -209,4 +209,55 @@ describe("@dyffr/mcp stdio transport", () => {
       }
     });
   });
+
+  test("[MCP-009] [MCP-010] [MCP-011] [MCP-012] stdio enforces diagnostics, id types, >53-bit ids, and __proto__ keys", async () => {
+    await withTempDir(async (dir) => {
+      const storeOpts = { cacheDir: join(dir, "cache"), stateDir: join(dir, "state") };
+      const script = `
+        import { createShopApp } from "${import.meta.dir}/../../../examples/shop/src/shop.wire";
+        import { serveMcpStdio } from "${import.meta.dir}/../src/index";
+        await serveMcpStdio(createShopApp(${JSON.stringify(storeOpts)}), {});
+      `;
+      const proc = Bun.spawn(["bun", "-e", script], { stdout: "pipe", stdin: "pipe", stderr: "pipe" });
+      const reader = proc.stdout.getReader();
+      const writeRaw = (raw: string): void => {
+        void proc.stdin.write(`${raw}\n`);
+        void proc.stdin.flush();
+      };
+      const stdioLines: string[] = [];
+      const timer = setTimeout(() => proc.kill(), 8000);
+      try {
+        writeRaw('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}');
+        writeRaw('{"jsonrpc":"2.0","method":"notifications/initialized"}');
+        writeRaw('{"jsonrpc":"2.0","id":123456789012345678901234567890,"method":"tools/list"}');
+        writeRaw('{"jsonrpc":"2.0","id":{"x":1},"method":"tools/list"}');
+        writeRaw(
+          '{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"orders","arguments":{"_sync":{"__proto__":{"polluted":true}}}}}',
+        );
+        writeRaw('{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"orders","arguments":{"_sync":{"bogus_key":1}}}}');
+        writeRaw('{"jsonrpc":"2.0","id":99,"method":"ping"}');
+        while (true) {
+          const chunk = await reader.read();
+          if (chunk.done) break;
+          for (const line of new TextDecoder().decode(chunk.value).split("\n")) {
+            if (line.trim().length > 0) stdioLines.push(line);
+          }
+          if (stdioLines.some((l) => l.includes('"id":99'))) break;
+        }
+      } finally {
+        clearTimeout(timer);
+        proc.kill();
+        await proc.exited;
+      }
+
+      expect(stdioLines.some((l) => l.includes('"id":123456789012345678901234567890'))).toBe(true);
+      const badIdResp = stdioLines
+        .map((l) => JSON.parse(l) as { id?: unknown; error?: { code?: number } })
+        .find((m) => typeof m.id === "object" && m.id !== null);
+      expect(badIdResp?.error?.code).toBe(-32600);
+      const protoLine = stdioLines.find((l) => l.includes('"id":9'));
+      expect(protoLine !== undefined && !protoLine.includes("-32700")).toBe(true);
+      expect(stdioLines.some((l) => l.includes("notifications/message"))).toBe(true);
+    });
+  });
 });

@@ -131,4 +131,50 @@ describe("@dyffr/gate waiter", () => {
       for (const outcome of settled) expect(outcome.status).toBe("fulfilled");
     });
   });
+
+  test("[GATE-005] distinct scopes with colliding sanitized characters do not share flock waiter slots", async () => {
+    const policy = bindEntityPolicy("O", { key: "id", secret: ["items.*.token"] });
+    await withTempDir(async (lockDir) => {
+      const releases: Array<() => void> = [];
+      const holders = Array.from({ length: 8 }, () => {
+        let release!: () => void;
+        const held = new Promise<void>((resolveHold) => {
+          release = resolveHold;
+        });
+        releases.push(release);
+        return waitForGate(
+          {
+            scope: "orders/eu",
+            expr: "ok == true",
+            timeoutMs: 5000,
+            policy,
+            crypto: { hmac: () => "hmac:x" },
+            poll: async () => {
+              await held;
+              return { cas: "v1", entities: [{ id: "1", ok: true }] };
+            },
+          },
+          { lockDir, maxConcurrentWaiters: 8, minBackoffMs: 5 },
+        );
+      });
+
+      for (const distinctScope of ["orders_eu", "orders*eu"] as const) {
+        const res = await waitForGate(
+          {
+            scope: distinctScope,
+            expr: "ok == true",
+            timeoutMs: 200,
+            policy,
+            crypto: { hmac: () => "hmac:x" },
+            poll: async () => ({ cas: "v1", entities: [{ id: "1", ok: true }] }),
+          },
+          { lockDir, maxConcurrentWaiters: 8, minBackoffMs: 5 },
+        );
+        expect(res.satisfied).toBe(true);
+      }
+
+      for (const release of releases) release();
+      await Promise.allSettled(holders);
+    });
+  });
 });

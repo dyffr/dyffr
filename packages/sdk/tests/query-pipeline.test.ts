@@ -4,7 +4,9 @@ import {
   type BaselineEntry,
   type EntityRecord,
   type JsonObject,
+  type JsonSchemaSpec,
   PROTOCOL_VERSION,
+  type StandardSchemaResult,
   type TransportCapabilities,
   type TransportInvocationInput,
   encodeBase64Url,
@@ -13,6 +15,7 @@ import {
 import { computeAttestation } from "@dyffr/merkle";
 import { createMemoryStore } from "@dyffr/store";
 import { createFieldsRegistry, parseToken } from "@dyffr/viewsig";
+import { dyffr } from "../src/index";
 import {
   buildPrevInput,
   loadPrevEntry,
@@ -276,5 +279,73 @@ describe("sdk query snapshot decisions", () => {
     expect(meta?.command).toBe("samples");
     expect(meta?.known_fields?.["dAb2"]).toStrictEqual(["id", "region"]);
     expect(meta?.authz_identity).toBe("authz-digest");
+  });
+
+  test("[SDK-006] app.invoke maps non-array sync.fields to structured ERROR instead of throwing uncaught CodecError", async () => {
+    const Filters: JsonSchemaSpec<EntityRecord> = {
+      type: "object",
+      properties: {},
+      decode: (v: JsonObject): StandardSchemaResult<EntityRecord> => ({ value: v }),
+    };
+    const app = dyffr
+      .app({ name: "nonarray-fields", version: PROTOCOL_VERSION, store: createMemoryStore() })
+      .authz(async () => ({ principal: "p", scope: "s" }))
+      .entity(SamplePolicy)
+      .query("samples", {
+        filters: Filters,
+        fetch: async () => ({ entities: [SAMPLE_A], cas: "v1" }),
+      });
+
+    for (const badFields of ["region", null, { region: 1 }] as const) {
+      const badSync = JSON.parse(JSON.stringify({ fields: badFields })) as TransportInvocationInput["sync"];
+      const res = await app.invoke({ command: "samples", args: {}, sync: badSync, traceId: "tr-nonarray" });
+      expect(res.outcome).toBe("ERROR");
+      expect(res.exitCode).toBe(1);
+      expect(res.error?.code).toBe("INVALID_ARGS");
+    }
+  });
+
+  test("[VSIG-014] replaying compact percent-encoded cut_key as sync.after does not overlap page boundary", async () => {
+    const Filters: JsonSchemaSpec<EntityRecord> = {
+      type: "object",
+      properties: {},
+      decode: (v: JsonObject): StandardSchemaResult<EntityRecord> => ({ value: v }),
+    };
+    const entities: readonly EntityRecord[] = [
+      { id: "a", region: "eu", tag: "1" },
+      { id: "b", region: "eu", tag: "2" },
+      { id: "slash/key", region: "eu-long-padding-text-to-force-budget", tag: "3" },
+      { id: "z", region: "eu-very-long-trailing-payload-padding-so-budget-cuts-at-slash-key-1234567890", tag: "4" },
+    ];
+    const app = dyffr
+      .app({ name: "cut-encode", version: PROTOCOL_VERSION, store: createMemoryStore() })
+      .authz(async () => ({ principal: "p", scope: "s" }))
+      .entity(SamplePolicy)
+      .query("samples", {
+        filters: Filters,
+        fetch: async () => ({ entities, cas: "v1" }),
+      });
+    const p1 = await app.invoke({
+      command: "samples",
+      args: {},
+      sync: { fields: ["region"], budget: 45, format: "compact" },
+      traceId: "cut-p1",
+    });
+    expect(p1.exitCode).toBe(0);
+    const tok = p1.frame?.token ?? "";
+    expect(tok).toContain("cslash%2Fkey");
+    const boundaryLine = (p1.frame?.text ?? "").split("\n").at(-1) ?? "";
+    const printedCut = boundaryLine.split(">").at(-1)?.trim() ?? "";
+    expect(printedCut).toBe("slash%2Fkey");
+
+    const p2 = await app.invoke({
+      command: "samples",
+      args: {},
+      sync: { fields: ["region"], after: printedCut, format: "json" },
+      traceId: "cut-p2",
+    });
+    expect(p2.exitCode).toBe(0);
+    const ids = (p2.renderEntities ?? []).map((e) => e["id"]);
+    expect(ids).toStrictEqual(["z"]);
   });
 });

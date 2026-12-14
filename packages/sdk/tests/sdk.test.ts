@@ -63,8 +63,10 @@ describe("@dyffr/sdk + examples integration", () => {
         traceId: "t4",
       });
       expect(mut.exitCode).toBe(0);
-      expect(mut.frame?.text).toContain("+ ord-001");
-      expect(mut.frame?.text).toContain('status="packed"');
+      expect(mut.frame?.kind).toBe("delta");
+      expect(mut.frame?.text).toContain('~ ord-001 /status: "pending"→"packed"');
+      expect(mut.frame?.text).not.toContain("+ ord-001");
+      expect(mut.frame?.text).not.toContain("ord-002");
       const replay = await coldInstance.invoke({
         command: "updateOrder",
         args: { id: "ord-001", status: "packed" },

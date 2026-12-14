@@ -1,4 +1,6 @@
 import { describe, expect, test } from "bun:test";
+import { existsSync, readFileSync } from "node:fs";
+import { join } from "node:path";
 import { bindEntityPolicy } from "@dyffr/codec";
 import {
   type AuthzIdentity,
@@ -9,6 +11,7 @@ import {
   type StandardSchemaResult,
   type TransportApp,
 } from "@dyffr/contracts";
+import { parseToken } from "@dyffr/viewsig";
 import { type DriverFetchResult, dyffr } from "../src/index";
 
 const TaskPolicy = bindEntityPolicy<EntityRecord>("Task", { key: "id", volatile: ["updatedAt"] }, ["id", "etaMin", "status", "updatedAt"]);
@@ -107,5 +110,60 @@ describe("sdk gate-then-intent composition", () => {
     expect(timedOut.outcome).toBe("GATE_TIMEOUT");
     expect(timedOut.exitCode).toBe(5);
     expect(gate.commitCount()).toBe(0);
+  });
+
+  test("[GATE-006] GATE_TIMEOUT frame emits anchored canonical StateDigest usable for subsequent delta --since", async () => {
+    const gate = buildGateApp();
+    const base = await gate.app.invoke({ command: "tasks", args: {}, sync: { format: "compact" }, traceId: "gate-anchor-base" });
+    const realTok = base.frame?.token ?? "";
+    const timedOut = await gate.app.invoke({
+      command: "bumpTask",
+      args: { id: "t-1" },
+      sync: { until: "etaMin <= 5", timeoutMs: 30, ifState: realTok, opId: "op-gate-anchor", format: "compact" },
+      traceId: "gate-anchor-to",
+    });
+    expect(timedOut.outcome).toBe("GATE_TIMEOUT");
+    const gtTok = timedOut.frame?.token ?? "";
+    expect(parseToken(gtTok).state).toBe(parseToken(realTok).state);
+
+    gate.setLive({ entities: TASK_ETA_MOVED, cas: "v4" });
+    const afterChange = await gate.app.invoke({
+      command: "tasks",
+      args: {},
+      sync: { since: gtTok, format: "compact" },
+      traceId: "gate-anchor-next",
+    });
+    expect(afterChange.exitCode).toBe(0);
+    expect(afterChange.frame?.kind).toBe("delta");
+    expect(afterChange.frame?.text ?? "").toContain("~ t-1 /etaMin: 20→12");
+  });
+
+  test("[GATE-007] GATE_TIMEOUT latest-observed frame preserves ViewSig field mask without leaking masked attributes", async () => {
+    const gate = buildGateApp();
+    const masked = await gate.app.invoke({
+      command: "tasks",
+      args: {},
+      sync: { fields: ["status"], format: "compact" },
+      traceId: "gate-mask-base",
+    });
+    const maskedTok = masked.frame?.token ?? "";
+    const timedOut = await gate.app.invoke({
+      command: "bumpTask",
+      args: { id: "t-1" },
+      sync: { until: "etaMin <= 5", timeoutMs: 30, ifState: maskedTok, opId: "op-gate-mask", format: "compact" },
+      traceId: "gate-mask-to",
+    });
+    expect(timedOut.outcome).toBe("GATE_TIMEOUT");
+    expect(timedOut.frame?.text ?? "").not.toContain("etaMin=");
+    expect(parseToken(timedOut.frame?.token ?? "").viewSig?.fieldsTag).toBe(parseToken(maskedTok).viewSig?.fieldsTag);
+  });
+
+  test("[GATE-008] docs/dyffr.landing-copy.md Turn 5b aligns with pre-commit gate-before-intent semantics", () => {
+    const docPath = join(import.meta.dir, "../../../docs/dyffr.landing-copy.md");
+    expect(existsSync(docPath)).toBe(true);
+    const copy = readFileSync(docPath, "utf8");
+    const turn5bBlock = copy.slice(copy.indexOf("# 5b."), copy.indexOf("# 5c."));
+    expect(turn5bBlock).not.toContain("AMBIGUOUS_COMMIT");
+    expect(turn5bBlock).not.toContain("?! op-9");
   });
 });

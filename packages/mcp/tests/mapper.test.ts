@@ -1,5 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { PROTOCOL_VERSION, type TransportApp, type TransportCommandSpec, type TransportInvocationResult } from "@dyffr/contracts";
+import {
+  type JsonObject,
+  PROTOCOL_VERSION,
+  type TransportApp,
+  type TransportCommandSpec,
+  type TransportInvocationResult,
+} from "@dyffr/contracts";
 import { createShopApp } from "../../../examples/shop/src/shop.wire";
 import { assertDomainErrorCode } from "../../../scripts/test-invariants";
 import {
@@ -31,8 +37,14 @@ describe("@dyffr/mcp mapping and schema", () => {
     expect(conflictMapped._meta?.retryable).toBe(false);
     expect(conflictMapped._meta?.trace_id).toBe("tr-1");
     expect(conflictMapped.content[0]?.text).toBe("@conflict");
-    const conflictNoFrame = mapOutcomeToMcp({ outcome: "CONFLICT", exitCode: 4, error: { code: "X", retryable: true, trace_id: "tr-2" } });
-    expect(conflictNoFrame.content[0]?.text).toContain('"retryable":true');
+    const guardConflict = mapOutcomeToMcp({
+      outcome: "CONFLICT",
+      exitCode: 4,
+      error: { code: "HIDDEN_TARGET", retryable: true, trace_id: "tr-2", hint: "target ord-003 outside ViewSig window" },
+    });
+    expect(guardConflict.isError).toBe(true);
+    expect(guardConflict._meta?.outcome).toBe("CONFLICT");
+    expect((guardConflict.content[0]?.text ?? "").trimStart().startsWith("{")).toBe(false);
     const gateTimeout = mapOutcomeToMcp({
       outcome: "GATE_TIMEOUT",
       exitCode: 5,
@@ -155,5 +167,26 @@ describe("@dyffr/mcp mapping and schema", () => {
     expect(syncSchema?.properties?.["timeout"]).toBe(undefined);
     expect(syncSchema?.properties?.["fields"] !== undefined).toBe(true);
     expect(syncSchema?.properties?.["if_state"] !== undefined).toBe(true);
+  });
+
+  test("[MCP-008] rejects non-boolean _sync.plan and numeric _sync.timeout per advertised schema", async () => {
+    const app = createShopApp();
+    for (const badPlan of ["yes", "true", 1, "", null] as const) {
+      const raw = JSON.parse(JSON.stringify({ id: "ord-001", status: "packed", _sync: { plan: badPlan } })) as JsonObject;
+      await assertDomainErrorCode(() => {
+        extractSyncArgs(raw, app.capabilities, "mutate");
+      }, "INVALID_SYNC_ARG");
+    }
+    await assertDomainErrorCode(() => {
+      const raw = JSON.parse(JSON.stringify({ id: "ord-001", _sync: { until: "etaMin <= 0", timeout: 2.5 } })) as JsonObject;
+      extractSyncArgs(raw, app.capabilities, "mutate");
+    }, "INVALID_SYNC_ARG");
+    const valid = extractSyncArgs(
+      { id: "ord-001", _sync: { plan: true, until: "etaMin <= 0", timeout: "2s" } },
+      app.capabilities,
+      "mutate",
+    );
+    expect(valid.sync.plan).toBe(true);
+    expect(valid.sync.timeoutMs).toBe(2000);
   });
 });
