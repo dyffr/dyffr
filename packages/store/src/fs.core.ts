@@ -261,6 +261,7 @@ function createIntentsStore(root: string, deps: FsStoreDeps): IntentStore {
       const lock = deps.acquireLock(`${target}.lock`);
       try {
         const current = deps.decodeIntent(readFileSync(target));
+        if (current.status === "COMMITTED" || current.status === "ABORTED") return;
         const updated: IntentRecord = { ...current, ...update };
         writeAtomic(target, deps.encodeIntent(updated));
       } finally {

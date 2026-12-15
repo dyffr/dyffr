@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, readdirSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
+import { loadCoreVectors } from "../../../scripts/test-helpers";
 import { assertDomainErrorCode, assertIdempotent, assertProperty, assertRoundTrip } from "../../../scripts/test-invariants";
 import {
   BIN_FORMAT_VERSION,
@@ -204,9 +205,7 @@ describe("@dyffr/contracts primitives", () => {
   });
 
   test("base64url and hex vectors from core-v1.json", () => {
-    const vectorsRaw = readFileSync(resolve(process.cwd(), "spec/v1/vectors/core-v1.json"), "utf8");
-    const vectors = parseJsonValue(vectorsRaw);
-    if (vectors === null || !isJsonObject(vectors)) throw new TypeError("corrupt core-v1.json");
+    const vectors = loadCoreVectors();
     const b64List = vectors["base64Url"];
     if (b64List === undefined || !isJsonArray(b64List)) throw new TypeError("missing base64Url vector array");
 

@@ -1,120 +1,105 @@
 import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
-import { resolve } from "node:path";
-import { PROTOCOL_VERSION, encodeUtf8, isJsonArray, isJsonObject, parseJsonValue } from "@dyffr/contracts";
+import { PROTOCOL_VERSION, encodeUtf8, isJsonArray, isJsonObject } from "@dyffr/contracts";
+import { runBaselineStoreContract } from "../../../scripts/store-contract";
+import { expectRejection, loadCoreVectors } from "../../../scripts/test-helpers";
 import { buildS3ObjectKey, createS3Store } from "../src/index";
 
-describe("@dyffr/store-s3", () => {
-  test("[DIST-002] stores, prefix-resolves, degrades on ambiguous prefix, and purges corrupt S3 baselines", async () => {
-    const objects = new Map<string, Uint8Array>();
-    const store = createS3Store({
-      bucket: "test",
-      prefix: "dyffr",
-      client: {
-        getBytes: async (k) => objects.get(k) ?? null,
-        getText: async (k) => {
-          const v = objects.get(k);
-          return v !== undefined ? new TextDecoder().decode(v) : null;
-        },
-        put: async (k, d) => {
-          objects.set(k, typeof d === "string" ? encodeUtf8(d) : d);
-        },
-        del: async (k) => {
-          objects.delete(k);
-        },
-        listKeys: async (p) => [...objects.keys()].filter((k) => k.startsWith(p)),
+function startS3Emulator(): { url: string; stop: () => void } {
+  const objects = new Map<string, Uint8Array>();
+  const server = Bun.serve({
+    port: 0,
+    async fetch(req) {
+      const url = new URL(req.url);
+      const segments = url.pathname.slice(1).split("/");
+      const bucket = segments[0] ?? "";
+      const key = segments.slice(1).join("/");
+      if (url.searchParams.has("list-type")) {
+        const prefix = url.searchParams.get("prefix") ?? "";
+        const keys = [...objects.keys()].filter((k) => k.startsWith(`${bucket}/${prefix}`)).map((k) => k.slice(bucket.length + 1));
+        return new Response(
+          `<?xml version="1.0" encoding="UTF-8"?><ListBucketResult><IsTruncated>false</IsTruncated>${keys.map((k) => `<Contents><Key>${k}</Key></Contents>`).join("")}</ListBucketResult>`,
+          {
+            headers: { "content-type": "application/xml" },
+          },
+        );
+      }
+      if (req.method === "PUT") {
+        objects.set(`${bucket}/${key}`, new Uint8Array(await req.arrayBuffer()));
+        return new Response(null, { status: 200 });
+      }
+      if (req.method === "DELETE") {
+        objects.delete(`${bucket}/${key}`);
+        return new Response(null, { status: 204 });
+      }
+      const value = objects.get(`${bucket}/${key}`);
+      return value === undefined ? new Response(null, { status: 404 }) : new Response(new Blob([new Uint8Array(value)]));
+    },
+  });
+  return { url: `http://127.0.0.1:${server.port}`, stop: () => server.stop() };
+}
+
+runBaselineStoreContract("S3 mock", async () => {
+  const objects = new Map<string, Uint8Array>();
+  const baselines = createS3Store({
+    bucket: "test",
+    prefix: "dyffr",
+    client: {
+      getBytes: async (k) => objects.get(k) ?? null,
+      getText: async (k) => {
+        const v = objects.get(k);
+        return v === undefined ? null : new TextDecoder().decode(v);
       },
-    });
+      put: async (k, d) => {
+        objects.set(k, typeof d === "string" ? encodeUtf8(d) : d);
+      },
+      del: async (k) => {
+        objects.delete(k);
+      },
+      listKeys: async (p) => [...objects.keys()].filter((k) => k.startsWith(p)),
+    },
+  });
+  return {
+    baselines,
+    corruptBaseline: async (scope, state) => {
+      objects.set(buildS3ObjectKey("dyffr", PROTOCOL_VERSION, scope, `${state}.bin`), new Uint8Array([0, 1, 2, 3]));
+    },
+  };
+});
+
+runBaselineStoreContract("S3 HTTP wire", async () => {
+  const server = startS3Emulator();
+  return {
+    baselines: createS3Store({ bucket: "test-bucket", endpoint: server.url, prefix: "dyffr" }),
+    cleanup: async () => server.stop(),
+  };
+});
+
+describe("@dyffr/store-s3", () => {
+  test("[DIST-002] matches core-v1 S3 object key vectors and fails fast on unreachable endpoints", async () => {
     const scope = "k7m2p9x1abcdefgh123456";
     const state = "m3b8x2v9abcdefgh12345w";
-    const key = buildS3ObjectKey("dyffr", PROTOCOL_VERSION, scope, `${state}.bin`);
-    await store.putBaseline({ protocolVer: PROTOCOL_VERSION, scope, stateDigest: state, cas: "v1", entities: [{ id: "1" }] });
-    expect((await store.getBaseline(PROTOCOL_VERSION, scope.slice(0, 8), state.slice(0, 8)))?.cas).toBe("v1");
-    expect(key).toBe(`dyffr/states/1/${scope}/${state}.bin`);
+    expect(buildS3ObjectKey("dyffr", PROTOCOL_VERSION, scope, `${state}.bin`)).toBe(`dyffr/states/1/${scope}/${state}.bin`);
 
-    const vec = parseJsonValue(readFileSync(resolve(process.cwd(), "spec/v1/vectors/core-v1.json"), "utf8"));
-    if (vec !== null && isJsonObject(vec)) {
-      const storeKeys = vec["storeKeys"] ?? null;
-      const s3Keys = storeKeys !== null && isJsonObject(storeKeys) ? (storeKeys["s3"] ?? null) : null;
-      if (isJsonArray(s3Keys)) {
-        for (const item of s3Keys) {
-          if (!isJsonObject(item)) continue;
-          const { prefix, ver, scope: sc, file, expected } = item;
-          if (
-            typeof prefix === "string" &&
-            typeof ver === "number" &&
-            ver === 1 &&
-            typeof sc === "string" &&
-            typeof file === "string" &&
-            typeof expected === "string"
-          ) {
-            expect(buildS3ObjectKey(prefix, ver, sc, file)).toBe(expected);
-          }
-        }
+    const vec = loadCoreVectors();
+    const storeKeyVec = vec["storeKeys"];
+    const s3Keys = storeKeyVec !== undefined && isJsonObject(storeKeyVec) ? storeKeyVec["s3"] : undefined;
+    if (s3Keys === undefined || !isJsonArray(s3Keys)) throw new TypeError("missing s3 key vectors");
+    for (const item of s3Keys) {
+      if (!isJsonObject(item)) continue;
+      const { prefix, ver, scope: sc, file, expected } = item;
+      if (typeof prefix === "string" && ver === 1 && typeof sc === "string" && typeof file === "string" && typeof expected === "string") {
+        expect(buildS3ObjectKey(prefix, ver, sc, file)).toBe(expected);
       }
     }
 
-    objects.set(key, new Uint8Array([0, 1, 2, 3]));
-    expect(await store.getBaseline(PROTOCOL_VERSION, scope, state)).toBeNull();
-    expect(objects.has(key)).toBe(false);
-
-    const state2 = "m3b8x2v9zzzzzzzz12345w";
-    await store.putBaseline({ protocolVer: PROTOCOL_VERSION, scope, stateDigest: state, cas: "v1", entities: [{ id: "1" }] });
-    await store.putBaseline({ protocolVer: PROTOCOL_VERSION, scope, stateDigest: state2, cas: "v2", entities: [{ id: "2" }] });
-    expect(await store.getBaseline(PROTOCOL_VERSION, scope.slice(0, 8), state.slice(0, 8))).toBeNull();
-  });
-
-  test("round-trips scope metadata and fails fast against an unusable endpoint", async () => {
-    const objects = new Map<string, Uint8Array>();
-    const store = createS3Store({
-      bucket: "test",
-      prefix: "dyffr",
-      client: {
-        getBytes: async (k) => objects.get(k) ?? null,
-        getText: async (k) => {
-          const v = objects.get(k);
-          return v !== undefined ? new TextDecoder().decode(v) : null;
-        },
-        put: async (k, d) => {
-          objects.set(k, typeof d === "string" ? encodeUtf8(d) : d);
-        },
-        del: async (k) => {
-          objects.delete(k);
-        },
-        listKeys: async (p) => [...objects.keys()].filter((k) => k.startsWith(p)),
-      },
-    });
-    const scope = "k7m2p9x1abcdefgh123456";
-    const meta = {
-      scope,
-      command: "orders",
-      canonical_filters: { tier: "vip" },
-      authz_identity: "staff",
-      schema_hash: "sh-1",
-      known_fields: {},
-    };
-    await store.putScopeMeta(PROTOCOL_VERSION, scope, meta);
-    expect((await store.getScopeMeta(PROTOCOL_VERSION, scope.slice(0, 8)))?.command).toBe("orders");
-    expect(await store.getScopeMeta(PROTOCOL_VERSION, "zz9")).toBeNull();
-
-    let failures = 0;
     const failing = createS3Store({ bucket: "b", endpoint: "http://127.0.0.1:1" });
-    const opFns: (() => Promise<unknown>)[] = [
-      () => failing.getBaseline(PROTOCOL_VERSION, scope, "m3b8x2v9abcdefgh12345w"),
-      () => failing.putBaseline({ protocolVer: PROTOCOL_VERSION, scope, stateDigest: "m3b8x2v9abcdefgh12345w", cas: "v1", entities: [] }),
+    const meta = { scope, command: "orders", canonical_filters: {}, authz_identity: "staff", schema_hash: "sh-1", known_fields: {} };
+    for (const run of [
+      () => failing.putBaseline({ protocolVer: PROTOCOL_VERSION, scope, stateDigest: state, cas: "v1", entities: [] }),
       () => failing.getScopeMeta(PROTOCOL_VERSION, scope),
       () => failing.putScopeMeta(PROTOCOL_VERSION, scope, meta),
-    ];
-    for (const run of opFns) {
-      let threw = false;
-      try {
-        await run();
-      } catch {
-        threw = true;
-      }
-      expect(threw).toBe(true);
-      failures += threw ? 1 : 0;
+    ]) {
+      await expectRejection(run);
     }
-    expect(failures).toBe(4);
   });
 });

@@ -1,9 +1,12 @@
 import { describe, expect, it } from "bun:test";
 import { type DiffOp, type EntityRecord, type JsonObject, PROTOCOL_VERSION, type PrecondStatus, isJsonObject } from "@dyffr/contracts";
-import { parseToken } from "@dyffr/viewsig";
+import { createFieldsRegistry, encodeFieldsTag, parseToken } from "@dyffr/viewsig";
+import { captureThrown, makeMockCrypto, makeTaskRecord } from "../../../scripts/test-helpers";
 import { assertFrameJsonShape } from "../../../scripts/test-invariants";
-import { collapseTombstones, computeEntityDiffs, createCodec, createMemoryBaselineRing } from "../src/index";
-import { makeCodecCrypto, makeOrder, makeShopPolicy } from "./fixtures";
+import { CodecError, bindEntityPolicy, collapseTombstones, computeEntityDiffs, createCodec, createMemoryBaselineRing } from "../src/index";
+import { makeOrder, makeShopPolicy } from "./fixtures";
+
+const ORDERS_SCOPE = "ordersScope12345678901";
 
 function makeRemoveOps(n: number): readonly DiffOp[] {
   return Array.from({ length: n }, (_, i): DiffOp => ({ kind: "remove", key: `spam-${String(i + 1).padStart(2, "0")}` }));
@@ -29,6 +32,20 @@ function applyKeyedOpsToSlice(
     return out;
   }
   return [...visible];
+}
+
+function mkDataset(mutCount: number, tag: string): EntityRecord[] {
+  return Array.from({ length: 100 }, (_, i) => ({
+    id: `ord-${String(i + 1).padStart(3, "0")}`,
+    tier: "std",
+    status: i < mutCount ? tag : "open",
+    ship: `addr-${i}`,
+    items: [{ sku: "sku-1", qty: 1 }],
+    etaMin: i === 0 ? 25 : 99,
+    updatedAt: 1,
+    reqId: `r-${i}`,
+    cardToken: `c-${i}`,
+  }));
 }
 
 describe("CODEC-DIFF-AND-FRAMER", () => {
@@ -81,8 +98,8 @@ describe("CODEC-DIFF-AND-FRAMER", () => {
 
   it("[CODEC-009] tryFrameUnchanged short-circuits clean reads while loaded baseline checks volatile slices", () => {
     const policy = makeShopPolicy();
-    const codec = createCodec(policy, { crypto: makeCodecCrypto(), protocolVer: PROTOCOL_VERSION });
-    const scope = "ordersScope12345678901";
+    const codec = createCodec(policy, { crypto: makeMockCrypto(), protocolVer: PROTOCOL_VERSION });
+    const scope = ORDERS_SCOPE;
     const entities = [makeOrder("ord-001", "vip", "open", 25, 100)];
     const state1 = codec.hashState(PROTOCOL_VERSION, entities);
     const snap = codec.frame({
@@ -167,8 +184,8 @@ describe("CODEC-DIFF-AND-FRAMER", () => {
 
   it("[CODEC-010] enforces (priority, key) windowing, reveal/displacement, off-window suppression, !big, and + truncation", () => {
     const policy = makeShopPolicy();
-    const codec = createCodec(policy, { crypto: makeCodecCrypto(), protocolVer: PROTOCOL_VERSION });
-    const scope = "ordersScope12345678901";
+    const codec = createCodec(policy, { crypto: makeMockCrypto(), protocolVer: PROTOCOL_VERSION });
+    const scope = ORDERS_SCOPE;
     const turn1Entities: EntityRecord[] = [
       makeOrder("ord-001", "vip", "open", 25, 100),
       makeOrder("ord-002", "std", "open", 25, 100),
@@ -256,7 +273,7 @@ describe("CODEC-DIFF-AND-FRAMER", () => {
   it("[CODEC-012] framePlan emits precond lines with null token, zero cache write, and valid JSON envelopes", () => {
     const policy = makeShopPolicy();
     const ring = createMemoryBaselineRing({ maxEntriesPerScope: 4 });
-    const codec = createCodec(policy, { crypto: makeCodecCrypto(), protocolVer: PROTOCOL_VERSION });
+    const codec = createCodec(policy, { crypto: makeMockCrypto(), protocolVer: PROTOCOL_VERSION });
     const curr = [makeOrder("ord-1", "vip", "open", 25, 1)];
     const next = [makeOrder("ord-1", "vip", "canceled", 25, 2)];
 
@@ -271,15 +288,354 @@ describe("CODEC-DIFF-AND-FRAMER", () => {
     }
     const planNoCas = codec.framePlan({ precond: "unverified", cas: null, curr, next });
     expect(planNoCas.text.startsWith("? plan precond=unverified cas=none")).toBe(true);
-    expect(ring.get(PROTOCOL_VERSION, "ordersScope12345678901", "anyState00000000000001")).toBeNull();
+    expect(ring.get(PROTOCOL_VERSION, ORDERS_SCOPE, "anyState00000000000001")).toBeNull();
 
     const snap = codec.frame({
-      scope: "ordersScope12345678901",
+      scope: ORDERS_SCOPE,
       prev: null,
       curr: { state: codec.hashState(PROTOCOL_VERSION, curr), cas: "v1", entities: curr },
       view: { budget: 10 },
     });
     const snapJson = assertFrameJsonShape(snap.json, "snapshot");
     expect(snapJson["boundary"] !== undefined && isJsonObject(snapJson["boundary"])).toBe(true);
+  });
+
+  it("[CODEC-011] promotes on MaxDepth=5, touched>=0.30, heavy deltas, unknown tags, and ignores volatile priority", () => {
+    const policy = makeShopPolicy();
+    const reg = createFieldsRegistry();
+    const codec = createCodec(policy, { crypto: makeMockCrypto(), protocolVer: PROTOCOL_VERSION, maxHop: 5, fieldsRegistry: reg });
+    const scope = "bulkScope1234567890123";
+
+    let prevEntities = mkDataset(0, "s0");
+    let prevState = codec.hashState(PROTOCOL_VERSION, prevEntities);
+    let prevFrame = codec.frame({ scope, prev: null, curr: { state: prevState, cas: "v0", entities: prevEntities }, view: {} });
+    for (let step = 1; step <= 5; step++) {
+      const nextEntities = mkDataset(1, `s${step}`);
+      const nextState = codec.hashState(PROTOCOL_VERSION, nextEntities);
+      const nextFrame = codec.frame({
+        scope,
+        prev: { state: prevState, cas: `v${step - 1}`, entities: prevEntities, viewSig: parseToken(prevFrame.token ?? "").viewSig },
+        curr: { state: nextState, cas: `v${step}`, entities: nextEntities },
+        view: {},
+      });
+      expect(nextFrame.kind).toBe("delta");
+      expect(parseToken(nextFrame.token ?? "").viewSig?.hop).toBe(step);
+      prevEntities = nextEntities;
+      prevState = nextState;
+      prevFrame = nextFrame;
+    }
+    const hop6Entities = mkDataset(1, "s6");
+    const hop6Frame = codec.frame({
+      scope,
+      prev: { state: prevState, cas: "v5", entities: prevEntities, viewSig: parseToken(prevFrame.token ?? "").viewSig },
+      curr: { state: codec.hashState(PROTOCOL_VERSION, hop6Entities), cas: "v6", entities: hop6Entities },
+      view: {},
+    });
+    expect(hop6Frame.kind).toBe("snapshot");
+    expect(parseToken(hop6Frame.token ?? "").viewSig?.hop ?? 0).toBe(0);
+
+    const base100 = mkDataset(0, "base");
+    const baseState = codec.hashState(PROTOCOL_VERSION, base100);
+    const d29 = mkDataset(29, "m29");
+    expect(
+      codec.frame({
+        scope,
+        prev: { state: baseState, cas: "v0", entities: base100, viewSig: { hop: 0 } },
+        curr: { state: codec.hashState(PROTOCOL_VERSION, d29), cas: "v1", entities: d29 },
+        view: {},
+      }).kind,
+    ).toBe("delta");
+    const d30 = mkDataset(30, "m30");
+    expect(
+      codec.frame({
+        scope,
+        prev: { state: baseState, cas: "v0", entities: base100, viewSig: { hop: 0 } },
+        curr: { state: codec.hashState(PROTOCOL_VERSION, d30), cas: "v2", entities: d30 },
+        view: {},
+      }).kind,
+    ).toBe("snapshot");
+
+    const heavyPrev: EntityRecord[] = [
+      { ...makeOrder("h-1", "std", "a", 1, 1), items: Array.from({ length: 20 }, (_, i) => ({ sku: `k-${i}`, qty: 1 })) },
+    ];
+    const heavyCurr: EntityRecord[] = [
+      { ...makeOrder("h-1", "std", "b", 1, 2), items: Array.from({ length: 20 }, (_, i) => ({ sku: `n-${i}`, qty: 9 })) },
+    ];
+    expect(
+      codec.frame({
+        scope,
+        prev: { state: codec.hashState(PROTOCOL_VERSION, heavyPrev), cas: "hv1", entities: heavyPrev, viewSig: { hop: 0 } },
+        curr: { state: codec.hashState(PROTOCOL_VERSION, heavyCurr), cas: "hv2", entities: heavyCurr },
+        view: {},
+      }).kind,
+    ).toBe("snapshot");
+
+    const unknownTag = encodeFieldsTag(["status", "ship"], ["status"], false);
+    expect(
+      codec.frame({
+        scope,
+        prev: { state: baseState, cas: "v0", entities: base100, viewSig: { fieldsTag: unknownTag, hop: 0 } },
+        curr: { state: codec.hashState(PROTOCOL_VERSION, d29), cas: "v1", entities: d29 },
+        view: { fields: ["status"], fieldsRegistry: createFieldsRegistry() },
+      }).kind,
+    ).toBe("snapshot");
+
+    const sliceA = codec.slice({
+      entities: [makeOrder("ord-1", "std", "open", 25, 1), makeOrder("ord-2", "std", "open", 99, 2)],
+      viewSig: null,
+      priority: (e) => (e["etaMin"] === 25 ? 0 : 1),
+    });
+    const sliceB = codec.slice({
+      entities: [makeOrder("ord-1", "std", "open", 99, 1), makeOrder("ord-2", "std", "open", 25, 2)],
+      viewSig: null,
+      priority: (e) => (e["etaMin"] === 25 ? 0 : 1),
+    });
+    expect(sliceA.map((e) => e["id"])).toStrictEqual(["ord-1", "ord-2"]);
+    expect(sliceB.map((e) => e["id"])).toStrictEqual(["ord-1", "ord-2"]);
+  });
+
+  it("[CODEC-013] rejects null and non-array view.fields with typed CodecError instead of raw TypeError", () => {
+    const codec = createCodec(makeShopPolicy(), { crypto: makeMockCrypto(), protocolVer: PROTOCOL_VERSION });
+    const curr = [makeOrder("ord-001", "vip", "open", 25, 1)];
+    const state = codec.hashState(PROTOCOL_VERSION, curr);
+    const since = { scope: ORDERS_SCOPE, state, cas: "v1", viewSig: null };
+
+    for (const rawFields of [null, "status"] as const) {
+      const badFields = JSON.parse(JSON.stringify(rawFields)) as readonly string[];
+      for (const fn of [
+        () => codec.canTryUnchanged({ scope: ORDERS_SCOPE, since, view: { fields: badFields } }),
+        () => codec.tryFrameUnchanged({ scope: ORDERS_SCOPE, since, currState: state, currCas: "v1", view: { fields: badFields } }),
+        () => codec.frame({ scope: ORDERS_SCOPE, prev: null, curr: { state, cas: "v1", entities: curr }, view: { fields: badFields } }),
+      ]) {
+        const err = captureThrown(fn);
+        expect(err).toBeInstanceOf(CodecError);
+        expect(err).not.toBeInstanceOf(TypeError);
+      }
+    }
+  });
+
+  it("[CODEC-014] [CODEC-015] handles windowed CAS rotation without displacement and renders '>' reveals cleanly", () => {
+    const codec = createCodec(makeShopPolicy(), { crypto: makeMockCrypto(), protocolVer: PROTOCOL_VERSION });
+    const base = [
+      makeOrder("ord-001", "vip", "open", 25, 100),
+      makeOrder("ord-002", "std", "open", 40, 100),
+      makeOrder("ord-003", "std", "open", 35, 100),
+      makeOrder("ord-004", "std", "open", 18, 100),
+    ];
+    const s1 = codec.hashState(PROTOCOL_VERSION, base);
+    for (const fields of [
+      ["status", "ship", "items"],
+      ["status", "ship", "items", "etaMin"],
+    ] as const) {
+      const f1 = codec.frame({
+        scope: ORDERS_SCOPE,
+        prev: null,
+        curr: { state: s1, cas: "v1", entities: base },
+        view: { fields: [...fields], budget: 75 },
+      });
+      const f2 = codec.frame({
+        scope: ORDERS_SCOPE,
+        prev: { state: s1, cas: "v1", entities: base, viewSig: parseToken(f1.token ?? "").viewSig },
+        curr: { state: s1, cas: "v2", entities: base.map((e) => ({ ...e, updatedAt: 101 })) },
+        view: { fields: [...fields], budget: 75 },
+      });
+      expect(f2.kind).toBe("unchanged");
+      expect(f2.text).toBe("=:v2");
+      expect(parseToken(f2.token ?? "").viewSig?.hop ?? 0).toBe(0);
+    }
+
+    const win = codec.frame({
+      scope: ORDERS_SCOPE,
+      prev: null,
+      curr: { state: s1, cas: "v1", entities: base },
+      view: { fields: ["status", "ship", "items"], budget: 75 },
+    });
+    const t2 = [...base, makeOrder("ord-001z", "vip", "open", 11, 200)];
+    const s2 = codec.hashState(PROTOCOL_VERSION, t2);
+    const rev = codec.frame({
+      scope: ORDERS_SCOPE,
+      prev: { state: s1, cas: "v1", entities: base, viewSig: parseToken(win.token ?? "").viewSig },
+      curr: { state: s2, cas: "v2", entities: t2 },
+      view: { fields: ["status", "ship", "items"], budget: 75 },
+    });
+    expect(rev.kind).toBe("delta");
+    expect(rev.text).toMatch(/^> ord-001z /m);
+    expect(rev.text).not.toMatch(/^\+ ord-001z /m);
+    expect(rev.text).toMatch(/^< 1$/m);
+
+    const steady = codec.frame({
+      scope: ORDERS_SCOPE,
+      prev: { state: s2, cas: "v2", entities: t2, viewSig: parseToken(rev.token ?? "").viewSig },
+      curr: { state: s2, cas: "v2", entities: t2 },
+      view: { fields: ["status", "ship", "items"], budget: 75 },
+    });
+    expect(steady.text).toBe("=");
+    expect(steady.text).not.toMatch(/^< /m);
+  });
+
+  it("[CODEC-016] [CODEC-019] [CODEC-021] keeps >=16 delete collapse, pure widening, and >=2-change conflict as delta", () => {
+    const codec = createCodec(makeShopPolicy(), { crypto: makeMockCrypto(), protocolVer: PROTOCOL_VERSION });
+    const survivors = [1, 2, 3, 4].map((i) => makeOrder(`ord-00${String(i)}`, i === 1 ? "vip" : "std", "open", 25, 100));
+    const spams = Array.from({ length: 16 }, (_, i) => makeOrder(`spam-${String(i + 1).padStart(2, "0")}`, "std", "open", 99, 100));
+    const all = [...survivors, ...spams];
+    const sAll = codec.hashState(PROTOCOL_VERSION, all);
+
+    const f1 = codec.frame({
+      scope: ORDERS_SCOPE,
+      prev: null,
+      curr: { state: sAll, cas: "v1", entities: all },
+      view: { fields: ["status"] },
+    });
+    const tok1 = parseToken(f1.token ?? "");
+    const col = codec.frame({
+      scope: ORDERS_SCOPE,
+      prev: { state: sAll, cas: "v1", entities: all, viewSig: tok1.viewSig },
+      curr: { state: codec.hashState(PROTOCOL_VERSION, survivors), cas: "v2", entities: survivors },
+      view: { fields: ["status"] },
+    });
+    expect(col.kind).toBe("delta");
+    expect(col.text).toContain("- spam-* (16)");
+    expect(col.text).not.toContain("+ ord-001");
+
+    const widened = codec.frame({
+      scope: ORDERS_SCOPE,
+      prev: { state: sAll, cas: "v1", entities: all, viewSig: tok1.viewSig },
+      curr: { state: sAll, cas: "v1", entities: all },
+      view: { fields: ["status", "tier"] },
+    });
+    expect(widened.kind).toBe("delta");
+    expect(widened.text).toContain('~ ord-001 +/tier "vip"');
+    expect(widened.text).not.toContain("+ ord-001");
+
+    const changed = all.map((e) => (e["id"] === "ord-002" || e["id"] === "ord-003" ? { ...e, status: "packed" } : e));
+    const conflict = codec.frame({
+      scope: ORDERS_SCOPE,
+      prev: { state: sAll, cas: "v1", entities: all, viewSig: null },
+      curr: { state: codec.hashState(PROTOCOL_VERSION, changed), cas: "v2", entities: changed },
+      view: {},
+    });
+    expect(conflict.kind).toBe("delta");
+    expect(conflict.text).toContain("~ ord-002 /status:");
+    expect(conflict.text).toContain("~ ord-003 /status:");
+    expect(conflict.text).not.toContain("+ ord-001");
+  });
+
+  it("[CODEC-020] [CODEC-022] [CODEC-023] handles volatile live views, window entrants, and open-schema d<Fields4> rotation", () => {
+    const codec = createCodec(makeShopPolicy(), { crypto: makeMockCrypto(), protocolVer: PROTOCOL_VERSION });
+    const prev = [
+      makeOrder("ord-001", "vip", "open", 111, 100),
+      makeOrder("ord-002", "std", "open", 111, 100),
+      makeOrder("ord-003", "std", "open", 111, 100),
+      makeOrder("ord-004", "std", "open", 111, 100),
+    ];
+    const state = codec.hashState(PROTOCOL_VERSION, prev);
+    const f1 = codec.frame({
+      scope: ORDERS_SCOPE,
+      prev: null,
+      curr: { state, cas: "v1", entities: prev },
+      view: { fields: ["status", "items", "etaMin"], budget: 75 },
+    });
+    const tok1 = parseToken(f1.token ?? "");
+    expect(
+      codec.tryFrameUnchanged({
+        scope: ORDERS_SCOPE,
+        since: tok1,
+        currState: state,
+        currCas: "v1",
+        view: { fields: ["status", "items", "etaMin"], budget: 75 },
+      }),
+    ).toBeNull();
+    const pollSame = codec.frame({
+      scope: ORDERS_SCOPE,
+      prev: { state, cas: "v1", entities: prev, viewSig: tok1.viewSig },
+      curr: { state, cas: "v1", entities: prev.map((e) => ({ ...e, etaMin: 222 })) },
+      view: { fields: ["status", "items", "etaMin"], budget: 75 },
+    });
+    expect(pollSame.kind).toBe("delta");
+    expect(pollSame.text).toContain("222");
+
+    const g1 = codec.frame({
+      scope: ORDERS_SCOPE,
+      prev: null,
+      curr: { state, cas: "v1", entities: prev },
+      view: { fields: ["status", "items"], budget: 75 },
+    });
+    const widened = codec.frame({
+      scope: ORDERS_SCOPE,
+      prev: { state, cas: "v1", entities: prev, viewSig: parseToken(g1.token ?? "").viewSig },
+      curr: { state, cas: "v1", entities: prev.map((e) => ({ ...e, etaMin: 444 })) },
+      view: { fields: ["status", "items", "etaMin"], budget: 75 },
+    });
+    expect(widened.text).toContain("444");
+    expect(widened.text).not.toContain("etaMin 111");
+
+    const entBase = [
+      makeOrder("ord-001", "vip", "pending", 25, 100),
+      makeOrder("ord-002", "std", "pending", 40, 100),
+      makeOrder("ord-003", "std", "pending", 35, 100),
+      makeOrder("ord-004", "vip", "pending", 18, 100),
+    ];
+    const sEnt = codec.hashState(PROTOCOL_VERSION, entBase);
+    const wEnt = codec.frame({
+      scope: ORDERS_SCOPE,
+      prev: null,
+      curr: { state: sEnt, cas: "v1", entities: entBase },
+      view: { fields: ["status", "ship", "items"], budget: 75 },
+    });
+    const afterDel = entBase.filter((e) => e["id"] !== "ord-004");
+    const fEnt = codec.frame({
+      scope: ORDERS_SCOPE,
+      prev: { state: sEnt, cas: "v1", entities: entBase, viewSig: parseToken(wEnt.token ?? "").viewSig },
+      curr: { state: codec.hashState(PROTOCOL_VERSION, afterDel), cas: "v2", entities: afterDel },
+      view: { fields: ["status", "ship", "items"], budget: 75 },
+    });
+    expect(fEnt.text).toContain("- ord-004");
+    expect(fEnt.text).toMatch(/^> ord-002 /m);
+    expect(fEnt.text).not.toMatch(/^< /m);
+
+    const openPolicy = bindEntityPolicy("Task", {
+      key: "id",
+      identity: ["worker", "shift"],
+      volatile: ["etaMin", "updatedAt"],
+      secret: ["pin"],
+      noise: ["reqId"],
+      keyedMaps: { loads: "pallet" },
+      priorityRanks: [{ path: "shift", map: { night: 0, day: 1 }, defaultRank: 2 }],
+    });
+    const openCodec = createCodec(openPolicy, { crypto: makeMockCrypto(), protocolVer: PROTOCOL_VERSION });
+    const t1: EntityRecord[] = [
+      makeTaskRecord("tsk-001", "night", "t1"),
+      makeTaskRecord("tsk-002", "day", "t1"),
+      makeTaskRecord("tsk-003", "day", "t1"),
+      makeTaskRecord("tsk-004", "day", "t1"),
+      ...Array.from({ length: 16 }, (_, i) => makeTaskRecord(`bulk-${String(i + 1).padStart(2, "0")}`, "day", "t1")),
+    ];
+    const view = { fields: ["status", "site", "loads", "etaMin"], budget: 75 };
+    const sT1 = openCodec.hashState(PROTOCOL_VERSION, t1);
+    const o1 = openCodec.frame({ scope: "tasksScope123456789012", prev: null, curr: { state: sT1, cas: "v1", entities: t1 }, view });
+    const t2: EntityRecord[] = [
+      makeTaskRecord("tsk-001", "night", "t1"),
+      makeTaskRecord("tsk-002", "day", "t1"),
+      makeTaskRecord("tsk-003", "day", "t1"),
+      makeTaskRecord("tsk-004", "night", "t1"),
+    ];
+    const sT2 = openCodec.hashState(PROTOCOL_VERSION, t2);
+    const o2 = openCodec.frame({
+      scope: "tasksScope123456789012",
+      prev: { state: sT1, cas: "v1", entities: t1, viewSig: parseToken(o1.token ?? "").viewSig },
+      curr: { state: sT2, cas: "v2", entities: t2 },
+      view,
+    });
+    const tokT2 = parseToken(o2.token ?? "");
+    expect(tokT2.viewSig?.fieldsTag?.startsWith("d")).toBe(true);
+    const o3 = openCodec.frame({
+      scope: "tasksScope123456789012",
+      prev: { state: sT2, cas: "v2", entities: t2, viewSig: tokT2.viewSig },
+      curr: { state: sT2, cas: "v3", entities: t2.map((e) => (e["id"] === "tsk-001" ? { ...e, updatedAt: "t2" } : e)) },
+      view,
+    });
+    expect(o3.kind).toBe("unchanged");
+    expect(o3.text).toBe("=:v3");
+    expect(o3.text).not.toMatch(/^< /m);
   });
 });

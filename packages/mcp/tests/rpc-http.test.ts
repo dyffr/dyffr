@@ -1,55 +1,26 @@
 import { describe, expect, test } from "bun:test";
 import { DyffrDomainError, PROTOCOL_VERSION } from "@dyffr/contracts";
-import type { TransportApp, TransportCommandSpec, TransportInvocationResult } from "@dyffr/contracts";
 import { serveMcpHttp } from "../src/index";
-import type { McpToolCallResult } from "../src/index";
-import type { McpTransportDeps } from "../src/mcp.types";
 import { executeToolCallRpcCore, handleStaticRpcCore, rpcErrPayload, rpcOkPayload } from "../src/rpc.core";
+import { type RpcWire, makeFakeMcpApp, okRpcResult, postJsonRpc, testRpcDeps } from "./fixtures";
 
-const echoSpec: TransportCommandSpec = {
-  name: "echo",
-  kind: "query",
-  requireOpId: false,
-  argKeys: ["msg"],
-  inputSchema: { type: "object", properties: { msg: { type: "string" } } },
-};
-
-const okResult: TransportInvocationResult = {
-  outcome: "OK",
-  exitCode: 0,
-  frame: { kind: "snapshot", token: "t1", text: "@t1:1\n+ r1 v=1", json: "{}" },
-};
-
-function fakeApp(invoke: TransportApp["invoke"]): TransportApp {
-  return {
-    name: "fake-svc",
-    version: PROTOCOL_VERSION,
-    capabilities: { baseline: true, merkle: true, wal: true, gate: true },
-    commands: [echoSpec],
-    invoke,
-  };
+async function postWire(url: string, body: string): Promise<{ status: number; wire: RpcWire; raw: string }> {
+  const { status, raw } = await postJsonRpc(url, body);
+  return { status, raw, wire: JSON.parse(raw) as RpcWire };
 }
 
-const deps: McpTransportDeps = {
-  buildTools: () => [{ name: "echo", description: "echo tool", inputSchema: { type: "object", properties: {} } }],
-  extractSync: (args) => ({ args, sync: { format: "compact" } }),
-  mapOutcome: (res) => ({ isError: res.outcome !== "OK", content: [{ type: "text", text: res.frame?.text ?? "" }] }),
-  formatProgress: (token, ev) => ({
-    method: "notifications/progress",
-    params: { progressToken: token, progress: ev.progress, message: ev.message },
-  }),
-  formatLog: (level, data, logger) => ({ method: "notifications/message", params: { level, data, logger } }),
-};
-
-interface RpcWire {
-  readonly id?: unknown;
-  readonly error?: { readonly code?: number; readonly message?: string };
-  readonly result?: McpToolCallResult;
-}
-
-async function postRaw(url: string, body: string, extraHeaders: Record<string, string> = {}): Promise<{ status: number; wire: RpcWire }> {
-  const res = await fetch(url, { method: "POST", headers: { "content-type": "application/json", ...extraHeaders }, body });
-  return { status: res.status, wire: (await res.json()) as RpcWire };
+async function captureStderr<T>(fn: () => Promise<T>): Promise<{ readonly result: T; readonly stderr: string }> {
+  const errChunks: string[] = [];
+  const origErr = process.stderr.write;
+  process.stderr.write = ((chunk: string) => {
+    errChunks.push(String(chunk));
+    return true;
+  }) as typeof process.stderr.write;
+  try {
+    return { result: await fn(), stderr: errChunks.join("") };
+  } finally {
+    process.stderr.write = origErr;
+  }
 }
 
 describe("@dyffr/mcp rpc core and http transport", () => {
@@ -60,32 +31,30 @@ describe("@dyffr/mcp rpc core and http transport", () => {
       id: null,
       error: { code: -32700, message: "Parse error" },
     });
-    const app = fakeApp(async () => okResult);
-    expect(handleStaticRpcCore(app, "ping", "2024-11-05", deps)).toStrictEqual({});
-    const init = handleStaticRpcCore(app, "initialize", "2024-11-05", deps) as {
+    const app = makeFakeMcpApp(async () => okRpcResult);
+    expect(handleStaticRpcCore(app, "ping", "2024-11-05", testRpcDeps)).toStrictEqual({});
+    const init = handleStaticRpcCore(app, "initialize", "2024-11-05", testRpcDeps) as {
       protocolVersion: string;
       serverInfo: { name: string; version: string };
     };
     expect(init.protocolVersion).toBe("2024-11-05");
-    expect(init.serverInfo.name).toBe("fake-svc");
-    expect(init.serverInfo.version).toBe(String(PROTOCOL_VERSION));
-    const tools = handleStaticRpcCore(app, "tools/list", "2024-11-05", deps) as { tools: { name: string }[] };
-    expect(tools.tools.length).toBe(1);
-    expect(tools.tools[0]?.name).toBe("echo");
-    expect(handleStaticRpcCore(app, "no/such", "2024-11-05", deps)).toBe(null);
+    expect(init.serverInfo).toStrictEqual({ name: "fake-svc", version: String(PROTOCOL_VERSION) });
+    const tools = handleStaticRpcCore(app, "tools/list", "2024-11-05", testRpcDeps) as { tools: { name: string }[] };
+    expect(tools.tools.map((t) => t.name)).toStrictEqual(["echo"]);
+    expect(handleStaticRpcCore(app, "no/such", "2024-11-05", testRpcDeps)).toBe(null);
   });
 
   test("[MCP-001] streams progress notifications while a tool call runs", async () => {
     const progressEvents: object[] = [];
-    const app = fakeApp(async (_input, onProgress) => {
+    const app = makeFakeMcpApp(async (_input, onProgress) => {
       onProgress?.({ progress: 1, total: 2, message: "half" });
       onProgress?.({ progress: 2, total: 2, message: "done" });
-      return okResult;
+      return okRpcResult;
     });
     const res = await executeToolCallRpcCore(
       app,
       { name: "echo", args: {}, progressToken: "tok-77" },
-      deps,
+      testRpcDeps,
       "Bearer x",
       { authorization: "Bearer x" },
       (payload) => {
@@ -105,106 +74,73 @@ describe("@dyffr/mcp rpc core and http transport", () => {
       params: { progressToken: "tok-77", progress: 2, message: "done" },
     });
     const silent: object[] = [];
-    const quietApp = fakeApp(async () => okResult);
-    await executeToolCallRpcCore(quietApp, { name: "echo", args: {}, progressToken: undefined }, deps, undefined, undefined, (payload) => {
-      silent.push(payload);
-    });
+    await executeToolCallRpcCore(
+      makeFakeMcpApp(async () => okRpcResult),
+      { name: "echo", args: {}, progressToken: undefined },
+      testRpcDeps,
+      undefined,
+      undefined,
+      (payload) => {
+        silent.push(payload);
+      },
+    );
     expect(silent.length).toBe(0);
   });
 
   test("maps domain errors to MCP error content and logs a notification to stderr", async () => {
-    const errChunks: string[] = [];
-    const origErr = process.stderr.write;
-    process.stderr.write = ((chunk: string) => {
-      errChunks.push(String(chunk));
-      return true;
-    }) as typeof process.stderr.write;
-    const failing = fakeApp(async () => {
+    const failing = makeFakeMcpApp(async () => {
       throw new DyffrDomainError("ToolError", "INVALID_ARGS", "bad input", { retryable: true, details: { hint: "h" } });
     });
-    let res: object | null = null;
-    try {
-      res = await executeToolCallRpcCore(
-        failing,
-        { name: "echo", args: {}, progressToken: undefined },
-        deps,
-        undefined,
-        undefined,
-        () => {},
-      );
-    } finally {
-      process.stderr.write = origErr;
-    }
-    const payload = res as {
+    const { result, stderr } = await captureStderr(() =>
+      executeToolCallRpcCore(failing, { name: "echo", args: {}, progressToken: undefined }, testRpcDeps, undefined, undefined, () => {}),
+    );
+    const payload = result as {
       isError: boolean;
       _meta: { outcome: string; retryable: boolean; trace_id: string };
-      content: { type: string; text: string }[];
+      content: { text: string }[];
     };
-    expect(payload.isError).toBe(true);
-    expect(payload._meta.outcome).toBe("ERROR");
-    expect(payload._meta.retryable).toBe(true);
-    expect(typeof payload._meta.trace_id).toBe("string");
+    expect(payload.isError && payload._meta.outcome === "ERROR" && payload._meta.retryable).toBe(true);
     expect(JSON.parse(payload.content[0]?.text ?? "{}")).toStrictEqual({
       code: "INVALID_ARGS",
       retryable: true,
       trace_id: payload._meta.trace_id,
       hint: "h",
     });
-    const log = JSON.parse(errChunks.join("").trim()) as { method: string; params: { level: string; data: string; logger: string } };
-    expect(log.method).toBe("notifications/message");
-    expect(log.params.level).toBe("error");
-    expect(log.params.data).toBe("INVALID_ARGS: bad input");
-    expect(log.params.logger).toBe("fake-svc");
+    expect(JSON.parse(stderr.trim())).toMatchObject({
+      method: "notifications/message",
+      params: { level: "error", data: "INVALID_ARGS: bad input", logger: "fake-svc" },
+    });
   });
 
   test("answers failures that are not domain errors with a fail-closed INTERNAL_ERROR payload", async () => {
-    const errChunks: string[] = [];
-    const origErr = process.stderr.write;
-    process.stderr.write = ((chunk: string) => {
-      errChunks.push(String(chunk));
-      return true;
-    }) as typeof process.stderr.write;
-    const boom = fakeApp(async () => {
+    const boom = makeFakeMcpApp(async () => {
       throw new TypeError("boom-no-domain");
     });
-    let res: object | null = null;
-    try {
-      res = await executeToolCallRpcCore(boom, { name: "echo", args: {}, progressToken: undefined }, deps, undefined, undefined, () => {});
-    } finally {
-      process.stderr.write = origErr;
-    }
-    const payload = res as {
-      isError: boolean;
-      _meta: { outcome: string; retryable: boolean; trace_id: string };
-      content: { type: string; text: string }[];
-    };
-    expect(payload.isError).toBe(true);
-    expect(payload._meta.retryable).toBe(true);
-    const parsed = JSON.parse(payload.content[0]?.text ?? "{}") as { code: string; hint: string };
-    expect(parsed.code).toBe("INTERNAL_ERROR");
-    expect(parsed.hint).toBe("boom-no-domain");
+    const { result } = await captureStderr(() =>
+      executeToolCallRpcCore(boom, { name: "echo", args: {}, progressToken: undefined }, testRpcDeps, undefined, undefined, () => {}),
+    );
+    const payload = result as { isError: boolean; _meta: { retryable: boolean }; content: { text: string }[] };
+    expect(payload.isError && payload._meta.retryable).toBe(true);
+    expect(JSON.parse(payload.content[0]?.text ?? "{}")).toMatchObject({ code: "INTERNAL_ERROR", hint: "boom-no-domain" });
   });
 
   test("serves http transport with precise rpc error codes", async () => {
-    const app = fakeApp(async (_input, onProgress) => {
+    const app = makeFakeMcpApp(async (_input, onProgress) => {
       onProgress?.({ progress: 1, message: "tick" });
-      return okResult;
+      return okRpcResult;
     });
     const handle = await serveMcpHttp(app, { port: 0 });
     try {
-      const parseErr = await postRaw(handle.url, "not-json{{");
-      expect(parseErr.status).toBe(400);
-      expect(parseErr.wire.id).toBe(null);
-      expect(parseErr.wire.error?.code).toBe(-32700);
-      const invalidReq = await postRaw(handle.url, JSON.stringify({ jsonrpc: "2.0", id: 3 }));
-      expect(invalidReq.wire.id).toBe(3);
-      expect(invalidReq.wire.error?.code).toBe(-32600);
-      const unknownMethod = await postRaw(handle.url, JSON.stringify({ jsonrpc: "2.0", id: 4, method: "bogus" }));
+      const parseErr = await postWire(handle.url, "not-json{{");
+      expect(parseErr.status === 400 && parseErr.wire.id === null && parseErr.wire.error?.code === -32700).toBe(true);
+      const invalidReq = await postWire(handle.url, JSON.stringify({ jsonrpc: "2.0", id: 3 }));
+      expect(invalidReq.wire.id === 3 && invalidReq.wire.error?.code === -32600).toBe(true);
+      const unknownMethod = await postWire(handle.url, JSON.stringify({ jsonrpc: "2.0", id: 4, method: "bogus" }));
       expect(unknownMethod.wire.error?.code).toBe(-32601);
       expect(unknownMethod.wire.error?.message).toBe("Method not found: bogus");
-      const badParams = await postRaw(handle.url, JSON.stringify({ jsonrpc: "2.0", id: 5, method: "tools/call", params: {} }));
+      const badParams = await postWire(handle.url, JSON.stringify({ jsonrpc: "2.0", id: 5, method: "tools/call", params: {} }));
       expect(badParams.wire.error?.code).toBe(-32602);
-      const withProgress = await postRaw(
+      const withProgress = await postWire(
         handle.url,
         JSON.stringify({
           jsonrpc: "2.0",
@@ -213,18 +149,13 @@ describe("@dyffr/mcp rpc core and http transport", () => {
           params: { name: "echo", arguments: { _meta: { progressToken: "pt-1" } } },
         }),
       );
-      expect(withProgress.wire.id).toBe(6);
-      expect(withProgress.wire.error).toBe(undefined);
-      expect(withProgress.wire.result?.isError).toBe(false);
+      expect(withProgress.wire.id === 6 && withProgress.wire.error === undefined && withProgress.wire.result?.isError === false).toBe(true);
       expect(withProgress.wire.result?.content?.[0]?.text).toBe("@t1:1\n+ r1 v=1");
-      const notFound = await fetch(new URL("/other", handle.url), {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: "{}",
-      });
-      expect(notFound.status).toBe(404);
-      const wrongMethod = await fetch(handle.url, { method: "GET" });
-      expect(wrongMethod.status).toBe(405);
+      expect(
+        (await fetch(new URL("/other", handle.url), { method: "POST", headers: { "content-type": "application/json" }, body: "{}" }))
+          .status,
+      ).toBe(404);
+      expect((await fetch(handle.url, { method: "GET" })).status).toBe(405);
     } finally {
       await handle.stop();
     }
@@ -232,7 +163,7 @@ describe("@dyffr/mcp rpc core and http transport", () => {
 
   test("streams internal tool failures over sse with a rpc error payload", async () => {
     const handle = await serveMcpHttp(
-      fakeApp(async () => {
+      makeFakeMcpApp(async () => {
         throw new TypeError("boom-sse");
       }),
       { port: 0 },
@@ -243,14 +174,15 @@ describe("@dyffr/mcp rpc core and http transport", () => {
         headers: { "content-type": "application/json", accept: "text/event-stream" },
         body: JSON.stringify({ jsonrpc: "2.0", id: 9, method: "tools/call", params: { name: "echo", arguments: {} } }),
       });
-      expect(res.status).toBe(200);
-      expect(res.headers.get("content-type")).toBe("text/event-stream");
+      expect(res.status === 200 && res.headers.get("content-type") === "text/event-stream").toBe(true);
       const body = await res.text();
-      expect(body.startsWith("data: ")).toBe(true);
-      expect(body.endsWith("\n\n")).toBe(true);
-      expect(body).toContain('"id":9');
-      expect(body).toContain('"isError":true');
-      expect(body).toContain("boom-sse");
+      expect(
+        body.startsWith("data: ") &&
+          body.endsWith("\n\n") &&
+          body.includes('"id":9') &&
+          body.includes('"isError":true') &&
+          body.includes("boom-sse"),
+      ).toBe(true);
     } finally {
       await handle.stop();
     }
@@ -259,15 +191,15 @@ describe("@dyffr/mcp rpc core and http transport", () => {
   test("[MCP-004] rejects non-'2.0' jsonrpc versions with -32600 without invoking tool", async () => {
     let invoked = 0;
     const handle = await serveMcpHttp(
-      fakeApp(async () => {
+      makeFakeMcpApp(async () => {
         invoked += 1;
-        return okResult;
+        return okRpcResult;
       }),
       { port: 0 },
     );
     try {
       for (const badVersion of ["1.0", "3.0"] as const) {
-        const res = await postRaw(
+        const res = await postWire(
           handle.url,
           JSON.stringify({ jsonrpc: badVersion, id: "v-check", method: "tools/call", params: { name: "echo", arguments: {} } }),
         );
@@ -282,20 +214,19 @@ describe("@dyffr/mcp rpc core and http transport", () => {
 
   test("[MCP-005] answers uncaught driver/store throws over HTTP JSON POST with a JSON-RPC response, never HTTP 500 HTML", async () => {
     const handle = await serveMcpHttp(
-      fakeApp(async () => {
+      makeFakeMcpApp(async () => {
         throw new Error("backend list failed: 503");
       }),
       { port: 0 },
     );
     try {
-      const res = await fetch(handle.url, {
-        method: "POST",
-        headers: { "content-type": "application/json", accept: "application/json" },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 10, method: "tools/call", params: { name: "echo", arguments: {} } }),
-      });
-      expect(res.status).toBe(200);
-      expect(res.headers.get("content-type")).toContain("application/json");
-      const wire = JSON.parse(await res.text()) as RpcWire;
+      const { status, headers, raw } = await postJsonRpc(
+        handle.url,
+        JSON.stringify({ jsonrpc: "2.0", id: 10, method: "tools/call", params: { name: "echo", arguments: {} } }),
+        { accept: "application/json" },
+      );
+      expect(status === 200 && (headers.get("content-type") ?? "").includes("application/json")).toBe(true);
+      const wire = JSON.parse(raw) as RpcWire;
       expect(wire.result?.isError === true || wire.error?.code === -32603).toBe(true);
     } finally {
       await handle.stop();
@@ -304,12 +235,19 @@ describe("@dyffr/mcp rpc core and http transport", () => {
 
   test("[MCP-009] emits notifications/message diagnostics in-band over RPC notify callback and HTTP SSE", async () => {
     const notified: object[] = [];
-    const failing = fakeApp(async () => {
+    const failing = makeFakeMcpApp(async () => {
       throw new DyffrDomainError("ToolError", "INVALID_ARGS", "bad input", { retryable: false });
     });
-    await executeToolCallRpcCore(failing, { name: "echo", args: {}, progressToken: undefined }, deps, undefined, undefined, (payload) => {
-      notified.push(payload);
-    });
+    await executeToolCallRpcCore(
+      failing,
+      { name: "echo", args: {}, progressToken: undefined },
+      testRpcDeps,
+      undefined,
+      undefined,
+      (payload) => {
+        notified.push(payload);
+      },
+    );
     expect(notified.some((p) => (p as { method?: string }).method === "notifications/message")).toBe(true);
 
     const handle = await serveMcpHttp(failing, { port: 0 });
@@ -319,8 +257,7 @@ describe("@dyffr/mcp rpc core and http transport", () => {
         headers: { "content-type": "application/json", accept: "text/event-stream" },
         body: JSON.stringify({ jsonrpc: "2.0", id: 11, method: "tools/call", params: { name: "echo", arguments: {} } }),
       });
-      const sse = await res.text();
-      expect(sse).toContain("notifications/message");
+      expect(await res.text()).toContain("notifications/message");
     } finally {
       await handle.stop();
     }
@@ -329,9 +266,9 @@ describe("@dyffr/mcp rpc core and http transport", () => {
   test("[MCP-010] rejects non-primitive JSON-RPC id and primitive params with -32600 Invalid Request", async () => {
     let invoked = 0;
     const handle = await serveMcpHttp(
-      fakeApp(async () => {
+      makeFakeMcpApp(async () => {
         invoked += 1;
-        return okResult;
+        return okRpcResult;
       }),
       { port: 0 },
     );
@@ -342,7 +279,7 @@ describe("@dyffr/mcp rpc core and http transport", () => {
         '{"jsonrpc":"2.0","id":true,"method":"tools/list"}',
         '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":"x"}',
       ] as const) {
-        const res = await postRaw(handle.url, payload);
+        const res = await postWire(handle.url, payload);
         expect(res.wire.error?.code).toBe(-32600);
         expect(res.wire.result).toBe(undefined);
       }
@@ -354,17 +291,12 @@ describe("@dyffr/mcp rpc core and http transport", () => {
 
   test("[MCP-011] echoes >53-bit integer JSON-RPC ids without IEEE-754 precision loss", async () => {
     const handle = await serveMcpHttp(
-      fakeApp(async () => okResult),
+      makeFakeMcpApp(async () => okRpcResult),
       { port: 0 },
     );
     try {
       const bigId = "123456789012345678901234567890";
-      const res = await fetch(handle.url, {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: `{"jsonrpc":"2.0","id":${bigId},"method":"tools/list"}`,
-      });
-      const raw = await res.text();
+      const { raw } = await postJsonRpc(handle.url, `{"jsonrpc":"2.0","id":${bigId},"method":"tools/list"}`);
       expect(raw).toContain(`"id":${bigId}`);
       expect(raw).not.toContain("e+");
     } finally {
@@ -374,21 +306,20 @@ describe("@dyffr/mcp rpc core and http transport", () => {
 
   test("[MCP-012] handles valid JSON containing __proto__ or constructor keys without -32700 or id:null", async () => {
     const handle = await serveMcpHttp(
-      fakeApp(async () => okResult),
+      makeFakeMcpApp(async () => okRpcResult),
       { port: 0 },
     );
     try {
-      const protoBody =
-        '{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"echo","arguments":{"_sync":{"__proto__":{"polluted":true}}}}}';
-      const r1 = await postRaw(handle.url, protoBody);
-      expect(r1.wire.id).toBe(9);
-      expect(r1.wire.error?.code).not.toBe(-32700);
-
-      const ctorBody =
-        '{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"echo","arguments":{"_sync":{"constructor":{"x":1}}}}}';
-      const r2 = await postRaw(handle.url, ctorBody);
-      expect(r2.wire.id).toBe(10);
-      expect(r2.wire.error?.code).not.toBe(-32700);
+      const r1 = await postWire(
+        handle.url,
+        '{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"echo","arguments":{"_sync":{"__proto__":{"polluted":true}}}}}',
+      );
+      expect(r1.wire.id === 9 && r1.wire.error?.code !== -32700).toBe(true);
+      const r2 = await postWire(
+        handle.url,
+        '{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"echo","arguments":{"_sync":{"constructor":{"x":1}}}}}',
+      );
+      expect(r2.wire.id === 10 && r2.wire.error?.code !== -32700).toBe(true);
     } finally {
       await handle.stop();
     }

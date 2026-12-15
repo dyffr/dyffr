@@ -1,23 +1,14 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { type EntityRecord, type JsonObject, PROTOCOL_VERSION, type StoreBundle } from "@dyffr/contracts";
+import { type EntityRecord, PROTOCOL_VERSION } from "@dyffr/contracts";
 import { createShopApp } from "../../../examples/shop/src/shop.wire";
+import { EmptyFilterSchema, makeThrowingStore } from "../../../scripts/test-helpers";
 import { assertOracleParity, withEnv, withTempDir } from "../../../scripts/test-invariants";
 import { bindEntityPolicy } from "../../codec/src/index";
 import { dyffr } from "../../sdk/src/index";
 import { createMemoryStore } from "../../store/src/index";
 import { createMcpClientProxy, serveMcp } from "../src/index";
-
-type McpCallResult = Awaited<ReturnType<ReturnType<typeof createMcpClientProxy>["call"]>>;
-
-async function callMcpTool(url: string, name: string, args: Record<string, unknown>): Promise<McpCallResult> {
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
-  });
-  return ((await res.json()) as { readonly result: McpCallResult }).result;
-}
+import { callMcpTool, postJsonRpc } from "./fixtures";
 
 describe("@dyffr/mcp", () => {
   test("[MCP-002] HTTP notifications, replica oracle parity, --have compaction recovery, and failover conflict", async () => {
@@ -94,37 +85,24 @@ describe("@dyffr/mcp", () => {
         const handleA = await serveMcp(createShopApp(storeOpts), { transport: "http", port: 0 });
         const handleB = await serveMcp(createShopApp(storeOpts), { transport: "http", port: 0 });
         if (handleA === undefined || handleB === undefined) throw new TypeError("failed to start MCP HTTP handles");
-        const callAs = async (
-          url: string,
-          name: string,
-          args: Record<string, unknown>,
-          headers: Record<string, string> = {},
-        ): Promise<McpCallResult> => {
-          const res = await fetch(url, {
-            method: "POST",
-            headers: { "content-type": "application/json", ...headers },
-            body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
-          });
-          return ((await res.json()) as { readonly result: McpCallResult }).result;
-        };
         try {
-          const readA0 = await callAs(handleA.url, "orders", { _sync: { budget: 10000 } });
+          const readA0 = await callMcpTool(handleA.url, "orders", { _sync: { budget: 10000 } });
           const tokA0 = (readA0.content[0]?.text.split("\n")[0] ?? "").slice(1);
-          const steadyHeal = await callAs(handleA.url, "orders", { _sync: { since: tokA0, have: "dead0000:0" } });
+          const steadyHeal = await callMcpTool(handleA.url, "orders", { _sync: { since: tokA0, have: "dead0000:0" } });
           expect(steadyHeal.isError).toBe(false);
           expect(steadyHeal.content[0]?.text).toContain("+ ord-001");
 
-          const mutB = await callAs(handleB.url, "updateOrder", {
+          const mutB = await callMcpTool(handleB.url, "updateOrder", {
             id: "ord-004",
             status: "shipped",
             _sync: { op_id: "op-desync-b" },
           });
           expect(mutB.isError).toBe(false);
 
-          const readAAfter = await callAs(handleA.url, "orders", { _sync: { budget: 10000 } });
+          const readAAfter = await callMcpTool(handleA.url, "orders", { _sync: { budget: 10000 } });
           expect(readAAfter.content[0]?.text).toMatch(/ord-004.*status="shipped"/);
 
-          const staleA = await callAs(handleA.url, "updateOrder", {
+          const staleA = await callMcpTool(handleA.url, "updateOrder", {
             id: "ord-002",
             status: "packed",
             _sync: { if_state: tokA0, op_id: "op-desync-stale-a" },
@@ -132,13 +110,9 @@ describe("@dyffr/mcp", () => {
           expect(staleA.isError).toBe(true);
           expect(staleA._meta?.outcome).toBe("CONFLICT");
 
-          const op1 = await callAs(handleA.url, "updateOrder", {
-            id: "spam-07",
-            status: "packed",
-            _sync: { op_id: "op-mcp-fp-1" },
-          });
+          const op1 = await callMcpTool(handleA.url, "updateOrder", { id: "spam-07", status: "packed", _sync: { op_id: "op-mcp-fp-1" } });
           expect(op1.isError).toBe(false);
-          const opMismatch = await callAs(handleA.url, "updateOrder", {
+          const opMismatch = await callMcpTool(handleA.url, "updateOrder", {
             id: "spam-08",
             status: "canceled",
             _sync: { op_id: "op-mcp-fp-1" },
@@ -146,7 +120,7 @@ describe("@dyffr/mcp", () => {
           expect(opMismatch.isError).toBe(true);
           expect(opMismatch.content[0]?.text).toContain("OP_ID_CONFLICT");
 
-          const p1Read = await callAs(
+          const p1Read = await callMcpTool(
             handleA.url,
             "orders",
             { _sync: { fields: ["id", "status"] } },
@@ -154,7 +128,7 @@ describe("@dyffr/mcp", () => {
           );
           const p1Tok = (p1Read.content[0]?.text.split("\n")[0] ?? "").slice(1);
           const p1Bare = p1Tok.includes("/") ? p1Tok.slice(p1Tok.indexOf("/") + 1) : p1Tok;
-          const p2BareMut = await callAs(
+          const p2BareMut = await callMcpTool(
             handleA.url,
             "updateOrder",
             { id: "ord-003", status: "shipped", _sync: { if_state: p1Bare, op_id: "op-xp-bare" } },
@@ -172,55 +146,33 @@ describe("@dyffr/mcp", () => {
 
   test("[MCP-005] serveMcp HTTP returns JSON-RPC ERROR (never HTTP 500 HTML) when driver fetch or store adapter throws", async () => {
     const Policy = bindEntityPolicy<EntityRecord>("Item", { key: "id" }, ["id", "status"]);
-    const emptyFilters = { type: "object" as const, properties: {}, decode: (v: JsonObject) => ({ value: v }) };
-    const badStore: StoreBundle = {
-      ...createMemoryStore(),
-      baselines: {
-        getBaseline: async () => {
-          throw new Error("redis down");
-        },
-        putBaseline: async () => {
-          throw new Error("s3 down");
-        },
-        getScopeMeta: async () => {
-          throw new Error("redis down");
-        },
-        putScopeMeta: async () => {
-          throw new Error("s3 down");
-        },
-      },
-    };
     const fetchThrowApp = dyffr
       .app({ name: "err-http-fetch", version: PROTOCOL_VERSION, store: createMemoryStore() })
       .authz(async () => ({ principal: "p", scope: "s" }))
       .entity(Policy)
       .query("items", {
-        filters: emptyFilters,
+        filters: EmptyFilterSchema,
         fetch: async () => {
           throw new Error("backend list failed: 503");
         },
       });
     const storeThrowApp = dyffr
-      .app({ name: "err-http-store", version: PROTOCOL_VERSION, store: badStore })
+      .app({ name: "err-http-store", version: PROTOCOL_VERSION, store: makeThrowingStore() })
       .authz(async () => ({ principal: "p", scope: "s" }))
       .entity(Policy)
-      .query("items", {
-        filters: emptyFilters,
-        fetch: async () => ({ entities: [{ id: "i-1", status: "open" }], cas: "v1" }),
-      });
+      .query("items", { filters: EmptyFilterSchema, fetch: async () => ({ entities: [{ id: "i-1", status: "open" }], cas: "v1" }) });
 
     for (const app of [fetchThrowApp, storeThrowApp] as const) {
       const handle = await serveMcp(app, { transport: "http", port: 0 });
       if (handle === undefined) throw new TypeError("failed to start MCP HTTP handle");
       try {
-        const res = await fetch(handle.url, {
-          method: "POST",
-          headers: { "content-type": "application/json", accept: "application/json" },
-          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "items", arguments: {} } }),
-        });
-        expect(res.status).toBe(200);
-        expect(res.headers.get("content-type")).toContain("application/json");
-        const wire = (await res.json()) as { result?: McpCallResult };
+        const { status, headers, raw } = await postJsonRpc(
+          handle.url,
+          JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "items", arguments: {} } }),
+          { accept: "application/json" },
+        );
+        expect(status === 200 && (headers.get("content-type") ?? "").includes("application/json")).toBe(true);
+        const wire = JSON.parse(raw) as { result?: { isError?: boolean; _meta?: { outcome?: string } } };
         expect(wire.result?.isError).toBe(true);
         expect(wire.result?._meta?.outcome).toBe("ERROR");
       } finally {

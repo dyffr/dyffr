@@ -137,11 +137,23 @@ function createRedisIntents(client: RedisClientAdapter, prefix: string, ttlSecon
       const key = buildRedisKeyCore(prefix, record.protocolVer, "intent", record.scope, record.opId);
       const encoded = encodeBase64Url(deps.encodeIntent(record));
       if (client.setNx !== undefined) return client.setNx(key, encoded, ttlSeconds);
-      const existing = await client.get(key);
-      if (existing !== null) return false;
-      await client.set(key, encoded);
-      if (ttlSeconds !== undefined && ttlSeconds > 0) await client.expire(key, ttlSeconds);
-      return true;
+      const prev = fallbackLocks.get(key) ?? Promise.resolve();
+      const task = prev.then(async (): Promise<boolean> => {
+        const existing = await client.get(key);
+        if (existing !== null) return false;
+        await client.set(key, encoded);
+        if (ttlSeconds !== undefined && ttlSeconds > 0) await client.expire(key, ttlSeconds);
+        return true;
+      });
+      const derived = task.then(
+        () => undefined,
+        () => undefined,
+      );
+      fallbackLocks.set(key, derived);
+      void derived.finally(() => {
+        if (fallbackLocks.get(key) === derived) fallbackLocks.delete(key);
+      });
+      return task;
     },
     finalizeIntent: async (ver, scope, opId, update) => {
       const key = buildRedisKeyCore(prefix, ver, "intent", scope, opId);
@@ -165,6 +177,8 @@ function createRedisIntents(client: RedisClientAdapter, prefix: string, ttlSecon
     },
   };
 }
+
+const fallbackLocks = new Map<string, Promise<void>>();
 
 export function createRedisStoreCore(options: RedisStoreOptions, deps: RedisStoreDeps): StoreBundle {
   const client = options?.client ?? defaultClientAdapter(options?.url);

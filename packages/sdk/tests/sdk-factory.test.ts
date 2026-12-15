@@ -11,22 +11,9 @@ import {
   encodeBase64Url,
   encodeUtf8,
 } from "@dyffr/contracts";
+import { type IdArgs, IdArgsSchema, captureThrown, expectRejection } from "../../../scripts/test-helpers";
 import { withTempDir } from "../../../scripts/test-invariants";
 import { Store, dyffr } from "../src/index";
-
-interface EdgeArgs extends EntityRecord {
-  readonly id: string;
-}
-
-const EdgeArgsSchema: JsonSchemaSpec<EdgeArgs> = {
-  type: "object",
-  properties: { id: { type: "string" } },
-  required: ["id"],
-  decode: (v: JsonObject): StandardSchemaResult<EdgeArgs> =>
-    typeof v["id"] === "string" && v["id"].length > 0
-      ? { value: { id: v["id"] } }
-      : { issues: [{ message: "id is required", path: ["id"] }] },
-};
 
 const EdgePolicy = bindEntityPolicy<EntityRecord>("Edge", { key: "id" });
 
@@ -38,15 +25,6 @@ const EdgeFilters: JsonSchemaSpec<{ readonly mode?: string | undefined }> = {
   decode: (v: JsonObject): StandardSchemaResult<{ readonly mode?: string | undefined }> =>
     v["mode"] === "full" ? { value: { mode: "full" } } : { issues: [{ message: "mode must be full", path: ["mode"] }] },
 };
-
-async function failureOf(fn: () => Promise<unknown>): Promise<unknown> {
-  try {
-    await fn();
-  } catch (err) {
-    return err;
-  }
-  throw new TypeError("expected promise rejection");
-}
 
 async function expectConflict(result: Promise<TransportInvocationResult>, code: string): Promise<TransportInvocationResult> {
   const res = await result;
@@ -151,19 +129,14 @@ describe("sdk app builder edges", () => {
         .app({ name: "edge-app", version: PROTOCOL_VERSION, capabilities: { wal: false } })
         .entity(EdgePolicy)
         .mutate("patchEdge", {
-          args: EdgeArgsSchema,
+          args: IdArgsSchema,
           readScope: "edges",
           writeScope: () => ({}),
-          targetKey: (a: EdgeArgs) => a.id,
+          targetKey: (a: IdArgs) => a.id,
           requireOpId: true,
           run: async () => ({ kind: "committed", cas: "v1", entities: [] }),
         });
-    let thrown: unknown = null;
-    try {
-      build();
-    } catch (err) {
-      thrown = err;
-    }
+    const thrown = captureThrown(build);
     expect(thrown instanceof CodecError).toBe(true);
     expect((thrown as CodecError).code).toBe("INVALID_POLICY");
     expect((thrown as Error).message).toContain("op-id");
@@ -177,7 +150,7 @@ describe("sdk app builder edges", () => {
         filters: { type: "object", properties: {}, decode: (v: JsonObject) => ({ value: v }) },
         fetch: async () => ({ entities: [{ id: "e-1" }], cas: "v1" }),
       });
-    const err = await failureOf(() => app.invoke({ command: "edges", args: {}, sync: {}, traceId: "tr-authz" }));
+    const err = await expectRejection(() => app.invoke({ command: "edges", args: {}, sync: {}, traceId: "tr-authz" }));
     expect(err instanceof CodecError).toBe(true);
     expect((err as Error).message).toContain("authz handler not configured");
     expect((err as CodecError).code).toBe("UNAUTHENTICATED");
@@ -193,10 +166,10 @@ describe("sdk app builder edges", () => {
         fetch: async () => ({ entities: [{ id: "e-1" }], cas: "v1" }),
       })
       .mutate("patchEdge", {
-        args: EdgeArgsSchema,
+        args: IdArgsSchema,
         readScope: "edges",
         writeScope: () => ({}),
-        targetKey: (a: EdgeArgs) => a.id,
+        targetKey: (a: IdArgs) => a.id,
         run: async () => ({ kind: "committed", cas: "v2", entities: [] }),
       });
     const res = await expectConflict(

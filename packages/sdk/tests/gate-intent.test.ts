@@ -2,16 +2,9 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { bindEntityPolicy } from "@dyffr/codec";
-import {
-  type AuthzIdentity,
-  type EntityRecord,
-  type JsonObject,
-  type JsonSchemaSpec,
-  PROTOCOL_VERSION,
-  type StandardSchemaResult,
-  type TransportApp,
-} from "@dyffr/contracts";
+import { type AuthzIdentity, type EntityRecord, PROTOCOL_VERSION, type TransportApp } from "@dyffr/contracts";
 import { parseToken } from "@dyffr/viewsig";
+import { EmptyFilterSchema, IdArgsSchema } from "../../../scripts/test-helpers";
 import { type DriverFetchResult, dyffr } from "../src/index";
 
 const TaskPolicy = bindEntityPolicy<EntityRecord>("Task", { key: "id", volatile: ["updatedAt"] }, ["id", "etaMin", "status", "updatedAt"]);
@@ -21,20 +14,6 @@ const TASK_PENDING: readonly EntityRecord[] = [{ id: "t-1", etaMin: 20, status: 
 const TASK_ETA_MOVED: readonly EntityRecord[] = [{ id: "t-1", etaMin: 12, status: "pending", updatedAt: "u1" }];
 
 const IDENTITY: AuthzIdentity = { principal: "p-gate", scope: "gate-scope" };
-
-const TasksFilterSchema: JsonSchemaSpec<EntityRecord> = {
-  type: "object",
-  properties: {},
-  decode: (v: JsonObject): StandardSchemaResult<EntityRecord> => ({ value: v }),
-};
-
-const TaskArgsSchema: JsonSchemaSpec<EntityRecord> = {
-  type: "object",
-  properties: { id: { type: "string" } },
-  required: ["id"],
-  decode: (v: JsonObject): StandardSchemaResult<EntityRecord> =>
-    typeof v["id"] === "string" ? { value: { id: v["id"] } } : { issues: [{ message: "id required", path: ["id"] }] },
-};
 
 function buildGateApp(): {
   readonly app: TransportApp;
@@ -48,11 +27,11 @@ function buildGateApp(): {
     .authz(async () => IDENTITY)
     .entity(TaskPolicy)
     .query("tasks", {
-      filters: TasksFilterSchema,
+      filters: EmptyFilterSchema,
       fetch: async () => live,
     })
     .mutate("bumpTask", {
-      args: TaskArgsSchema,
+      args: IdArgsSchema,
       readScope: "tasks",
       writeScope: () => ({}),
       targetKey: (a: EntityRecord) => String(a["id"]),

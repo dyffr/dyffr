@@ -1,6 +1,7 @@
 import {
   BIN_FORMAT_VERSION,
   DYFI_MAGIC,
+  DYFR_MAGIC,
   type IntentRecord,
   type IntentStatus,
   type JsonObject,
@@ -95,7 +96,7 @@ export function encodeIntentRecordCore(record: IntentRecord): Uint8Array {
   const mac = toHex(blake3Digest(encodeCbor(obj), 16));
   const payload = encodeCbor([mac, obj]);
   const out = new Uint8Array(10 + payload.length);
-  out.set(encodeUtf8(DYFI_MAGIC), 0);
+  out.set(encodeUtf8(DYFR_MAGIC), 0);
   const dv = new DataView(out.buffer);
   dv.setUint16(4, record.protocolVer, false);
   dv.setUint32(6, payload.length, false);
@@ -105,7 +106,8 @@ export function encodeIntentRecordCore(record: IntentRecord): Uint8Array {
 
 export function decodeIntentRecordCore(bytes: Uint8Array): IntentRecord {
   if (bytes.length < 10) throw new StoreError("CORRUPT_RECORD", "Truncated DYFI record header");
-  if (decodeUtf8(bytes.subarray(0, 4)) !== DYFI_MAGIC) throw new StoreError("CORRUPT_RECORD", "Invalid DYFI magic");
+  const magic = decodeUtf8(bytes.subarray(0, 4));
+  if (magic !== DYFR_MAGIC && magic !== DYFI_MAGIC) throw new StoreError("CORRUPT_RECORD", "Invalid DYFR magic");
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (dv.getUint16(4, false) !== BIN_FORMAT_VERSION) throw new StoreError("CORRUPT_RECORD", "Unsupported DYFI version");
   const payloadLen = dv.getUint32(6, false);

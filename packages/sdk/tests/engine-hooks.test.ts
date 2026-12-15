@@ -1,55 +1,26 @@
 import { describe, expect, test } from "bun:test";
-import { type CodecInstance, bindEntityPolicy, computeScope, createCodec } from "@dyffr/codec";
+import { bindEntityPolicy, computeScope } from "@dyffr/codec";
 import {
-  type AuthzIdentity,
   type EntityRecord,
-  type JsonObject,
-  type JsonSchemaSpec,
   PROTOCOL_VERSION,
   type ProtocolVersion,
-  type StandardSchemaResult,
   type StoreBundle,
   type TransportApp,
   type TransportInvocationResult,
-  encodeBase64Url,
-  encodeUtf8,
 } from "@dyffr/contracts";
 import { createMemoryStore } from "@dyffr/store";
 import { parseToken } from "@dyffr/viewsig";
+import { EmptyFilterSchema, IdArgsSchema, makeTaskRecord, makeThrowingStore } from "../../../scripts/test-helpers";
 import { type DriverFetchResult, dyffr } from "../src/index";
+import { TEST_IDENTITY, makeCodecHarness } from "./fixtures";
 
 const ItemPolicy = bindEntityPolicy<EntityRecord>("Item", { key: "id", volatile: ["rev"] }, ["id", "rev", "etaMin", "status"]);
-
-const itemCrypto = {
-  hmac: (value: string, fieldPath?: string): string => `hmac:${encodeBase64Url(encodeUtf8(`eh|${fieldPath ?? ""}|${value}`))}`,
-  versionId: (value: string): string => `ever:${encodeBase64Url(encodeUtf8(value))}`,
-};
-
-const itemCodec: CodecInstance<EntityRecord> = createCodec<EntityRecord>(ItemPolicy, {
-  crypto: itemCrypto,
-  protocolVer: PROTOCOL_VERSION,
-});
+const { codec: itemCodec } = makeCodecHarness(ItemPolicy, "items");
 
 const ITEMS: readonly EntityRecord[] = [
   { id: "i-1", rev: "r1", etaMin: 30, status: "open" },
   { id: "i-2", rev: "r1", etaMin: 45, status: "open" },
 ];
-
-const IDENTITY: AuthzIdentity = { principal: "p-eh", scope: "eh-scope" };
-
-const ItemsFilterSchema: JsonSchemaSpec<EntityRecord> = {
-  type: "object",
-  properties: {},
-  decode: (v: JsonObject): StandardSchemaResult<EntityRecord> => ({ value: v }),
-};
-
-const ItemArgsSchema: JsonSchemaSpec<EntityRecord> = {
-  type: "object",
-  properties: { id: { type: "string" } },
-  required: ["id"],
-  decode: (v: JsonObject): StandardSchemaResult<EntityRecord> =>
-    typeof v["id"] === "string" ? { value: { id: v["id"] } } : { issues: [{ message: "id required", path: ["id"] }] },
-};
 
 interface StoreReadSpy {
   readonly bundle: StoreBundle;
@@ -95,10 +66,10 @@ function buildHookApp(
   let runs = 0;
   const app = dyffr
     .app({ name: "hook-app", version: PROTOCOL_VERSION, store })
-    .authz(async () => IDENTITY)
+    .authz(async () => TEST_IDENTITY)
     .entity(ItemPolicy)
     .query("items", {
-      filters: ItemsFilterSchema,
+      filters: EmptyFilterSchema,
       fetchBaseline: hooks.fetchBaseline,
       assertVisibility: hooks.assertVisibility,
       resolveScopeMeta: async () => null,
@@ -108,7 +79,7 @@ function buildHookApp(
       },
     })
     .mutate("patchItem", {
-      args: ItemArgsSchema,
+      args: IdArgsSchema,
       readScope: "items",
       writeScope: () => ({}),
       targetKey: (a: EntityRecord) => String(a["id"]),
@@ -181,10 +152,10 @@ describe("sdk driver if-none-match cas", () => {
     const store = createMemoryStore();
     const app = dyffr
       .app({ name: "have-cas-app", version: PROTOCOL_VERSION, store })
-      .authz(async () => IDENTITY)
+      .authz(async () => TEST_IDENTITY)
       .entity(ItemPolicy)
       .query("items", {
-        filters: ItemsFilterSchema,
+        filters: EmptyFilterSchema,
         fetch: async (params) => (params.ifNoneMatchCas === "v1" ? { notModified: true } : { entities: ITEMS, cas: "v1" }),
       });
     const base = await queryItems(app, { format: "compact" }, "have-base");
@@ -208,10 +179,10 @@ describe("sdk driver if-none-match cas", () => {
     };
     const app = dyffr
       .app({ name: "win-up-app", version: PROTOCOL_VERSION, store })
-      .authz(async () => IDENTITY)
+      .authz(async () => TEST_IDENTITY)
       .entity(ItemPolicy)
       .query("items", {
-        filters: ItemsFilterSchema,
+        filters: EmptyFilterSchema,
         fetch: async () => live,
       });
     const t0 = await queryItems(app, { fields: ["status"], budget: 1, format: "compact" }, "win-up-0");
@@ -246,23 +217,7 @@ describe("sdk driver if-none-match cas", () => {
   });
 
   test("[MCP-005] uncaught driver fetch/run and store adapter exceptions return ERROR outcome", async () => {
-    const badStore: StoreBundle = {
-      ...createMemoryStore(),
-      baselines: {
-        getBaseline: async () => {
-          throw new Error("redis down");
-        },
-        putBaseline: async () => {
-          throw new Error("s3 down");
-        },
-        getScopeMeta: async () => {
-          throw new Error("redis down");
-        },
-        putScopeMeta: async () => {
-          throw new Error("s3 down");
-        },
-      },
-    };
+    const badStore = makeThrowingStore();
     const caught = async (
       run: () => Promise<TransportInvocationResult>,
     ): Promise<{ threw: unknown; result: TransportInvocationResult | null }> => {
@@ -275,10 +230,10 @@ describe("sdk driver if-none-match cas", () => {
 
     const storeThrowApp = dyffr
       .app({ name: "err-store-app", version: PROTOCOL_VERSION, store: badStore })
-      .authz(async () => IDENTITY)
+      .authz(async () => TEST_IDENTITY)
       .entity(ItemPolicy)
       .query("items", {
-        filters: ItemsFilterSchema,
+        filters: EmptyFilterSchema,
         fetch: async () => ({ entities: ITEMS, cas: "v1" }),
       });
     const qStore = await caught(() => queryItems(storeThrowApp, {}, "err-store"));
@@ -288,17 +243,17 @@ describe("sdk driver if-none-match cas", () => {
 
     const fetchThrowApp = dyffr
       .app({ name: "err-fetch-app", version: PROTOCOL_VERSION, store: badStore })
-      .authz(async () => IDENTITY)
+      .authz(async () => TEST_IDENTITY)
       .entity(ItemPolicy)
       .query("items", {
-        filters: ItemsFilterSchema,
+        filters: EmptyFilterSchema,
         resolveScopeMeta: async () => null,
         fetch: async () => {
           throw new Error("backend 503");
         },
       })
       .mutate("patchItem", {
-        args: ItemArgsSchema,
+        args: IdArgsSchema,
         readScope: "items",
         writeScope: () => ({}),
         targetKey: (a: EntityRecord) => String(a["id"]),
@@ -336,7 +291,7 @@ describe("sdk engine override hooks", () => {
     const sinceRes = await queryItems(app, { since: base.frame?.token ?? "", fields: ["etaMin"], format: "compact" }, "sdk4-since");
     expect(sinceRes.exitCode).toBe(0);
     expect(sinceRes.frame?.kind).toBe("delta");
-    const scope = computeScope(PROTOCOL_VERSION, "items", {}, IDENTITY, itemCodec.schemaHash);
+    const scope = computeScope(PROTOCOL_VERSION, "items", {}, TEST_IDENTITY, itemCodec.schemaHash);
     const windowed = itemCodec.frame({
       scope,
       prev: null,
@@ -353,5 +308,99 @@ describe("sdk engine override hooks", () => {
     expect(runCount()).toBe(1);
     expect(spy.baselineReads()).toBe(0);
     expect(spy.scopeMetaReads()).toBe(0);
+  });
+
+  test("[SDK-008] volatile field in sync.fields bypasses unchanged shortcut and emits live values on CAS-unchanged widening", async () => {
+    const VolPolicy = bindEntityPolicy<EntityRecord>("Vol", { key: "id", volatile: ["etaMin"] }, ["id", "status", "etaMin"]);
+    let liveEta = 111;
+    const app = dyffr
+      .app({ name: "vol-cas-unchanged", version: PROTOCOL_VERSION, store: createMemoryStore() })
+      .authz(async () => TEST_IDENTITY)
+      .entity(VolPolicy)
+      .query("items", {
+        filters: EmptyFilterSchema,
+        fetch: async () => ({ entities: [{ id: "i-1", status: "open", etaMin: liveEta }], cas: "v1" }),
+      });
+    const base = await queryItems(app, { fields: ["status", "etaMin"], format: "compact" }, "v-a0");
+    liveEta = 222;
+    const poll = await queryItems(app, { since: base.frame?.token ?? "", fields: ["status", "etaMin"], format: "compact" }, "v-a1");
+    expect(poll.frame?.text !== "=" && (poll.frame?.text ?? "").includes("222")).toBe(true);
+    liveEta = 111;
+    const narrow = await queryItems(app, { fields: ["status"], format: "compact" }, "v-b0");
+    liveEta = 444;
+    const widened = await queryItems(app, { since: narrow.frame?.token ?? "", fields: ["status", "etaMin"], format: "compact" }, "v-b1");
+    expect((widened.frame?.text ?? "").includes("444") && !(widened.frame?.text ?? "").includes("111")).toBe(true);
+  });
+
+  test("[SDK-009] windowed --since omits ifNoneMatchCas and detects upstream state change even when CAS matches", async () => {
+    let liveStatus = "pending";
+    const seen: (string | undefined)[] = [];
+    const app = dyffr
+      .app({ name: "win-stale-up", version: PROTOCOL_VERSION, store: createMemoryStore() })
+      .authz(async () => TEST_IDENTITY)
+      .entity(ItemPolicy)
+      .query("items", {
+        filters: EmptyFilterSchema,
+        fetch: async (params) => {
+          seen.push(params.ifNoneMatchCas);
+          return {
+            entities: [
+              { id: "i-1", rev: "r1", etaMin: 30, status: liveStatus },
+              { id: "i-2", rev: "r1", etaMin: 45, status: "pending" },
+            ],
+            cas: "v1",
+          };
+        },
+      });
+    const win = await queryItems(app, { fields: ["status"], budget: 1, format: "compact" }, "wu-0");
+    liveStatus = "packed";
+    const poll = await queryItems(app, { since: win.frame?.token ?? "", fields: ["status"], budget: 1, format: "compact" }, "wu-1");
+    expect(seen.at(-1)).toBe(undefined);
+    expect(poll.frame?.kind).toBe("delta");
+    expect(poll.frame?.text ?? "").toContain('~ i-1 /status: "pending"→"packed"');
+  });
+
+  test("[SDK-010] open-schema d<Fields4> windowed slice emits =:<NewCAS> without false displacement after priority shift", async () => {
+    const TaskOpen = dyffr.bind("Task", {
+      key: "id",
+      identity: ["worker", "shift"],
+      volatile: ["etaMin", "updatedAt"],
+      secret: ["pin"],
+      noise: ["reqId"],
+      keyedMaps: { loads: "pallet" },
+    });
+    let cas = "v1";
+    let rows: EntityRecord[] = [
+      makeTaskRecord("tsk-001", "night", "t1"),
+      makeTaskRecord("tsk-002", "day", "t1"),
+      makeTaskRecord("tsk-003", "day", "t1"),
+      makeTaskRecord("tsk-004", "day", "t1"),
+      ...Array.from({ length: 16 }, (_, i) => makeTaskRecord(`bulk-${String(i + 1).padStart(2, "0")}`, "day", "t1")),
+    ];
+    const app = dyffr
+      .app({ name: "open-vol", version: PROTOCOL_VERSION, store: createMemoryStore() })
+      .authz(async () => TEST_IDENTITY)
+      .entity(TaskOpen)
+      .query("tasks", {
+        filters: EmptyFilterSchema,
+        priority: (t) => (t["shift"] === "night" ? 0 : 1),
+        fetch: async () => ({ entities: rows, cas }),
+      });
+    const view = { fields: ["status", "site", "loads", "etaMin"], budget: 75, format: "compact" as const };
+    const q1 = await app.invoke({ command: "tasks", args: {}, sync: view, traceId: "ov-1" });
+    rows = [
+      makeTaskRecord("tsk-001", "night", "t1"),
+      makeTaskRecord("tsk-002", "day", "t1"),
+      makeTaskRecord("tsk-003", "day", "t1"),
+      makeTaskRecord("tsk-004", "night", "t1"),
+    ];
+    cas = "v2";
+    const q2 = await app.invoke({ command: "tasks", args: {}, sync: { ...view, since: q1.frame?.token ?? "" }, traceId: "ov-2" });
+    expect(q2.frame?.token ?? "").toContain("~d");
+    rows = rows.map((r) => (r["id"] === "tsk-001" ? { ...r, updatedAt: "t2" } : r));
+    cas = "v3";
+    const q3 = await app.invoke({ command: "tasks", args: {}, sync: { ...view, since: q2.frame?.token ?? "" }, traceId: "ov-3" });
+    expect(q3.frame?.text).toBe("=:v3");
+    expect(q3.frame?.text ?? "").not.toMatch(/^< /m);
   });
 });

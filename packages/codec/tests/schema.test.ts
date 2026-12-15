@@ -1,17 +1,14 @@
 import { describe, expect, it } from "bun:test";
-import { createHmac } from "node:crypto";
 import {
-  type CryptoProvider,
   type EntityRecord,
   type JsonObject,
   type JsonSchemaObject,
   type StandardSchemaLike,
   ViewSigError,
-  encodeBase64Url,
-  encodeUtf8,
   isJsonObject,
 } from "@dyffr/contracts";
 import { assertVisible, parseToken } from "@dyffr/viewsig";
+import { makeMockCrypto } from "../../../scripts/test-helpers";
 import { assertDomainErrorCode, assertIdempotent, assertNoSecretLeak } from "../../../scripts/test-invariants";
 import {
   bindEntityPolicy,
@@ -28,24 +25,6 @@ import {
   projectSync,
   validateWithSchema,
 } from "../src/index";
-
-function createTestCrypto(secretKeyBytes: Uint8Array): CryptoProvider {
-  return {
-    hmac: (value: string, fieldPath = ""): string => {
-      const domainInput = encodeUtf8(`dyffr:v1:${fieldPath}\0${value}`);
-      const full = new Uint8Array(createHmac("sha256", secretKeyBytes).update(domainInput).digest());
-      return `hmac:${encodeBase64Url(full.subarray(0, 16))}`;
-    },
-    versionId: (value: string): string => {
-      const full = new Uint8Array(
-        createHmac("sha256", secretKeyBytes)
-          .update(encodeUtf8(`dyffr:ver:v1\0${value}`))
-          .digest(),
-      );
-      return `ver:${encodeBase64Url(full.subarray(0, 16))}`;
-    },
-  };
-}
 
 describe("CODEC-SCHEMA-AND-PROJECTIONS", () => {
   it("[CODEC-001] sparse policy defaults unlisted fields to semantic with wildcard support and zero heuristics", async () => {
@@ -84,7 +63,7 @@ describe("CODEC-SCHEMA-AND-PROJECTIONS", () => {
   });
 
   it("[CODEC-002] pi_sync, pi_pred, pi_cas, and pi_render isolate volatile, writableVolatile, secret, and noise", () => {
-    const crypto = createTestCrypto(encodeUtf8("0123456789abcdef0123456789abcdef"));
+    const crypto = makeMockCrypto("0123456789abcdef0123456789abcdef");
     const policy = bindEntityPolicy(
       "order",
       {
@@ -136,7 +115,7 @@ describe("CODEC-SCHEMA-AND-PROJECTIONS", () => {
   });
 
   it("[CODEC-003] secret fields produce domain-separated HMAC-SHA256 digests and never leak plaintext", async () => {
-    const crypto = createTestCrypto(encodeUtf8("abcdef0123456789abcdef0123456789"));
+    const crypto = makeMockCrypto("abcdef0123456789abcdef0123456789");
     const policy = bindEntityPolicy(
       "wallet",
       {
@@ -265,7 +244,7 @@ describe("CODEC-SCHEMA-AND-PROJECTIONS", () => {
     expect(ir.isClosedSchema).toBe(true);
     expect(ir.knownPaths.length).toBeGreaterThan(0);
 
-    const crypto = createTestCrypto(encodeUtf8("0123456789abcdef0123456789abcdef"));
+    const crypto = makeMockCrypto("0123456789abcdef0123456789abcdef");
     const codec = createCodec(policy, { crypto, protocolVer: 1 });
     const e1: EntityRecord = {
       id: "o1",

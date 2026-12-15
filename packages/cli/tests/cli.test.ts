@@ -364,5 +364,56 @@ describe("CLI-TRANSPORT-AND-TTY", () => {
         await proc.exited;
       }
     });
+
+    it("[CLI-005] shop CLI masks secret fields in --format json and rejects non-positive --qty", async () => {
+      await withTempDir(async (tmp) => {
+        const shopEntry = join(import.meta.dir, "../../../examples/shop/src/index.ts");
+        const env = { XDG_CACHE_HOME: join(tmp, "xdg-cache"), XDG_STATE_HOME: join(tmp, "xdg-state") };
+        const jsonRes = await spawnCliWithOptions(["bun", "run", shopEntry, "orders", "--format", "json"], { env, timeoutMs: 5000 });
+        expect(jsonRes.exitCode).toBe(0);
+        const parsed = JSON.parse(jsonRes.stdout) as { readonly token: string; readonly entities: readonly Record<string, string>[] };
+        expect(String(parsed.entities[0]?.["cardToken"] ?? "").startsWith("hmac:")).toBe(false);
+
+        for (const badQty of ["-5", "0"] as const) {
+          const rejected = await spawnCliWithOptions(
+            [
+              "bun",
+              "run",
+              shopEntry,
+              "updateOrder",
+              "--id",
+              "ord-001",
+              "--add-sku",
+              "sku-7",
+              "--qty",
+              badQty,
+              "--if-state",
+              parsed.token,
+              "--op-id",
+              `op-qty-${badQty}`,
+            ],
+            { env, timeoutMs: 5000 },
+          );
+          expect(rejected.exitCode).toBe(1);
+          expect(rejected.stdout.trim()).toBe("");
+        }
+      });
+    });
+
+    it("[CLI-006] serveCli with isTty true emits ANSI escapes in human table output", async () => {
+      const chunks: string[] = [];
+      const origWrite = process.stdout.write;
+      process.stdout.write = ((chunk: string) => {
+        chunks.push(String(chunk));
+        return true;
+      }) as typeof process.stdout.write;
+      try {
+        const code = await serveCli(makeCapApp({ baseline: true, merkle: true, wal: true, gate: true }), { argv: ["orders"], isTty: true });
+        expect(code).toBe(0);
+      } finally {
+        process.stdout.write = origWrite;
+      }
+      expect(chunks.join("")).toContain("\u001b[");
+    });
   });
 });

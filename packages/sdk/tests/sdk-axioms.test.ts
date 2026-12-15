@@ -1,33 +1,22 @@
 import { describe, expect, test } from "bun:test";
-import { type CodecInstance, bindEntityPolicy, computeScope, createCodec } from "@dyffr/codec";
+import { bindEntityPolicy, computeScope, createCodec } from "@dyffr/codec";
 import {
   type AuthzIdentity,
   type EntityRecord,
-  type JsonObject,
-  type JsonSchemaSpec,
   PROTOCOL_VERSION,
   type ProtocolVersion,
-  type StandardSchemaResult,
   type StoreBundle,
   type TransportApp,
   type TransportInvocationResult,
-  encodeBase64Url,
-  encodeUtf8,
 } from "@dyffr/contracts";
 import { createMemoryStore } from "@dyffr/store";
+import { EmptyFilterSchema, IdArgsSchema } from "../../../scripts/test-helpers";
 import { type DriverFetchParams, type DriverFetchResult, dyffr } from "../src/index";
+import { TEST_CRYPTO, makeCodecHarness } from "./fixtures";
 
 const ItemPolicy = bindEntityPolicy<EntityRecord>("Item", { key: "id", volatile: ["rev"] }, ["id", "rev", "etaMin", "status"]);
 
-const itemCrypto = {
-  hmac: (value: string, fieldPath?: string): string => `hmac:${encodeBase64Url(encodeUtf8(`ax|${fieldPath ?? ""}|${value}`))}`,
-  versionId: (value: string): string => `aver:${encodeBase64Url(encodeUtf8(value))}`,
-};
-
-const itemCodec: CodecInstance<EntityRecord> = createCodec<EntityRecord>(ItemPolicy, {
-  crypto: itemCrypto,
-  protocolVer: PROTOCOL_VERSION,
-});
+const { codec: itemCodec } = makeCodecHarness(ItemPolicy, "items");
 
 const ITEMS: readonly EntityRecord[] = [
   { id: "i-1", rev: "r1", etaMin: 30, status: "open" },
@@ -35,20 +24,6 @@ const ITEMS: readonly EntityRecord[] = [
 ];
 
 const IDENTITY: AuthzIdentity = { principal: "p-ax", scope: "ax-scope" };
-
-const ItemsFilterSchema: JsonSchemaSpec<EntityRecord> = {
-  type: "object",
-  properties: {},
-  decode: (v: JsonObject): StandardSchemaResult<EntityRecord> => ({ value: v }),
-};
-
-const ItemArgsSchema: JsonSchemaSpec<EntityRecord> = {
-  type: "object",
-  properties: { id: { type: "string" } },
-  required: ["id"],
-  decode: (v: JsonObject): StandardSchemaResult<EntityRecord> =>
-    typeof v["id"] === "string" ? { value: { id: v["id"] } } : { issues: [{ message: "id required", path: ["id"] }] },
-};
 
 interface IntentCounter {
   readonly bundle: StoreBundle;
@@ -106,11 +81,11 @@ function buildAxApp(store?: StoreBundle): {
     .authz(async () => IDENTITY)
     .entity(ItemPolicy)
     .query("items", {
-      filters: ItemsFilterSchema,
+      filters: EmptyFilterSchema,
       fetch: async (_params: DriverFetchParams<EntityRecord>) => next,
     })
     .mutate("patchItem", {
-      args: ItemArgsSchema,
+      args: IdArgsSchema,
       readScope: "items",
       writeScope: () => ({}),
       targetKey: (a: EntityRecord) => String(a["id"]),
@@ -137,7 +112,7 @@ describe("sdk axioms", () => {
     const store = createMemoryStore();
     const spy = spyBaselineReads(store);
     const foreignVer = 2 as ProtocolVersion;
-    const v2Codec = createCodec<EntityRecord>(ItemPolicy, { crypto: itemCrypto, protocolVer: foreignVer });
+    const v2Codec = createCodec<EntityRecord>(ItemPolicy, { crypto: TEST_CRYPTO, protocolVer: foreignVer });
     const v1Scope = computeScope(PROTOCOL_VERSION, "items", {}, IDENTITY, itemCodec.schemaHash);
     const v2Scope = computeScope(foreignVer, "items", {}, IDENTITY, v2Codec.schemaHash);
     expect(v1Scope).not.toBe(v2Scope);

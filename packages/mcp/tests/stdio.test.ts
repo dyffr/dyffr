@@ -1,63 +1,112 @@
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
+import type { TransportApp } from "@dyffr/contracts";
 import { createShopApp } from "../../../examples/shop/src/shop.wire";
 import { withTempDir } from "../../../scripts/test-invariants";
-import { createMcpClientProxy, serveMcpHttp } from "../src/index";
-import type { McpToolCallResult } from "../src/index";
+import {
+  type McpHttpOptions,
+  type McpHttpServerHandle,
+  type McpStdioOptions,
+  createMcpClientProxy,
+  serveMcp,
+  serveMcpHttp,
+  serveMcpStdio,
+} from "../src/index";
+import { serveMcpCore } from "../src/mcp.core";
+import { callMcpTool, spawnShopStdio } from "./fixtures";
 
-async function callTool(
-  url: string,
-  name: string,
-  args: Record<string, unknown>,
-): Promise<{ result: { isError?: boolean; content?: { text?: string }[] } }> {
-  const res = await fetch(url, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
-  });
-  return (await res.json()) as { result: { isError?: boolean; content?: { text?: string }[] } };
+async function withStdinFeed(requests: readonly string[], run: () => Promise<void>): Promise<string[]> {
+  const outChunks: string[] = [];
+  const origOut = process.stdout.write;
+  const bunGlobal = Bun as Record<string, unknown>;
+  const origStdin = bunGlobal["stdin"];
+  const encoder = new TextEncoder();
+  bunGlobal["stdin"] = {
+    stream: () =>
+      new ReadableStream<Uint8Array>({
+        start: (controller) => {
+          for (const line of requests) controller.enqueue(encoder.encode(`${line}\n`));
+          controller.close();
+        },
+      }),
+  };
+  process.stdout.write = ((chunk: string) => {
+    outChunks.push(String(chunk));
+    return true;
+  }) as typeof process.stdout.write;
+  try {
+    await run();
+  } finally {
+    process.stdout.write = origOut;
+    bunGlobal["stdin"] = origStdin;
+  }
+  return outChunks;
 }
 
 describe("@dyffr/mcp stdio transport", () => {
+  test("routes stdio and http serve modes cleanly and runs in-process stdin adapter", async () => {
+    const calls: string[] = [];
+    const handle: McpHttpServerHandle = {
+      url: "http://127.0.0.1:9/mcp",
+      port: 9,
+      stop: async () => {
+        calls.push("stopped");
+      },
+    };
+    let httpOpts: McpHttpOptions | undefined;
+    let stdioOpts: McpStdioOptions | undefined;
+    const app = createShopApp();
+    const deps = {
+      serveStdio: async (target: TransportApp, opts?: McpStdioOptions) => {
+        calls.push(`stdio:${target.name}`);
+        stdioOpts = opts;
+      },
+      serveHttp: async (target: TransportApp, opts?: McpHttpOptions) => {
+        calls.push(`http:${target.name}`);
+        httpOpts = opts;
+        return handle;
+      },
+    };
+    expect(await serveMcpCore(app, { transport: "http", port: 7777, hostname: "0.0.0.0", path: "/mcp" }, deps)).toBe(handle);
+    expect(httpOpts).toStrictEqual({ port: 7777, hostname: "0.0.0.0", path: "/mcp" });
+    expect(await serveMcpCore(app, { transport: "stdio", authHeader: "Bearer t", headers: { "x-a": "1" } }, deps)).toBe(undefined);
+    expect(stdioOpts).toStrictEqual({ authHeader: "Bearer t", headers: { "x-a": "1" } });
+    expect(await serveMcpCore(app, undefined, deps)).toBe(undefined);
+    const viaPort = await serveMcpCore(app, { port: 4321 }, deps);
+    expect(httpOpts).toStrictEqual({ port: 4321, hostname: undefined, path: undefined });
+    expect(calls).toStrictEqual(["http:shop", "stdio:shop", "stdio:shop", "http:shop"]);
+    await (viaPort ?? handle).stop();
+    expect(calls.at(-1)).toBe("stopped");
+
+    const requests = [
+      JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+      "glarb!",
+      JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/call", params: { name: "orders", arguments: { _sync: { budget: 10 } } } }),
+    ];
+    const lines = (await withStdinFeed(requests, () => serveMcpStdio(createShopApp(), {}))).join("").trim().split("\n");
+    const parsed = lines.map((l) => JSON.parse(l) as Record<string, unknown>);
+    expect(parsed[0]).toStrictEqual({ jsonrpc: "2.0", id: 1, result: {} });
+    expect((parsed[1]?.["error"] as { code?: number } | undefined)?.["code"]).toBe(-32700);
+    const callRes = parsed[2]?.["result"] as { isError?: boolean; content?: { text?: string }[] } | undefined;
+    expect(callRes?.isError === false && (callRes?.content?.[0]?.text ?? "").startsWith("@")).toBe(true);
+
+    const direct = await withStdinFeed([JSON.stringify({ jsonrpc: "2.0", id: 3, method: "ping" })], async () => {
+      expect(await serveMcp(createShopApp(), { transport: "stdio" })).toBe(undefined);
+    });
+    expect(direct.join("")).toContain('"id":3');
+  });
+
   test("[MCP-001] answers initialize, tools/list, tools/call, and rejects unknown methods over stdio", async () => {
-    const script = `
-      import { createShopApp } from "${import.meta.dir}/../../../examples/shop/src/shop.wire";
-      import { serveMcpStdio } from "${import.meta.dir}/../src/index";
-      await serveMcpStdio(createShopApp(), {});
-    `;
-    const proc = Bun.spawn(["bun", "-e", script], { stdout: "pipe", stdin: "pipe", stderr: "pipe" });
-    const reader = proc.stdout.getReader();
-    const send = (msg: object): void => {
-      void proc.stdin.write(`${JSON.stringify(msg)}\n`);
-      void proc.stdin.flush();
-    };
-    const readLines = async (count: number, timeoutMs = 15000): Promise<string[]> => {
-      const lines: string[] = [];
-      const timer = setTimeout(() => proc.kill(), timeoutMs);
-      try {
-        while (lines.length < count) {
-          const chunk = await reader.read();
-          if (chunk.done) break;
-          for (const line of new TextDecoder().decode(chunk.value).split("\n")) {
-            if (line.trim().length > 0) lines.push(line);
-          }
-        }
-      } finally {
-        clearTimeout(timer);
-      }
-      return lines;
-    };
+    const io = spawnShopStdio();
     try {
-      send({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} });
-      send({ jsonrpc: "2.0", method: "notifications/initialized" });
-      void proc.stdin.write("not-json-at-all\n");
-      void proc.stdin.flush();
-      send({ jsonrpc: "2.0", id: 2, method: "tools/list" });
-      send({ jsonrpc: "2.0", id: 3, method: "bogus/method" });
-      send({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "orders", arguments: { _sync: { budget: 20 } } } });
-      send({ jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "orders", arguments: { _sync: { bogus_key: 1 } } } });
-      const lines = await readLines(6);
-      expect(lines.length).toBe(6);
+      io.send({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} });
+      io.send({ jsonrpc: "2.0", method: "notifications/initialized" });
+      io.writeRaw("not-json-at-all");
+      io.send({ jsonrpc: "2.0", id: 2, method: "tools/list" });
+      io.send({ jsonrpc: "2.0", id: 3, method: "bogus/method" });
+      io.send({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "orders", arguments: { _sync: { budget: 20 } } } });
+      io.send({ jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "orders", arguments: { _sync: { bogus_key: 1 } } } });
+      const lines = await io.readUntil((c) => c.length >= 6);
       const parsed = lines.map(
         (l) =>
           JSON.parse(l) as {
@@ -66,40 +115,26 @@ describe("@dyffr/mcp stdio transport", () => {
             result?: { isError?: boolean; content?: { text?: string }[]; tools?: unknown[] };
           },
       );
-      expect(parsed[0]?.id).toBe(1);
-      expect(parsed[0]?.result !== undefined).toBe(true);
-      expect(parsed[1]?.id).toBe(null);
-      expect(parsed[1]?.error?.code).toBe(-32700);
-      expect(parsed[2]?.id).toBe(2);
-      expect(parsed[2]?.result?.tools?.length ?? 0).toBeGreaterThan(0);
-      expect(parsed[3]?.id).toBe(3);
-      expect(parsed[3]?.error?.code).toBe(-32601);
-      expect(parsed[4]?.id).toBe(4);
-      expect(parsed[4]?.result?.isError).toBe(false);
-      expect(parsed[4]?.result?.content?.[0]?.text?.startsWith("@")).toBe(true);
-      expect(parsed[5]?.id).toBe(5);
-      expect(parsed[5]?.result?.isError).toBe(true);
+      expect(parsed[0]?.id === 1 && parsed[0]?.result !== undefined).toBe(true);
+      expect(parsed[1]?.id === null && parsed[1]?.error?.code === -32700).toBe(true);
+      expect(parsed[2]?.id === 2 && (parsed[2]?.result?.tools?.length ?? 0) > 0).toBe(true);
+      expect(parsed[3]?.id === 3 && parsed[3]?.error?.code === -32601).toBe(true);
+      expect(parsed[4]?.id === 4 && parsed[4]?.result?.isError === false && parsed[4]?.result?.content?.[0]?.text?.startsWith("@")).toBe(
+        true,
+      );
+      expect(parsed[5]?.id === 5 && parsed[5]?.result?.isError === true).toBe(true);
     } finally {
-      proc.kill();
-      await proc.exited;
+      await io.close();
     }
   });
 
-  test("keeps http transport working alongside stdio coverage", async () => {
+  test("serves HTTP, SSE, and proxy calls cleanly", async () => {
     const handle = await serveMcpHttp(createShopApp(), { port: 0 });
     try {
-      const res = await callTool(handle.url, "orders", { _sync: { budget: 20 } });
-      expect(res.result.isError).toBe(false);
-      expect(res.result.content?.[0]?.text?.startsWith("@")).toBe(true);
-    } finally {
-      await handle.stop();
-    }
-  });
+      const direct = await callMcpTool(handle.url, "orders", { _sync: { budget: 20 } });
+      expect(direct.isError === false && (direct.content[0]?.text ?? "").startsWith("@")).toBe(true);
 
-  test("streams tool calls over SSE when requested", async () => {
-    const handle = await serveMcpHttp(createShopApp(), { port: 0 });
-    try {
-      const res = await fetch(handle.url, {
+      const sseRes = await fetch(handle.url, {
         method: "POST",
         headers: { "content-type": "application/json", accept: "text/event-stream" },
         body: JSON.stringify({
@@ -109,32 +144,16 @@ describe("@dyffr/mcp stdio transport", () => {
           params: { name: "orders", arguments: { _sync: { budget: 20 } } },
         }),
       });
-      expect(res.status).toBe(200);
-      const body = await res.text();
-      expect(body).toContain("data:");
-      expect(body).toContain('"isError":false');
-    } finally {
-      await handle.stop();
-    }
-  });
+      expect(sseRes.status).toBe(200);
+      const sseBody = await sseRes.text();
+      expect(sseBody.includes("data:") && sseBody.includes('"isError":false')).toBe(true);
 
-  test("proxies tool calls through the client proxy wrapper", async () => {
-    const handle = await serveMcpHttp(createShopApp(), { port: 0 });
-    try {
       const proxy = createMcpClientProxy({
         mutateTools: [],
-        callTool: async (name, args) => {
-          const res = await fetch(handle.url, {
-            method: "POST",
-            headers: { "content-type": "application/json" },
-            body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
-          });
-          return ((await res.json()) as { readonly result: McpToolCallResult }).result;
-        },
+        callTool: (name, args) => callMcpTool(handle.url, name, args),
       });
       const r = await proxy.call("orders", {}, { fields: ["status"], budget: 30 });
-      expect(r.isError).toBe(false);
-      expect(r.content[0]?.text?.startsWith("@")).toBe(true);
+      expect(r.isError === false && (r.content[0]?.text ?? "").startsWith("@")).toBe(true);
     } finally {
       await handle.stop();
     }
@@ -143,23 +162,11 @@ describe("@dyffr/mcp stdio transport", () => {
   test("[MCP-006] gate polling emits notifications/progress on both stdio and HTTP SSE", async () => {
     await withTempDir(async (dir) => {
       const storeOpts = { cacheDir: join(dir, "cache"), stateDir: join(dir, "state") };
-      const script = `
-        import { createShopApp } from "${import.meta.dir}/../../../examples/shop/src/shop.wire";
-        import { serveMcpStdio } from "${import.meta.dir}/../src/index";
-        await serveMcpStdio(createShopApp(${JSON.stringify(storeOpts)}), {});
-      `;
-      const proc = Bun.spawn(["bun", "-e", script], { stdout: "pipe", stdin: "pipe", stderr: "pipe" });
-      const reader = proc.stdout.getReader();
-      const send = (msg: object): void => {
-        void proc.stdin.write(`${JSON.stringify(msg)}\n`);
-        void proc.stdin.flush();
-      };
-      const stdioLines: string[] = [];
-      const timer = setTimeout(() => proc.kill(), 8000);
+      const io = spawnShopStdio(storeOpts);
       try {
-        send({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} });
-        send({ jsonrpc: "2.0", method: "notifications/initialized" });
-        send({
+        io.send({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} });
+        io.send({ jsonrpc: "2.0", method: "notifications/initialized" });
+        io.send({
           jsonrpc: "2.0",
           id: 2,
           method: "tools/call",
@@ -169,20 +176,11 @@ describe("@dyffr/mcp stdio transport", () => {
             _meta: { progressToken: "qa-hb-1" },
           },
         });
-        while (true) {
-          const chunk = await reader.read();
-          if (chunk.done) break;
-          for (const line of new TextDecoder().decode(chunk.value).split("\n")) {
-            if (line.trim().length > 0) stdioLines.push(line);
-          }
-          if (stdioLines.some((l) => l.includes('"id":2'))) break;
-        }
+        const lines = await io.readUntil((c) => c.some((l) => l.includes('"id":2')), 8000);
+        expect(lines.some((l) => l.includes("notifications/progress") && l.includes("qa-hb-1"))).toBe(true);
       } finally {
-        clearTimeout(timer);
-        proc.kill();
-        await proc.exited;
+        await io.close();
       }
-      expect(stdioLines.some((l) => l.includes("notifications/progress") && l.includes("qa-hb-1"))).toBe(true);
 
       const handle = await serveMcpHttp(createShopApp(storeOpts), { port: 0 });
       try {
@@ -201,9 +199,7 @@ describe("@dyffr/mcp stdio transport", () => {
           }),
         });
         const sse = await res.text();
-        expect(sse).toContain("notifications/progress");
-        expect(sse).toContain("qa-hb-2");
-        expect(sse).toContain("GATE_TIMEOUT");
+        expect(sse.includes("notifications/progress") && sse.includes("qa-hb-2") && sse.includes("GATE_TIMEOUT")).toBe(true);
       } finally {
         await handle.stop();
       }
@@ -212,52 +208,29 @@ describe("@dyffr/mcp stdio transport", () => {
 
   test("[MCP-009] [MCP-010] [MCP-011] [MCP-012] stdio enforces diagnostics, id types, >53-bit ids, and __proto__ keys", async () => {
     await withTempDir(async (dir) => {
-      const storeOpts = { cacheDir: join(dir, "cache"), stateDir: join(dir, "state") };
-      const script = `
-        import { createShopApp } from "${import.meta.dir}/../../../examples/shop/src/shop.wire";
-        import { serveMcpStdio } from "${import.meta.dir}/../src/index";
-        await serveMcpStdio(createShopApp(${JSON.stringify(storeOpts)}), {});
-      `;
-      const proc = Bun.spawn(["bun", "-e", script], { stdout: "pipe", stdin: "pipe", stderr: "pipe" });
-      const reader = proc.stdout.getReader();
-      const writeRaw = (raw: string): void => {
-        void proc.stdin.write(`${raw}\n`);
-        void proc.stdin.flush();
-      };
-      const stdioLines: string[] = [];
-      const timer = setTimeout(() => proc.kill(), 8000);
+      const io = spawnShopStdio({ cacheDir: join(dir, "cache"), stateDir: join(dir, "state") });
       try {
-        writeRaw('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}');
-        writeRaw('{"jsonrpc":"2.0","method":"notifications/initialized"}');
-        writeRaw('{"jsonrpc":"2.0","id":123456789012345678901234567890,"method":"tools/list"}');
-        writeRaw('{"jsonrpc":"2.0","id":{"x":1},"method":"tools/list"}');
-        writeRaw(
+        io.writeRaw('{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}');
+        io.writeRaw('{"jsonrpc":"2.0","method":"notifications/initialized"}');
+        io.writeRaw('{"jsonrpc":"2.0","id":123456789012345678901234567890,"method":"tools/list"}');
+        io.writeRaw('{"jsonrpc":"2.0","id":{"x":1},"method":"tools/list"}');
+        io.writeRaw(
           '{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"orders","arguments":{"_sync":{"__proto__":{"polluted":true}}}}}',
         );
-        writeRaw('{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"orders","arguments":{"_sync":{"bogus_key":1}}}}');
-        writeRaw('{"jsonrpc":"2.0","id":99,"method":"ping"}');
-        while (true) {
-          const chunk = await reader.read();
-          if (chunk.done) break;
-          for (const line of new TextDecoder().decode(chunk.value).split("\n")) {
-            if (line.trim().length > 0) stdioLines.push(line);
-          }
-          if (stdioLines.some((l) => l.includes('"id":99'))) break;
-        }
+        io.writeRaw('{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"orders","arguments":{"_sync":{"bogus_key":1}}}}');
+        io.writeRaw('{"jsonrpc":"2.0","id":99,"method":"ping"}');
+        const stdioLines = await io.readUntil((c) => c.some((l) => l.includes('"id":99')), 8000);
+        expect(stdioLines.some((l) => l.includes('"id":123456789012345678901234567890'))).toBe(true);
+        const badIdResp = stdioLines
+          .map((l) => JSON.parse(l) as { id?: unknown; error?: { code?: number } })
+          .find((m) => typeof m.id === "object" && m.id !== null);
+        expect(badIdResp?.error?.code).toBe(-32600);
+        const protoLine = stdioLines.find((l) => l.includes('"id":9'));
+        expect(protoLine !== undefined && !protoLine.includes("-32700")).toBe(true);
+        expect(stdioLines.some((l) => l.includes("notifications/message"))).toBe(true);
       } finally {
-        clearTimeout(timer);
-        proc.kill();
-        await proc.exited;
+        await io.close();
       }
-
-      expect(stdioLines.some((l) => l.includes('"id":123456789012345678901234567890'))).toBe(true);
-      const badIdResp = stdioLines
-        .map((l) => JSON.parse(l) as { id?: unknown; error?: { code?: number } })
-        .find((m) => typeof m.id === "object" && m.id !== null);
-      expect(badIdResp?.error?.code).toBe(-32600);
-      const protoLine = stdioLines.find((l) => l.includes('"id":9'));
-      expect(protoLine !== undefined && !protoLine.includes("-32700")).toBe(true);
-      expect(stdioLines.some((l) => l.includes("notifications/message"))).toBe(true);
     });
   });
 });

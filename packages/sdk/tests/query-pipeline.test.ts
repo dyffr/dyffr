@@ -1,20 +1,16 @@
 import { describe, expect, test } from "bun:test";
-import { type CodecInstance, type ViewOptions, bindEntityPolicy, computeScope, createCodec } from "@dyffr/codec";
+import { bindEntityPolicy } from "@dyffr/codec";
 import {
-  type BaselineEntry,
   type EntityRecord,
-  type JsonObject,
-  type JsonSchemaSpec,
   PROTOCOL_VERSION,
-  type StandardSchemaResult,
+  type StoreBundle,
   type TransportCapabilities,
   type TransportInvocationInput,
-  encodeBase64Url,
-  encodeUtf8,
 } from "@dyffr/contracts";
 import { computeAttestation } from "@dyffr/merkle";
 import { createMemoryStore } from "@dyffr/store";
-import { createFieldsRegistry, parseToken } from "@dyffr/viewsig";
+import { createFieldsRegistry } from "@dyffr/viewsig";
+import { EmptyFilterSchema, unwrapStep } from "../../../scripts/test-helpers";
 import { dyffr } from "../src/index";
 import {
   buildPrevInput,
@@ -28,66 +24,18 @@ import {
   validateAxisCapabilities,
 } from "../src/query-pipeline.core";
 import { handleNotModifiedQuery, persistQueryMetaAndBaseline, shouldForceSnapshot } from "../src/query-steps.core";
-import type { MutateStep, PipelineContext, QueryHandlerDef } from "../src/sdk.types";
-
-function stepValue<T>(step: MutateStep<T>): T | undefined {
-  return step.error === undefined ? step.value : undefined;
-}
-
-interface SampleFilters extends EntityRecord {
-  readonly region?: string | undefined;
-}
+import type { QueryHandlerDef } from "../src/sdk.types";
+import { TEST_CRYPTO, makeCodecHarness, makePipelineCtx } from "./fixtures";
 
 const SamplePolicy = bindEntityPolicy<EntityRecord>("Sample", { key: "id", noise: ["tag"] });
-
-const sampleCrypto = {
-  hmac: (value: string, fieldPath?: string): string => `hmac:${encodeBase64Url(encodeUtf8(`s|${fieldPath ?? ""}|${value}`))}`,
-  versionId: (value: string): string => `sver:${encodeBase64Url(encodeUtf8(value))}`,
-};
-
-const sampleCodec: CodecInstance<EntityRecord> = createCodec<EntityRecord>(SamplePolicy, {
-  crypto: sampleCrypto,
-  protocolVer: PROTOCOL_VERSION,
-});
-
+const { codec: sampleCodec, scope: sampleScope, tokenFor, baselineFor } = makeCodecHarness(SamplePolicy, "samples");
 const SAMPLE_A = { id: "s-1", region: "eu", tag: "x1" };
 const SAMPLE_B = { id: "s-2", region: "us", tag: "x2" };
 
-const sampleScope = computeScope(PROTOCOL_VERSION, "samples", {}, { principal: "p-sample", scope: "reader" }, sampleCodec.schemaHash);
-
-function sampleCtx(store?: import("@dyffr/contracts").StoreBundle): PipelineContext<EntityRecord> {
-  return {
-    config: { name: "samples", version: PROTOCOL_VERSION, store },
-    policy: SamplePolicy,
-    authz: async () => ({ principal: "p-sample", scope: "reader" }),
-  };
-}
+const sampleCtx = (store?: StoreBundle) => makePipelineCtx(SamplePolicy, "samples", ...(store === undefined ? [] : ([{ store }] as const)));
 
 function sampleInput(sync: TransportInvocationInput["sync"] = {}): TransportInvocationInput {
   return { command: "samples", args: {}, sync, traceId: "tr-sample" };
-}
-
-function tokenFor(entities: readonly EntityRecord[], cas: string, view: ViewOptions<EntityRecord> = {}) {
-  return sampleCodec.frame({
-    scope: sampleScope,
-    prev: null,
-    curr: { state: sampleCodec.hashState(PROTOCOL_VERSION, entities), cas, entities },
-    view,
-  });
-}
-
-function parseOf(framed: { readonly token: string | null }) {
-  return parseToken(framed.token ?? "");
-}
-
-function baselineFor(entities: readonly EntityRecord[], cas: string): BaselineEntry {
-  return {
-    protocolVer: PROTOCOL_VERSION,
-    scope: sampleScope,
-    stateDigest: sampleCodec.hashState(PROTOCOL_VERSION, entities),
-    cas,
-    entities,
-  };
 }
 
 const fullCaps: TransportCapabilities = { baseline: true, merkle: true, wal: true, gate: true };
@@ -114,15 +62,10 @@ describe("sdk query pipeline helpers", () => {
 
   test("resolvePipelineCrypto prefers codec crypto then store crypto", () => {
     const store = createMemoryStore();
-    expect(resolvePipelineCrypto({ ...sampleCtx(store), config: { ...sampleCtx(store).config, codec: { crypto: sampleCrypto } } })).toBe(
-      sampleCrypto,
+    expect(resolvePipelineCrypto({ ...sampleCtx(store), config: { ...sampleCtx(store).config, codec: { crypto: TEST_CRYPTO } } })).toBe(
+      TEST_CRYPTO,
     );
-    const storeOnly: PipelineContext<EntityRecord> = {
-      config: { name: "samples", version: PROTOCOL_VERSION, store },
-      policy: SamplePolicy,
-      authz: sampleCtx(store).authz,
-    };
-    expect(resolvePipelineCrypto(storeOnly)).toBe(store.crypto);
+    expect(resolvePipelineCrypto(sampleCtx(store))).toBe(store.crypto);
   });
 
   test("normalizeCanonicalJson strips undefined values", () => {
@@ -130,7 +73,7 @@ describe("sdk query pipeline helpers", () => {
   });
 
   test("tryFastUnchangedEligible gates on scope, token, and have presence", () => {
-    const tok = parseOf(tokenFor([SAMPLE_A], "v1"));
+    const tok = tokenFor([SAMPLE_A], "v1");
     expect(tryFastUnchangedEligible(sampleCodec, sampleScope, tok, false, sampleInput(), {})).toBe(false);
     expect(tryFastUnchangedEligible(sampleCodec, sampleScope, null, true, sampleInput(), {})).toBe(false);
     expect(tryFastUnchangedEligible(sampleCodec, sampleScope, tok, true, sampleInput({ have: "abcdef01:3" }), {})).toBe(false);
@@ -138,9 +81,9 @@ describe("sdk query pipeline helpers", () => {
   });
 
   test("loadPrevEntry uses fetchBaseline hooks then falls back to the store", async () => {
-    const tok = parseOf(tokenFor([SAMPLE_A, SAMPLE_B], "v2"));
-    const hooked: QueryHandlerDef<EntityRecord, SampleFilters> = {
-      filters: { type: "object", properties: {}, decode: (v: JsonObject) => ({ value: v }) },
+    const tok = tokenFor([SAMPLE_A, SAMPLE_B], "v2");
+    const hooked: QueryHandlerDef<EntityRecord, EntityRecord> = {
+      filters: EmptyFilterSchema,
       fetch: async () => ({ entities: [SAMPLE_A], cas: "v2" }),
       fetchBaseline: async () => [SAMPLE_A, SAMPLE_B],
     };
@@ -148,18 +91,18 @@ describe("sdk query pipeline helpers", () => {
     expect(fromHook?.cas).toBe("v2");
     expect(fromHook?.entities.length).toBe(2);
     expect(fromHook?.stateDigest).toBe(tok.state);
-    const hookedEmpty: QueryHandlerDef<EntityRecord, SampleFilters> = { ...hooked, fetchBaseline: async () => null };
+    const hookedEmpty: QueryHandlerDef<EntityRecord, EntityRecord> = { ...hooked, fetchBaseline: async () => null };
     expect(await loadPrevEntry(sampleCtx(), hookedEmpty, PROTOCOL_VERSION, sampleScope, tok, true)).toBe(null);
     expect(await loadPrevEntry(sampleCtx(), hooked, PROTOCOL_VERSION, sampleScope, tok, false)).toBe(null);
     expect(await loadPrevEntry(sampleCtx(), { ...hooked, fetchBaseline: undefined }, PROTOCOL_VERSION, sampleScope, tok, true)).toBe(null);
   });
 
   test("loadPrevEntry reads through the store baseline cache", async () => {
-    const tok = parseOf(tokenFor([SAMPLE_A], "v3"));
+    const tok = tokenFor([SAMPLE_A], "v3");
     const store = createMemoryStore();
     await store.baselines.putBaseline(baselineFor([SAMPLE_A], "v3"));
-    const plain: QueryHandlerDef<EntityRecord, SampleFilters> = {
-      filters: { type: "object", properties: {}, decode: (v: JsonObject) => ({ value: v }) },
+    const plain: QueryHandlerDef<EntityRecord, EntityRecord> = {
+      filters: EmptyFilterSchema,
       fetch: async () => ({ entities: [SAMPLE_A], cas: "v3" }),
     };
     const entry = await loadPrevEntry(sampleCtx(store), plain, PROTOCOL_VERSION, sampleScope, tok, true);
@@ -171,17 +114,17 @@ describe("sdk query pipeline helpers", () => {
     const badSince = parseSinceToken(sampleInput({ since: "nope" }));
     expect(badSince.error?.error?.code).toBe("INVALID_TOKEN");
     expect(badSince.error?.error?.hint ?? "").toContain("--since");
-    expect(stepValue(parseSinceToken(sampleInput()))).toBe(null);
+    expect(unwrapStep(parseSinceToken(sampleInput()))).toBe(null);
     const goodHave = parseHaveToken(sampleInput({ have: "abcdef01:3" }));
-    expect(stepValue(goodHave)?.root).toBe("abcdef01");
-    expect(stepValue(goodHave)?.count).toBe(3);
+    expect(unwrapStep(goodHave)?.root).toBe("abcdef01");
+    expect(unwrapStep(goodHave)?.count).toBe(3);
     const badHave = parseHaveToken(sampleInput({ have: "broken" }));
     expect(badHave.error?.error?.code).toBe("INVALID_ATTESTATION");
   });
 
   test("buildPrevInput maps baseline plus token into frame prev input", () => {
     const prev = baselineFor([SAMPLE_A], "v1");
-    const tok = parseOf(tokenFor([SAMPLE_A], "v1", { after: "s-1" }));
+    const tok = tokenFor([SAMPLE_A], "v1", { after: "s-1" });
     const built = buildPrevInput(prev, tok);
     expect(built?.state).toBe(prev.stateDigest);
     expect(built?.cas).toBe("v1");
@@ -193,13 +136,13 @@ describe("sdk query pipeline helpers", () => {
 
   test("resolveRepairFrameEntities narrows to the repair subtree", () => {
     const entities = [SAMPLE_A, SAMPLE_B];
-    expect(resolveRepairFrameEntities(PROTOCOL_VERSION, SamplePolicy, entities, sampleCrypto, undefined, "s-1", true)).toStrictEqual([
+    expect(resolveRepairFrameEntities(PROTOCOL_VERSION, SamplePolicy, entities, TEST_CRYPTO, undefined, "s-1", true)).toStrictEqual([
       SAMPLE_A,
     ]);
-    expect(resolveRepairFrameEntities(PROTOCOL_VERSION, SamplePolicy, entities, sampleCrypto, undefined, undefined, true)).toStrictEqual(
+    expect(resolveRepairFrameEntities(PROTOCOL_VERSION, SamplePolicy, entities, TEST_CRYPTO, undefined, undefined, true)).toStrictEqual(
       entities,
     );
-    expect(resolveRepairFrameEntities(PROTOCOL_VERSION, SamplePolicy, entities, sampleCrypto, undefined, "s-1", false)).toStrictEqual(
+    expect(resolveRepairFrameEntities(PROTOCOL_VERSION, SamplePolicy, entities, TEST_CRYPTO, undefined, "s-1", false)).toStrictEqual(
       entities,
     );
   });
@@ -207,21 +150,21 @@ describe("sdk query pipeline helpers", () => {
 
 describe("sdk query snapshot decisions", () => {
   test("forces snapshot when the fields tag cannot be resolved from the registry", () => {
-    const tok = parseOf(tokenFor([SAMPLE_A], "v1", { fields: ["id", "region"] }));
+    const tok = tokenFor([SAMPLE_A], "v1", { fields: ["id", "region"] });
     expect(tok.viewSig?.fieldsTag?.charAt(0)).toBe("d");
     const emptyRegistry = createFieldsRegistry(undefined);
     expect(shouldForceSnapshot(sampleCtx(), sampleCodec, null, tok, true, null, emptyRegistry, undefined)).toBe(true);
   });
 
   test("does not force snapshot for plain tokens without attestation", () => {
-    const tok = parseOf(tokenFor([SAMPLE_A], "v1"));
+    const tok = tokenFor([SAMPLE_A], "v1");
     const registry = createFieldsRegistry(undefined);
     expect(shouldForceSnapshot(sampleCtx(), sampleCodec, null, tok, true, null, registry, undefined)).toBe(false);
     expect(shouldForceSnapshot(sampleCtx(), sampleCodec, null, tok, false, null, registry, undefined)).toBe(true);
   });
 
   test("[MERKLE-002] verifies have attestations against the cached baseline slice", () => {
-    const tok = parseOf(tokenFor([SAMPLE_A, SAMPLE_B], "v1"));
+    const tok = tokenFor([SAMPLE_A, SAMPLE_B], "v1");
     const prev = baselineFor([SAMPLE_A, SAMPLE_B], "v1");
     const registry = createFieldsRegistry(undefined);
     const slice = sampleCodec.slice({ entities: prev.entities, viewSig: tok.viewSig, fieldsRegistry: registry, alreadyProjected: true });
@@ -236,7 +179,7 @@ describe("sdk query snapshot decisions", () => {
   });
 
   test("handleNotModifiedQuery emits an unchanged frame on the fast path", async () => {
-    const tok = parseOf(tokenFor([SAMPLE_A], "v1"));
+    const tok = tokenFor([SAMPLE_A], "v1");
     const fast = await handleNotModifiedQuery(
       sampleCtx(),
       sampleCodec,
@@ -269,7 +212,7 @@ describe("sdk query snapshot decisions", () => {
       currState,
       cas: "v5",
       entities,
-      crypto: sampleCrypto,
+      crypto: TEST_CRYPTO,
       meta: null,
       fieldsEntry: ["dAb2", ["id", "region"]],
     });
@@ -282,17 +225,12 @@ describe("sdk query snapshot decisions", () => {
   });
 
   test("[SDK-006] app.invoke maps non-array sync.fields to structured ERROR instead of throwing uncaught CodecError", async () => {
-    const Filters: JsonSchemaSpec<EntityRecord> = {
-      type: "object",
-      properties: {},
-      decode: (v: JsonObject): StandardSchemaResult<EntityRecord> => ({ value: v }),
-    };
     const app = dyffr
       .app({ name: "nonarray-fields", version: PROTOCOL_VERSION, store: createMemoryStore() })
       .authz(async () => ({ principal: "p", scope: "s" }))
       .entity(SamplePolicy)
       .query("samples", {
-        filters: Filters,
+        filters: EmptyFilterSchema,
         fetch: async () => ({ entities: [SAMPLE_A], cas: "v1" }),
       });
 
@@ -306,11 +244,6 @@ describe("sdk query snapshot decisions", () => {
   });
 
   test("[VSIG-014] replaying compact percent-encoded cut_key as sync.after does not overlap page boundary", async () => {
-    const Filters: JsonSchemaSpec<EntityRecord> = {
-      type: "object",
-      properties: {},
-      decode: (v: JsonObject): StandardSchemaResult<EntityRecord> => ({ value: v }),
-    };
     const entities: readonly EntityRecord[] = [
       { id: "a", region: "eu", tag: "1" },
       { id: "b", region: "eu", tag: "2" },
@@ -322,7 +255,7 @@ describe("sdk query snapshot decisions", () => {
       .authz(async () => ({ principal: "p", scope: "s" }))
       .entity(SamplePolicy)
       .query("samples", {
-        filters: Filters,
+        filters: EmptyFilterSchema,
         fetch: async () => ({ entities, cas: "v1" }),
       });
     const p1 = await app.invoke({

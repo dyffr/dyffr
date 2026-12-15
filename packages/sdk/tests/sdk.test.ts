@@ -1,111 +1,84 @@
 import { describe, expect, test } from "bun:test";
-import { join } from "node:path";
-import type { TransportInvocationResult } from "@dyffr/contracts";
-import { createShopApp } from "../../../examples/shop/src/shop.wire";
+import { bindEntityPolicy, createCodec, createMemoryBaselineRing } from "@dyffr/codec";
+import { createSqliteCrypto, openSqliteTasksDb, sqliteInvoke } from "../../../examples/stateful-sqlite/src/sqlite.core";
+import type { SqliteTask } from "../../../examples/stateful-sqlite/src/sqlite.types";
 import { createStatefulSqliteApp } from "../../../examples/stateful-sqlite/src/sqlite.wire";
-import { assertMetamorphic, withTempDir } from "../../../scripts/test-invariants";
+import { withTempDir } from "../../../scripts/test-invariants";
 
-describe("@dyffr/sdk + examples integration", () => {
-  test("[AXIOM-001] [AXIOM-002] enforces presentation/plan orthogonality, cross-instance statelessness, and WAL idempotency + CAS conflict", async () => {
+const TaskPolicy = bindEntityPolicy<SqliteTask>("Task", { key: "id", volatile: ["updatedAt"] });
+
+describe("stateful-sqlite example integration", () => {
+  test("sqlite crypto persists key across opens and sqliteInvoke handles direct entry", async () => {
     await withTempDir(async (dir) => {
-      const storeOpts = { cacheDir: join(dir, "cache"), stateDir: join(dir, "state") };
-      const shopApp = createShopApp(storeOpts);
-      await assertMetamorphic(
-        { fields: ["status", "ship", "items"], budget: 75 },
-        (b) => ({ ...b, fields: ["status"], budget: 20 }),
-        (res: TransportInvocationResult) => (res.frame?.token ?? "").split(":")[0] ?? "",
-        (sync) => shopApp.invoke({ command: "orders", args: {}, sync: { ...sync, format: "compact" }, traceId: "ortho" }),
+      const db = openSqliteTasksDb(`${dir}/tasks.db`);
+      const c1 = createSqliteCrypto(db);
+      const c2 = createSqliteCrypto(db);
+      expect(c1.hmac("payload", "tasks.state")).toBe(c2.hmac("payload", "tasks.state"));
+      expect(c1.hmac("payload", "tasks.state")).not.toBe(c1.hmac("payload", "tasks.title"));
+
+      const memDb = openSqliteTasksDb(":memory:");
+      const codec = createCodec(TaskPolicy, { crypto: createSqliteCrypto(memDb) });
+      const ring = createMemoryBaselineRing<SqliteTask>({ maxEntriesPerScope: 8 });
+      expect((await sqliteInvoke(codec, ring, { command: "nope", args: {}, sync: {}, traceId: "sq-x1" }, memDb)).error?.code).toBe(
+        "UNKNOWN_COMMAND",
       );
-
-      const r1 = await shopApp.invoke({
-        command: "orders",
-        args: {},
-        sync: { fields: ["status", "ship", "items"], budget: 75, format: "compact" },
-        traceId: "t1",
-      });
-      expect(r1.exitCode).toBe(0);
-      const tok = r1.frame?.token ?? "";
-      expect(r1.frame?.text).toContain("... 2/20 >ord-002");
-
-      const coldInstance = createShopApp(storeOpts);
-      const unchanged = await coldInstance.invoke({
-        command: "orders",
-        args: {},
-        sync: { since: tok, fields: ["status", "ship", "items"], budget: 75, format: "compact" },
-        traceId: "t1b",
-      });
-      expect(unchanged.exitCode).toBe(0);
-      expect(unchanged.frame?.text).toBe("=");
-
-      const plan = await shopApp.invoke({
-        command: "updateOrder",
-        args: { id: "ord-001", addSku: "sku-7", qty: 1, city: "Boston" },
-        sync: { ifState: tok, plan: true },
-        traceId: "t2",
-      });
-      expect(plan.exitCode).toBe(0);
-      expect(plan.frame?.text).toContain("? plan precond=ok");
-      expect(plan.frame?.text).toContain("+/items/sku-7");
-
-      const hidden = await shopApp.invoke({
-        command: "updateOrder",
-        args: { id: "ord-003", status: "canceled" },
-        sync: { ifState: tok, opId: "op-h" },
-        traceId: "t3",
-      });
-      expect(hidden.exitCode).toBe(4);
-      expect(hidden.error?.code).toBe("HIDDEN_TARGET");
-
-      const mut = await shopApp.invoke({
-        command: "updateOrder",
-        args: { id: "ord-001", status: "packed" },
-        sync: { ifState: tok, opId: "op-real-1" },
-        traceId: "t4",
-      });
-      expect(mut.exitCode).toBe(0);
-      expect(mut.frame?.kind).toBe("delta");
-      expect(mut.frame?.text).toContain('~ ord-001 /status: "pending"→"packed"');
-      expect(mut.frame?.text).not.toContain("+ ord-001");
-      expect(mut.frame?.text).not.toContain("ord-002");
-      const replay = await coldInstance.invoke({
-        command: "updateOrder",
-        args: { id: "ord-001", status: "packed" },
-        sync: { ifState: tok, opId: "op-real-1" },
-        traceId: "t5",
-      });
-      expect(replay.exitCode).toBe(0);
-      expect(replay.frame?.text).toBe(mut.frame?.text);
-
-      const conflict = await shopApp.invoke({
-        command: "updateOrder",
-        args: { id: "ord-001", status: "shipped" },
-        sync: { ifState: tok, opId: "op-stale-2" },
-        traceId: "t6",
-      });
-      expect(conflict.exitCode).toBe(4);
-      expect(conflict.error?.code).toBe("CAS_CONFLICT");
-      expect(conflict.frame?.text).toContain("@");
+      expect((await sqliteInvoke(codec, ring, { command: "tasks", args: {}, sync: {}, traceId: "sq-x2" }, memDb)).exitCode).toBe(0);
     });
   });
 
-  test("[E2E-SQLITE-001] enforces sqlite OCC stale-token conflict without polyfills", async () => {
-    const sqlite = createStatefulSqliteApp();
-    const sq1 = await sqlite.invoke({ command: "tasks", args: {}, sync: { format: "compact" }, traceId: "s1" });
-    expect(sq1.exitCode).toBe(0);
-    const staleTok = sq1.frame?.token ?? "";
-    const sqMut = await sqlite.invoke({
-      command: "completeTask",
-      args: { id: "task-1" },
-      sync: { ifState: staleTok },
-      traceId: "s2",
+  test("[E2E-SQLITE-001] filters, serves fast = frames, frames ring deltas, resolves scopes, and rejects stale/bad tokens", async () => {
+    await withTempDir(async (dir) => {
+      const app = createStatefulSqliteApp(`${dir}/tasks.db`);
+      expect((await app.invoke({ command: "explode", args: {}, sync: {}, traceId: "sq-unk" })).error?.code).toBe("UNKNOWN_COMMAND");
+      expect((await app.invoke({ command: "tasks", args: {}, sync: { since: "nope" }, traceId: "sq-bad" })).error?.code).toBe(
+        "INVALID_TOKEN",
+      );
+
+      const openOnly = await app.invoke({ command: "tasks", args: { state: "open" }, sync: { format: "compact" }, traceId: "sq-open" });
+      expect((openOnly.frame?.text ?? "").includes("task-1") && !(openOnly.frame?.text ?? "").includes("task-2")).toBe(true);
+
+      const base = await app.invoke({ command: "tasks", args: {}, sync: { format: "compact" }, traceId: "sq-base" });
+      const tok = base.frame?.token ?? "";
+      expect(
+        (await app.invoke({ command: "tasks", args: {}, sync: { since: tok, format: "compact" }, traceId: "sq-same" })).frame?.text,
+      ).toBe("=");
+
+      expect(
+        (await app.invoke({ command: "completeTask", args: { id: "task-1" }, sync: { ifState: tok }, traceId: "sq-d2" })).exitCode,
+      ).toBe(0);
+      expect(
+        (await app.invoke({ command: "tasks", args: {}, sync: { since: tok, format: "compact" }, traceId: "sq-d3" })).frame?.text ?? "",
+      ).toContain('state="done"');
+
+      const conflict = await app.invoke({ command: "completeTask", args: { id: "task-1" }, sync: { ifState: tok }, traceId: "sq-conf" });
+      expect(conflict.exitCode).toBe(4);
+      expect(conflict.error?.expected).toBe(tok.split(":")[1]?.split("~")[0] ?? "");
+
+      const badTok = await app.invoke({ command: "completeTask", args: { id: "task-1" }, sync: { ifState: "garbage" }, traceId: "sq-c1" });
+      expect(badTok.exitCode === 4 && badTok.error?.code === "INVALID_TOKEN").toBe(true);
+
+      const freshTok = (await app.invoke({ command: "tasks", args: {}, sync: { format: "compact" }, traceId: "sq-f" })).frame?.token ?? "";
+      const unbound = await app.invoke({
+        command: "completeTask",
+        args: { id: "task-1" },
+        sync: { ifState: `${freshTok}~aw-99` },
+        traceId: "sq-c3",
+      });
+      expect(unbound.exitCode === 4 && unbound.error?.code === "CAS_CONFLICT").toBe(true);
+
+      const openTok =
+        (await app.invoke({ command: "tasks", args: { state: "open" }, sync: { format: "compact" }, traceId: "sq-s1" })).frame?.token ?? "";
+      expect(
+        (await app.invoke({ command: "completeTask", args: { id: "task-2" }, sync: { ifState: openTok }, traceId: "sq-s2" })).exitCode,
+      ).toBe(0);
+
+      const fieldsTok =
+        (await app.invoke({ command: "tasks", args: {}, sync: { fields: ["id", "state"], format: "compact" }, traceId: "sq-s3" })).frame
+          ?.token ?? "";
+      expect(fieldsTok).toContain("~f");
+      expect(
+        (await app.invoke({ command: "completeTask", args: { id: "task-2" }, sync: { ifState: fieldsTok }, traceId: "sq-s4" })).error?.code,
+      ).not.toBe("UNKNOWN_FIELDS_DIGEST");
     });
-    expect(sqMut.exitCode).toBe(0);
-    const sqConflict = await sqlite.invoke({
-      command: "completeTask",
-      args: { id: "task-1" },
-      sync: { ifState: staleTok },
-      traceId: "s3",
-    });
-    expect(sqConflict.exitCode).toBe(4);
   });
 });

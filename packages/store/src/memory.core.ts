@@ -122,7 +122,8 @@ function createMemoryIntentStore(): IntentStore {
     finalizeIntent: async (ver, scope, opId, update) => {
       const key = keyOf(ver, scope, opId);
       const curr = records.get(key);
-      if (curr !== undefined) records.set(key, { ...curr, ...update });
+      if (curr === undefined || curr.status === "COMMITTED" || curr.status === "ABORTED") return;
+      records.set(key, { ...curr, ...update });
     },
   };
 }

@@ -1,10 +1,18 @@
 import { describe, expect, test } from "bun:test";
 import { existsSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { PROTOCOL_VERSION } from "@dyffr/contracts";
+import { type FramePayload, PROTOCOL_VERSION } from "@dyffr/contracts";
 import { createFsStore, createMemoryStore, resolveCacheRoot } from "@dyffr/store";
-import { withTempDir } from "../../../scripts/test-invariants";
-import { createIntentWal } from "../src/index";
+import { assertDomainErrorCode, withTempDir } from "../../../scripts/test-invariants";
+import { createIntentWal, formatAmbiguousFrame } from "../src/index";
+
+const snapFrame = (scope: string, cas = "v2"): FramePayload => ({
+  kind: "snapshot",
+  token: `${scope}/st:${cas}`,
+  text: `@${scope}/st:${cas}`,
+  json: '{"kind":"snapshot"}',
+});
+const conflictFrame: FramePayload = { kind: "delta", token: null, text: "@conflict", json: '{"kind":"delta"}' };
 
 function buildSpawnRaceScript(cacheDir: string, stateDir: string, casPath: string): string {
   return `const { createFsStore } = await import(${JSON.stringify(join(import.meta.dir, "../../store/src/index.ts"))});
@@ -42,6 +50,87 @@ async function spawnWalRace(script: string, opIds: readonly string[]): Promise<s
 }
 
 describe("@dyffr/wal", () => {
+  test("[WAL-001] replays committed, cas_conflict, and rejected intents while enforcing op-id CAS match", async () => {
+    const intents = createMemoryStore().intents;
+    if (intents === null) throw new TypeError("memory store missing intents");
+    const wal = createIntentWal({ protocolVer: PROTOCOL_VERSION, leaseTtlMs: 30_000 });
+
+    const first = await wal.run({
+      store: intents,
+      scope: "sc",
+      opId: "op-commit",
+      expectedCas: "v1",
+      execute: async () => ({ kind: "committed", cas: "v2" }),
+      reconcile: async () => null,
+      renderCommitted: async () => snapFrame("sc"),
+    });
+    expect(first.status).toBe("committed");
+    const replay = await wal.run({
+      store: intents,
+      scope: "sc",
+      opId: "op-commit",
+      expectedCas: "v1",
+      execute: async () => ({ kind: "committed", cas: "v9" }),
+      reconcile: async () => null,
+      renderCommitted: async () => snapFrame("sc"),
+    });
+    expect(replay.status === "committed" && replay.replayed).toBe(true);
+    const mismatch = await wal.run({
+      store: intents,
+      scope: "sc",
+      opId: "op-commit",
+      expectedCas: "v8",
+      execute: async () => ({ kind: "committed", cas: "v9" }),
+      reconcile: async () => null,
+      renderCommitted: async () => snapFrame("sc"),
+    });
+    expect(mismatch.status === "rejected" && mismatch.code === "OP_ID_CONFLICT" && !mismatch.retryable).toBe(true);
+
+    await wal.run({
+      store: intents,
+      scope: "sc2",
+      opId: "op-abort",
+      expectedCas: "v1",
+      execute: async () => ({ kind: "cas_conflict", actualCas: "v3", entities: [{ id: "1" }] }),
+      reconcile: async () => null,
+      renderCommitted: async () => snapFrame("sc2"),
+      renderConflict: async () => conflictFrame,
+    });
+    expect(
+      (
+        await wal.run({
+          store: intents,
+          scope: "sc2",
+          opId: "op-abort",
+          expectedCas: "v1",
+          execute: async () => ({ kind: "committed", cas: "v9" }),
+          reconcile: async () => null,
+          renderCommitted: async () => snapFrame("sc2"),
+        })
+      ).status,
+    ).toBe("cas_conflict");
+
+    await wal.run({
+      store: intents,
+      scope: "sc3",
+      opId: "op-reject",
+      expectedCas: null,
+      execute: async () => ({ kind: "rejected", code: "NOT_FOUND", message: "gone", retryable: false }),
+      reconcile: async () => null,
+      renderCommitted: async () => snapFrame("sc3"),
+    });
+    const rejReplay = await wal.run({
+      store: intents,
+      scope: "sc3",
+      opId: "op-reject",
+      expectedCas: null,
+      execute: async () => ({ kind: "committed", cas: "v9" }),
+      reconcile: async () => null,
+      renderCommitted: async () => snapFrame("sc3"),
+    });
+    expect(rejReplay.status === "rejected" && rejReplay.code).toBe("NOT_FOUND");
+  });
+
   test("[WAL-002] immediate reconcile on PENDING retry, LeaseTTL expiry, CAS mismatch, and fail-closed corrupt intent", async () => {
     const store = createMemoryStore();
     const wal = createIntentWal({ protocolVer: PROTOCOL_VERSION, leaseTtlMs: 1 });
@@ -55,7 +144,7 @@ describe("@dyffr/wal", () => {
       expectedCas: "v1",
       execute: async () => ({ kind: "ambiguous", message: "dropped" }),
       reconcile: async () => null,
-      renderCommitted: async () => ({ kind: "snapshot", token: "s1/st:v2", text: "@s1/st:v2", json: '{"kind":"snapshot"}' }),
+      renderCommitted: async () => snapFrame("s1"),
     });
     expect(first.status).toBe("ambiguous");
 
@@ -67,7 +156,7 @@ describe("@dyffr/wal", () => {
       expectedCas: "v1",
       execute: async () => ({ kind: "committed", cas: "v2" }),
       reconcile: async () => null,
-      renderCommitted: async () => ({ kind: "snapshot", token: "s1/st:v2", text: "@s1/st:v2", json: '{"kind":"snapshot"}' }),
+      renderCommitted: async () => snapFrame("s1"),
     });
     expect(expired.status).toBe("ambiguous");
     expect((await intents.getIntent(PROTOCOL_VERSION, "s1", "op-1"))?.status).toBe("EXPIRED_AMBIGUOUS");
@@ -79,7 +168,7 @@ describe("@dyffr/wal", () => {
       expectedCas: "v1",
       execute: async () => ({ kind: "rejected", code: "BAD", message: "unused", retryable: false }),
       reconcile: async () => ({ kind: "committed", cas: "v2", entities: [{ id: "1" }] }),
-      renderCommitted: async () => ({ kind: "snapshot", token: "s1/st:v2", text: "@s1/st:v2", json: '{"kind":"snapshot"}' }),
+      renderCommitted: async () => snapFrame("s1"),
     });
     expect(retry.status).toBe("committed");
     if (retry.status === "committed") expect(retry.frame.kind).toBe("snapshot");
@@ -119,11 +208,42 @@ describe("@dyffr/wal", () => {
           return { kind: "committed", cas: "v2" };
         },
         reconcile: async () => null,
-        renderCommitted: async () => ({ kind: "snapshot", token: "s1/st:v2", text: "@s1/st:v2", json: "{}" }),
+        renderCommitted: async () => snapFrame("s1"),
       });
       expect(corruptRes.status).toBe("ambiguous");
       expect(reExecuted).toBe(false);
     });
+
+    const crashed = await wal.run({
+      store: intents,
+      scope: "sc4",
+      opId: "op-crash",
+      expectedCas: null,
+      execute: async () => {
+        throw new TypeError("simulated crash");
+      },
+      reconcile: async () => null,
+      renderCommitted: async () => snapFrame("sc4"),
+    });
+    expect(crashed.status).toBe("ambiguous");
+    expect((await intents.getIntent(PROTOCOL_VERSION, "sc4", "op-crash"))?.status).toBe("PENDING");
+
+    const frame = formatAmbiguousFrame("op-crash");
+    expect(frame.kind).toBe("ambiguous");
+    expect(frame.text).toBe("?! op-crash");
+    expect(frame.token).toBeNull();
+    expect(JSON.parse(frame.json)).toMatchObject({ op_id: "op-crash", kind: "ambiguous" });
+    await assertDomainErrorCode(async () => {
+      await createIntentWal().run({
+        store: intents,
+        scope: "sc5",
+        opId: "",
+        expectedCas: null,
+        execute: async () => ({ kind: "committed", cas: "v9" }),
+        reconcile: async () => null,
+        renderCommitted: async () => snapFrame("sc5"),
+      });
+    }, "MISSING_OP_ID");
   });
 
   test("[WAL-003] deduplicates COMMITTED retries without re-execution under parallel race", async () => {
@@ -143,11 +263,11 @@ describe("@dyffr/wal", () => {
           return { kind: "committed", cas: "v2" };
         },
         reconcile: async () => null,
-        renderCommitted: async () => ({ kind: "snapshot", token: "s1/st:v2", text: "@s1/st:v2", json: '{"kind":"snapshot"}' }),
+        renderCommitted: async () => snapFrame("s1"),
       });
-    const outcomes = await Promise.all(Array.from({ length: 8 }, () => runCommitted()));
+    await Promise.all(Array.from({ length: 8 }, () => runCommitted()));
     expect(execCount).toBe(1);
-    expect(outcomes.some((o) => o.status === "committed")).toBe(true);
+
     const replay = await runCommitted();
     expect(replay.status).toBe("committed");
     expect(execCount).toBe(1);

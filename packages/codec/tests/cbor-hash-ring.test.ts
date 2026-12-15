@@ -1,6 +1,4 @@
 import { describe, expect, it } from "bun:test";
-import { existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
 import {
   type AuthzIdentity,
   type Blake3Hasher,
@@ -14,9 +12,9 @@ import {
   fromHex,
   isJsonArray,
   isJsonObject,
-  parseJsonValue,
   toHex,
 } from "@dyffr/contracts";
+import { loadCoreVectors, makeMockCrypto } from "../../../scripts/test-helpers";
 import {
   assertDomainErrorCode,
   assertIdempotent,
@@ -35,7 +33,6 @@ import {
   decodeCanonicalCbor,
   encodeCanonicalCbor,
 } from "../src/index";
-import { makeCodecCrypto as makeTestCrypto } from "./fixtures";
 
 function indexOfSubbytes(haystack: Uint8Array, needle: Uint8Array): number {
   for (let i = 0; i <= haystack.length - needle.length; i++) {
@@ -100,7 +97,7 @@ describe("CODEC-CBOR-AND-HASHING", () => {
   });
 
   it("[CODEC-006] computeScope and hashState are stable across permutations and volatile/noise drift", async () => {
-    const crypto = makeTestCrypto();
+    const crypto = makeMockCrypto();
     const policyV1 = bindEntityPolicy("order", { key: "id", volatile: ["etaMin"], noise: ["reqId"], secret: ["cardToken"] }, [
       "id",
       "status",
@@ -156,11 +153,8 @@ describe("CODEC-CBOR-AND-HASHING", () => {
     const defaultState = computeStateDigest(PROTOCOL_VERSION, [{ id: "ord-1", status: "open" }]);
     expect(customState).not.toBe(defaultState);
 
-    const vecPath = join(import.meta.dir, "../../../spec/v1/vectors/core-v1.json");
-    expect(existsSync(vecPath)).toBe(true);
-    const vec = parseJsonValue(readFileSync(vecPath, "utf8"));
-    expect(vec !== null && isJsonObject(vec)).toBe(true);
-    if (vec !== null && isJsonObject(vec) && isJsonObject(vec["cbor"] ?? null)) {
+    const vec = loadCoreVectors();
+    if (isJsonObject(vec["cbor"] ?? null)) {
       const cborVec = vec["cbor"];
       if (cborVec !== undefined && isJsonObject(cborVec)) {
         const rows = cborVec["valid"];
@@ -227,7 +221,7 @@ describe("CODEC-CBOR-AND-HASHING", () => {
       "reqId",
       "cardToken",
     ]);
-    const codec = createCodec(policy, { crypto: makeTestCrypto(), protocolVer: PROTOCOL_VERSION });
+    const codec = createCodec(policy, { crypto: makeMockCrypto(), protocolVer: PROTOCOL_VERSION });
     const scope = "nfcScope00000000000001";
     const nfc1: EntityRecord = { id: "caf\u00E9-1", status: "nfc-one", etaMin: 5, reqId: "r1", cardToken: "c1" };
     const nfd2: EntityRecord = { id: "cafe\u0301-2", status: "nfd-two", etaMin: 5, reqId: "r2", cardToken: "c2" };

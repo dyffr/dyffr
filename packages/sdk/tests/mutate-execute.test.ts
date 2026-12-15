@@ -1,50 +1,24 @@
 import { describe, expect, test } from "bun:test";
-import { type CodecInstance, bindEntityPolicy, createCodec } from "@dyffr/codec";
+import { bindEntityPolicy } from "@dyffr/codec";
 import {
   type AxisFlags,
   DyffrDomainError,
   type EntityRecord,
-  type JsonObject,
-  type JsonSchemaSpec,
   type MutateOutcome,
   PROTOCOL_VERSION,
-  type StandardSchemaResult,
   type StoreBundle,
   type TransportInvocationInput,
   ViewSigError,
-  encodeBase64Url,
-  encodeUtf8,
 } from "@dyffr/contracts";
 import { createMemoryStore } from "@dyffr/store";
 import { parseToken } from "@dyffr/viewsig";
+import { type IdArgs, IdArgsSchema, expectRejection } from "../../../scripts/test-helpers";
 import { executeCommittedMutate } from "../src/mutate-execute.core";
-import type { DriverFetchResult, MutateExecuteEnv, MutateHandlerDef, PipelineContext, RegisteredQueryAccessor } from "../src/sdk.types";
-
-interface GadgetArgs extends EntityRecord {
-  readonly id: string;
-}
-
-const GadgetArgsSchema: JsonSchemaSpec<GadgetArgs> = {
-  type: "object",
-  properties: { id: { type: "string" } },
-  required: ["id"],
-  decode: (v: JsonObject): StandardSchemaResult<GadgetArgs> =>
-    typeof v["id"] === "string" && v["id"].length > 0
-      ? { value: { id: v["id"] } }
-      : { issues: [{ message: "id is required", path: ["id"] }] },
-};
+import type { DriverFetchResult, MutateExecuteEnv, MutateHandlerDef } from "../src/sdk.types";
+import { TEST_CRYPTO, makeAccessorStub, makeCodecHarness, makePipelineCtx } from "./fixtures";
 
 const GadgetPolicy = bindEntityPolicy<EntityRecord>("Gadget", { key: "id", volatile: ["rev"], secret: ["pin"] });
-
-const gadgetCrypto = {
-  hmac: (value: string, fieldPath?: string): string => `hmac:${encodeBase64Url(encodeUtf8(`g|${fieldPath ?? ""}|${value}`))}`,
-  versionId: (value: string): string => `gver:${encodeBase64Url(encodeUtf8(value))}`,
-};
-
-const gadgetCodec: CodecInstance<EntityRecord> = createCodec<EntityRecord>(GadgetPolicy, {
-  crypto: gadgetCrypto,
-  protocolVer: PROTOCOL_VERSION,
-});
+const { codec: gadgetCodec } = makeCodecHarness(GadgetPolicy, "putGadget");
 
 const GADGET_A = { id: "g-1", zone: "east", pin: "1111", rev: "r1" };
 const GADGET_B = { id: "g-2", zone: "west", pin: "2222", rev: "r1" };
@@ -54,7 +28,7 @@ const walCaps = { baseline: true, merkle: true, wal: true, gate: true };
 const noWalCaps = { baseline: true, merkle: true, wal: false, gate: true };
 
 interface GadgetEnv {
-  readonly env: MutateExecuteEnv<EntityRecord, GadgetArgs>;
+  readonly env: MutateExecuteEnv<EntityRecord, IdArgs>;
   readonly store: StoreBundle;
   setFetch(next: DriverFetchResult<EntityRecord>): void;
 }
@@ -62,7 +36,7 @@ interface GadgetEnv {
 interface GadgetEnvOptions {
   readonly caps?: TransportCaps;
   readonly sync?: AxisFlags;
-  readonly reconcile?: MutateHandlerDef<EntityRecord, GadgetArgs>["reconcile"];
+  readonly reconcile?: MutateHandlerDef<EntityRecord, IdArgs>["reconcile"];
 }
 
 type TransportCaps = { readonly baseline: boolean; readonly merkle: boolean; readonly wal: boolean; readonly gate: boolean };
@@ -71,33 +45,23 @@ function gadgetInput(sync: AxisFlags = {}): TransportInvocationInput {
   return { command: "putGadget", args: { id: "g-1" }, sync, traceId: "tr-gadget" };
 }
 
-function makeEnv(run: MutateHandlerDef<EntityRecord, GadgetArgs>["run"], opts: GadgetEnvOptions = {}): GadgetEnv {
+function makeEnv(run: MutateHandlerDef<EntityRecord, IdArgs>["run"], opts: GadgetEnvOptions = {}): GadgetEnv {
   const store: StoreBundle = createMemoryStore();
-  let fetchResult: DriverFetchResult<EntityRecord> = { entities: [GADGET_B], cas: "v7" };
-  const acc: RegisteredQueryAccessor = {
-    policy: GadgetPolicy,
-    fetch: async () => fetchResult,
-    parseFilters: async (raw) => raw,
-    hooks: {},
-  };
-  const ctx: PipelineContext<EntityRecord> = {
-    config: { name: "gadgets", version: PROTOCOL_VERSION, store },
-    policy: GadgetPolicy,
-    authz: async () => ({ principal: "p-gadget", scope: "ops" }),
-  };
-  const env: MutateExecuteEnv<EntityRecord, GadgetArgs> = {
+  const stub = makeAccessorStub(GadgetPolicy, { entities: [GADGET_B], cas: "v7" });
+  const ctx = makePipelineCtx(GadgetPolicy, "gadgets", { store, identity: { principal: "p-gadget", scope: "ops" } });
+  const env: MutateExecuteEnv<EntityRecord, IdArgs> = {
     ctx,
     def: {
-      args: GadgetArgsSchema,
+      args: IdArgsSchema,
       readScope: "gscope",
       writeScope: () => ({}),
-      targetKey: (a: GadgetArgs) => a.id,
+      targetKey: (a: IdArgs) => a.id,
       run,
       reconcile: opts.reconcile,
     },
-    queryAcc: acc,
+    queryAcc: stub.acc,
     codec: gadgetCodec,
-    crypto: gadgetCrypto,
+    crypto: TEST_CRYPTO,
     args: { id: "g-1" },
     scope: "gscope",
     readFilters: {},
@@ -106,22 +70,7 @@ function makeEnv(run: MutateHandlerDef<EntityRecord, GadgetArgs>["run"], opts: G
     input: gadgetInput(opts.sync),
     caps: opts.caps ?? noWalCaps,
   };
-  return {
-    env,
-    store,
-    setFetch: (next) => {
-      fetchResult = next;
-    },
-  };
-}
-
-async function failureOf(fn: () => Promise<unknown>): Promise<unknown> {
-  try {
-    await fn();
-  } catch (err) {
-    return err;
-  }
-  throw new TypeError("expected promise rejection");
+  return { env, store, setFetch: stub.setFetch };
 }
 
 const commit = (cas: string, entities?: readonly EntityRecord[]): MutateOutcome => ({ kind: "committed", cas, entities });
@@ -184,7 +133,7 @@ describe("sdk direct mutate execution", () => {
   test("fails closed when NotModified leaves no CAS for the post-mutation frame", async () => {
     const f = makeEnv(async () => commit(""));
     f.setFetch({ notModified: true });
-    const err = await failureOf(() => executeCommittedMutate(f.env));
+    const err = await expectRejection(() => executeCommittedMutate(f.env));
     expect(err instanceof DyffrDomainError).toBe(true);
     expect((err as DyffrDomainError).code).toBe("INVALID_STATE");
   });

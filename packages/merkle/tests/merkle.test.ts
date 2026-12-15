@@ -1,8 +1,7 @@
 import { describe, expect, test } from "bun:test";
-import { createHmac } from "node:crypto";
 import { bindEntityPolicy, projectSync } from "@dyffr/codec";
-import { PROTOCOL_VERSION } from "@dyffr/contracts";
-import { type CryptoProvider, type EntityRecord, type JsonObject, encodeBase64Url, encodeUtf8 } from "@dyffr/contracts";
+import { type EntityRecord, type JsonObject, PROTOCOL_VERSION } from "@dyffr/contracts";
+import { makeMockCrypto } from "../../../scripts/test-helpers";
 import { assertDomainErrorCode, assertMetamorphic, assertProperty } from "../../../scripts/test-invariants";
 import {
   type MerkleAttestation,
@@ -13,23 +12,9 @@ import {
   verifyHaveAttestation,
 } from "../src/index";
 
-function makeMerkleCrypto(): CryptoProvider {
-  const key = encodeUtf8("merkle-test-key-32-bytes-0123456");
-  return {
-    hmac: (val: string, fieldPath = ""): string => {
-      const mac = new Uint8Array(
-        createHmac("sha256", key)
-          .update(encodeUtf8(`dyffr:v1:${fieldPath}\0${val}`))
-          .digest(),
-      );
-      return `hmac:${encodeBase64Url(mac.subarray(0, 16))}`;
-    },
-  };
-}
-
 describe("MERKLE-TRIE-ATTESTATION-REPAIR", () => {
   test("[MERKLE-001] Radix-16 Merkle trie root and count are permutation-invariant over pi_sync slices", async () => {
-    const crypto = makeMerkleCrypto();
+    const crypto = makeMockCrypto("merkle-test-key-32-bytes-0123456");
     const policy = bindEntityPolicy("order", { key: "id", volatile: ["etaMin"], noise: ["reqId"] }, ["id", "status", "etaMin", "reqId"]);
     const rawEntities: readonly EntityRecord[] = [
       { id: "ord-001", status: "open", etaMin: 25, reqId: "r1" },
