@@ -1,15 +1,12 @@
-import { constants, closeSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
+import { constants, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, unlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { type JsonValue, StoreError, isJsonArray, isJsonObject, parseJsonValue } from "@dyffr/contracts";
+import { scopedEnv } from "@dyffr/mcp";
 import type { Order, OrderFilters, StoreApi, UpdateOrderInput } from "./store-api.types";
 
-// Durable simulated-API-backend state (docs/dyffr-qa.architecture.md: world/db
-// holds "Seeded SQLite / simulated API backend state"). The harness seeds
-// $DYFFR_QA_DB/orders.json; the backend must load it and persist commits so
-// CAS epochs, idempotency keys, and reconcile survive process restarts.
-interface PersistedOpEntry {
-  readonly orderId: string;
-  readonly etag: string;
-}
+type PersistedOpEntry = { readonly orderId: string; readonly etag: string };
+
+type PersistedBackendState = { readonly rev: number; readonly ops: Record<string, PersistedOpEntry> };
 
 interface BackendState {
   rev: number;
@@ -17,20 +14,37 @@ interface BackendState {
 }
 
 function dbDir(): string | null {
-  const dir = process.env["DYFFR_QA_DB"];
+  const dir = scopedEnv("DYFFR_QA_DB");
   return dir !== undefined && dir.length > 0 ? dir : null;
+}
+
+function isOrderValue(value: JsonValue): value is Order {
+  return isJsonObject(value) && typeof value["id"] === "string";
+}
+
+function isPersistedOpEntry(value: JsonValue): value is PersistedOpEntry {
+  return isJsonObject(value) && typeof value["orderId"] === "string" && typeof value["etag"] === "string";
+}
+
+function isPersistedBackendState(value: JsonValue): value is PersistedBackendState {
+  if (!isJsonObject(value)) return false;
+  const rev = value["rev"];
+  const ops = value["ops"];
+  if (typeof rev !== "number" || !Number.isInteger(rev) || rev < 1) return false;
+  if (!(ops !== undefined && isJsonObject(ops))) return false;
+  return Object.values(ops).every((entry) => entry !== undefined && isPersistedOpEntry(entry));
 }
 
 function loadSeedOrders(): Map<string, Order> {
   const dir = dbDir();
   if (dir !== null) {
     try {
-      const parsed: unknown = JSON.parse(readFileSync(join(dir, "orders.json"), "utf8"));
-      if (Array.isArray(parsed)) {
-        return new Map((parsed as Order[]).map((o) => [o.id, o]));
+      const parsed = parseJsonValue(readFileSync(join(dir, "orders.json"), "utf8"));
+      if (isJsonArray(parsed)) {
+        return new Map(parsed.filter(isOrderValue).map((o): [string, Order] => [o.id, o]));
       }
     } catch {
-      // Fall back to the in-memory seed below.
+      return seedOrders();
     }
   }
   return seedOrders();
@@ -40,18 +54,10 @@ function loadBackendState(): BackendState {
   const dir = dbDir();
   if (dir !== null) {
     try {
-      const parsed = JSON.parse(readFileSync(join(dir, "backend-state.json"), "utf8")) as BackendState;
-      if (
-        typeof parsed.rev === "number" &&
-        Number.isInteger(parsed.rev) &&
-        parsed.rev >= 1 &&
-        typeof parsed.ops === "object" &&
-        parsed.ops !== null
-      ) {
-        return parsed;
-      }
+      const parsed = parseJsonValue(readFileSync(join(dir, "backend-state.json"), "utf8"));
+      if (isPersistedBackendState(parsed)) return { rev: parsed.rev, ops: { ...parsed.ops } };
     } catch {
-      // Fresh state below.
+      return { rev: 1, ops: {} };
     }
   }
   return { rev: 1, ops: {} };
@@ -175,6 +181,10 @@ function persistSnapshotToDisk(dir: string, snap: LoadedDbSnapshot): void {
   renameSync(stateTmp, join(dir, "backend-state.json"));
 }
 
+function hasOwnErrorCode(err: Error): err is Error & { readonly code: string } {
+  return "code" in err;
+}
+
 async function withDbLock<T>(dir: string | null, fn: () => T | Promise<T>): Promise<T> {
   if (dir === null) return fn();
   mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -186,9 +196,10 @@ async function withDbLock<T>(dir: string | null, fn: () => T | Promise<T>): Prom
       closeSync(fd);
       break;
     } catch (err) {
-      const isExist = typeof err === "object" && err !== null && "code" in err && err.code === "EEXIST";
-      if (!isExist) throw err;
-      if (Date.now() >= deadline) throw new Error("Timed out acquiring shop DB lock");
+      if (!(err instanceof Error)) throw err;
+      if (!hasOwnErrorCode(err)) throw err;
+      if (err.code !== "EEXIST") throw err;
+      if (Date.now() >= deadline) throw new StoreError("LOCK_CONTENTION", "Timed out acquiring shop DB lock");
       await Bun.sleep(5);
     }
   }
@@ -197,24 +208,35 @@ async function withDbLock<T>(dir: string | null, fn: () => T | Promise<T>): Prom
   } finally {
     try {
       unlinkSync(lockPath);
-    } catch {
-      // Lock already removed.
+    } catch (unlockErr) {
+      void unlockErr;
     }
   }
 }
 
+function seedDbDir(dir: string): void {
+  try {
+    if (existsSync(join(dir, "orders.json"))) return;
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    persistSnapshotToDisk(dir, loadSnapshotFromDisk());
+  } catch {
+    return;
+  }
+}
+
 export function createStoreApi(): StoreApi {
+  const initialDir = dbDir();
+  if (initialDir !== null) seedDbDir(initialDir);
   const memSnap = loadSnapshotFromDisk();
-  const getSnap = (): LoadedDbSnapshot => (dbDir() !== null ? loadSnapshotFromDisk() : memSnap);
+  const getSnap = (): LoadedDbSnapshot => (initialDir !== null ? loadSnapshotFromDisk() : memSnap);
 
   const persist = (snap: LoadedDbSnapshot): void => {
-    const dir = dbDir();
-    if (dir !== null) persistSnapshotToDisk(dir, snap);
+    if (initialDir !== null) persistSnapshotToDisk(initialDir, snap);
   };
 
   return {
-    listOrders: async (filters: OrderFilters, keys?: readonly string[], opts?: { readonly ifNoneMatchCas?: string | undefined }) => {
-      return withDbLock(dbDir(), () => {
+    listOrders: async (filters: OrderFilters, keys?: readonly string[], opts?: { readonly ifNoneMatchCas?: string | undefined }) =>
+      withDbLock(initialDir, () => {
         const snap = getSnap();
         const etag = `v${String(snap.rev)}`;
         if (opts?.ifNoneMatchCas === etag) return { notModified: true };
@@ -225,14 +247,13 @@ export function createStoreApi(): StoreApi {
           return true;
         });
         return { items, etag };
-      });
-    },
+      }),
     patchOrder: async (
       id: string,
       input: UpdateOrderInput,
       opts: { readonly ifMatch: string | null; readonly idempotencyKey: string | null },
-    ) => {
-      return withDbLock(dbDir(), () => {
+    ) =>
+      withDbLock(initialDir, () => {
         const snap = getSnap();
         if (opts.idempotencyKey !== null) {
           const prev = snap.opIndex.get(opts.idempotencyKey);
@@ -252,13 +273,12 @@ export function createStoreApi(): StoreApi {
         const nextEtag = `v${String(snap.rev)}`;
         if (opts.idempotencyKey !== null) snap.opIndex.set(opts.idempotencyKey, { order: next, etag: nextEtag });
         persist(snap);
-        if (process.env["DYFFR_QA_FAULT"] === "drop_after_commit") {
-          throw new Error("simulated backend fault: response dropped after commit (drop_after_commit)");
+        if (scopedEnv("DYFFR_QA_FAULT") === "drop_after_commit") {
+          throw new StoreError("IO_ERROR", "simulated backend fault: response dropped after commit (drop_after_commit)");
         }
         return { kind: "committed", cas: nextEtag, entities: [...snap.orders.values()] };
-      });
-    },
-    findOrderByOpId: async (opId: string) => withDbLock(dbDir(), () => getSnap().opIndex.get(opId) ?? null),
+      }),
+    findOrderByOpId: async (opId: string) => withDbLock(initialDir, () => getSnap().opIndex.get(opId) ?? null),
     previewPatchOrder: (id: string, input: UpdateOrderInput) => {
       const snap = getSnap();
       const existing = snap.orders.get(id);

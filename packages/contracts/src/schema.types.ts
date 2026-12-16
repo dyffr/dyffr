@@ -11,6 +11,7 @@ export interface EntityPolicyConfig<TEntity extends EntityRecord = EntityRecord>
   readonly noise?: readonly string[] | undefined;
   readonly keyedMaps?: Readonly<Record<string, string>> | undefined;
   readonly priorityRanks?: readonly PriorityRankRule[] | undefined;
+  readonly knownPaths?: readonly string[] | undefined;
 }
 
 export interface CompiledEntityPolicy<TEntity extends EntityRecord = EntityRecord> {

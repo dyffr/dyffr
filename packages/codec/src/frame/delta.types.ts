@@ -15,4 +15,5 @@ export interface DeltaDeps<TEntity extends EntityRecord> extends FrameSharedDeps
     minimumBig: boolean,
   ) => readonly string[];
   readonly slicesEqual: (a: readonly JsonObject[], b: readonly JsonObject[]) => boolean;
+  readonly selectFieldsOnEntity: (keyField: string, baseObj: JsonObject, fields: readonly string[] | undefined) => JsonObject;
 }

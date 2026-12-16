@@ -69,6 +69,7 @@ export interface ScopeMetadata {
   readonly authz_identity: string;
   readonly schema_hash: string;
   readonly known_fields?: Readonly<Record<string, readonly string[]>> | undefined;
+  readonly issued_views?: Readonly<Record<string, readonly string[]>> | undefined;
 }
 
 export interface BaselineCache<TEntity extends EntityRecord = EntityRecord> {

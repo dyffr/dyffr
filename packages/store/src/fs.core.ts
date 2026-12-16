@@ -22,6 +22,7 @@ import {
   type IntentFinalizeUpdate,
   type IntentRecord,
   type IntentStore,
+  type JsonValue,
   type ProtocolVersion,
   type ScopeMetadata,
   type StoreBundle,
@@ -91,6 +92,15 @@ function listDirNames(dirPath: string): readonly string[] {
     .map((d) => d.name);
 }
 
+function parseStringArrayMap(rawMap: JsonValue | undefined): Readonly<Record<string, readonly string[]>> | undefined {
+  if (rawMap === undefined || !isJsonObject(rawMap)) return undefined;
+  const entries: [string, readonly string[]][] = [];
+  for (const [k, v] of Object.entries(rawMap)) {
+    if (isJsonArray(v)) entries.push([k, v.filter((x): x is string => typeof x === "string")]);
+  }
+  return Object.fromEntries(entries);
+}
+
 export function parseScopeMetaTextCore(text: string): ScopeMetadata | null {
   const parsed = parseJsonValue(text);
   if (parsed === null || !isJsonObject(parsed)) return null;
@@ -108,16 +118,15 @@ export function parseScopeMetaTextCore(text: string): ScopeMetadata | null {
   ) {
     return null;
   }
-  const rawKnown = parsed["known_fields"];
-  let knownFields: Readonly<Record<string, readonly string[]>> | undefined;
-  if (rawKnown !== undefined && isJsonObject(rawKnown)) {
-    const entries: [string, readonly string[]][] = [];
-    for (const [k, v] of Object.entries(rawKnown)) {
-      if (isJsonArray(v)) entries.push([k, v.filter((x): x is string => typeof x === "string")]);
-    }
-    knownFields = Object.fromEntries(entries);
-  }
-  return { scope, command, canonical_filters: filters, authz_identity: authz, schema_hash: schemaHash, known_fields: knownFields };
+  return {
+    scope,
+    command,
+    canonical_filters: filters,
+    authz_identity: authz,
+    schema_hash: schemaHash,
+    known_fields: parseStringArrayMap(parsed["known_fields"]),
+    issued_views: parseStringArrayMap(parsed["issued_views"]),
+  };
 }
 
 function sweepBinFiles(statesDir: string, maxBytes: number, ttlMs: number): number {
@@ -244,12 +253,12 @@ function createIntentsStore(root: string, deps: FsStoreDeps): IntentStore {
       try {
         record = deps.decodeIntent(readFileSync(target));
       } catch (err) {
-        if (err instanceof StoreError && err.code === "CORRUPT_RECORD" && err.message === "Unsupported DYFI version") return null;
+        if (err instanceof StoreError && err.code === "CORRUPT_RECORD" && err.message === "Unsupported DYFR intent version") return null;
         throw err;
       }
       if (record.protocolVer !== ver) return null;
       if (record.scope !== scope || record.opId !== opId) {
-        throw new StoreError("CORRUPT_RECORD", `DYFI metadata mismatch for opId "${opId}"`);
+        throw new StoreError("CORRUPT_RECORD", `DYFR intent metadata mismatch for opId "${opId}"`);
       }
       return record;
     },

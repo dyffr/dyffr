@@ -119,10 +119,14 @@ describe("sdk gate-then-intent composition", () => {
 
   test("[GATE-007] GATE_TIMEOUT latest-observed frame preserves ViewSig field mask without leaking masked attributes", async () => {
     const gate = buildGateApp();
+    gate.setLive({
+      entities: [...TASK_PENDING, { id: "t-2", etaMin: 99, status: "open", updatedAt: "u1" }],
+      cas: "v3",
+    });
     const masked = await gate.app.invoke({
       command: "tasks",
       args: {},
-      sync: { fields: ["status"], format: "compact" },
+      sync: { fields: ["status"], budget: 1, format: "compact" },
       traceId: "gate-mask-base",
     });
     const maskedTok = masked.frame?.token ?? "";
@@ -133,16 +137,32 @@ describe("sdk gate-then-intent composition", () => {
       traceId: "gate-mask-to",
     });
     expect(timedOut.outcome).toBe("GATE_TIMEOUT");
+    expect(timedOut.exitCode).toBe(5);
     expect(timedOut.frame?.text ?? "").not.toContain("etaMin=");
+    expect(timedOut.frame?.text ?? "").not.toContain("t-2");
     expect(parseToken(timedOut.frame?.token ?? "").viewSig?.fieldsTag).toBe(parseToken(maskedTok).viewSig?.fieldsTag);
+    expect(parseToken(timedOut.frame?.token ?? "").viewSig?.cutKey).toBe("t-1");
   });
 
-  test("[GATE-008] docs/dyffr.landing-copy.md Turn 5b aligns with pre-commit gate-before-intent semantics", () => {
+  test("[GATE-008] docs/dyffr.landing-copy.md Turn 5b aligns with pre-commit gate-before-intent semantics", async () => {
     const docPath = join(import.meta.dir, "../../../docs/dyffr.landing-copy.md");
     expect(existsSync(docPath)).toBe(true);
     const copy = readFileSync(docPath, "utf8");
     const turn5bBlock = copy.slice(copy.indexOf("# 5b."), copy.indexOf("# 5c."));
     expect(turn5bBlock).not.toContain("AMBIGUOUS_COMMIT");
     expect(turn5bBlock).not.toContain("?! op-9");
+    expect(turn5bBlock.includes("GATE_TIMEOUT") || turn5bBlock.includes("exit 5")).toBe(true);
+
+    const gate = buildGateApp();
+    const unsat = await gate.app.invoke({
+      command: "bumpTask",
+      args: { id: "t-1" },
+      sync: { until: "etaMin <= 5", timeoutMs: 30, opId: "op-turn5b-unsat", format: "compact" },
+      traceId: "gate-turn5b-unsat",
+    });
+    expect(unsat.outcome).toBe("GATE_TIMEOUT");
+    expect(unsat.exitCode).toBe(5);
+    expect(unsat.frame?.token).not.toBe(null);
+    expect(gate.commitCount()).toBe(0);
   });
 });

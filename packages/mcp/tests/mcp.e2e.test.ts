@@ -100,6 +100,11 @@ describe("@dyffr/mcp", () => {
           expect(mutB.isError).toBe(false);
 
           const readAAfter = await callMcpTool(handleA.url, "orders", { _sync: { budget: 10000 } });
+          const readAAfter2 = await callMcpTool(handleA.url, "orders", { _sync: { budget: 10000 } });
+          const mutCas = (mutB.content[0]?.text.split("\n")[0] ?? "").split(":")[1]?.split("~")[0];
+          const readACas = (readAAfter.content[0]?.text.split("\n")[0] ?? "").split(":")[1]?.split("~")[0];
+          expect(readACas).toBe(mutCas);
+          expect(readAAfter2.content[0]?.text).toBe(readAAfter.content[0]?.text);
           expect(readAAfter.content[0]?.text).toMatch(/ord-004.*status="shipped"/);
 
           const staleA = await callMcpTool(handleA.url, "updateOrder", {
@@ -198,7 +203,89 @@ describe("@dyffr/mcp", () => {
         });
         expect(hidden.isError).toBe(true);
         expect(hidden._meta?.outcome).toBe("CONFLICT");
-        expect((hidden.content[0]?.text ?? "").trimStart().startsWith("{")).toBe(false);
+        const hiddenText = hidden.content[0]?.text ?? "";
+        expect(hiddenText === "" || hiddenText.startsWith("@")).toBe(true);
+
+        const maskedRead = await callMcpTool(handle.url, "orders", { _sync: { fields: ["customer", "tier"] } });
+        const maskedTok = (maskedRead.content[0]?.text.split("\n")[0] ?? "").slice(1);
+        const maskedWrite = await callMcpTool(handle.url, "updateOrder", {
+          id: "ord-001",
+          status: "packed",
+          _sync: { if_state: maskedTok, op_id: "op-guard-mask" },
+        });
+        expect(maskedWrite.isError && maskedWrite._meta?.outcome === "CONFLICT").toBe(true);
+        const maskedText = maskedWrite.content[0]?.text ?? "";
+        expect(maskedText === "" || maskedText.startsWith("@")).toBe(true);
+
+        const scopedWrite = await callMcpTool(
+          handle.url,
+          "updateOrder",
+          { id: "ord-001", status: "packed", _sync: { if_state: maskedTok, op_id: "op-guard-scope" } },
+          { "x-staff-id": "other-staff", "x-warehouse-role": "audit" },
+        );
+        expect(scopedWrite.isError && scopedWrite._meta?.outcome === "CONFLICT").toBe(true);
+        const scopedText = scopedWrite.content[0]?.text ?? "";
+        expect(scopedText === "" || scopedText.startsWith("@")).toBe(true);
+      } finally {
+        await handle.stop();
+      }
+    });
+  });
+
+  test("[MCP-008] [MCP-009] [MCP-012] [E2E-SHOP-003] validates _sync types, proto keys, SSE error diagnostics, and multi-entity OCC divergence over HTTP", async () => {
+    await withTempDir(async (dir) => {
+      const handle = await serveMcp(createShopApp({ cacheDir: join(dir, "cache"), stateDir: join(dir, "state") }), {
+        transport: "http",
+        port: 0,
+      });
+      if (handle === undefined) throw new TypeError("failed to start MCP HTTP handle");
+      try {
+        for (const badPlan of ["true", "yes", 1] as const) {
+          const bad = await callMcpTool(handle.url, "updateOrder", { id: "ord-001", status: "canceled", _sync: { plan: badPlan } });
+          expect(bad.isError && (bad.content[0]?.text ?? "").includes("INVALID_SYNC_ARG")).toBe(true);
+        }
+        const badTimeout = await callMcpTool(handle.url, "updateOrder", {
+          id: "ord-001",
+          _sync: { until: "etaMin <= 0", timeout: 2.5 },
+        });
+        expect(badTimeout.isError && (badTimeout.content[0]?.text ?? "").includes("INVALID_SYNC_ARG")).toBe(true);
+        const verifyPending = await callMcpTool(handle.url, "orders", { _sync: { fields: ["status"], budget: 30 } });
+        expect(verifyPending.content[0]?.text).toContain('ord-001 status="pending"');
+
+        for (const body of [
+          '{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"orders","arguments":{"_sync":{"__proto__":{"polluted":true}}}}}',
+          '{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"orders","arguments":{"__proto__":{"polluted":true}}}}',
+        ] as const) {
+          const { raw } = await postJsonRpc(handle.url, body);
+          const wire = JSON.parse(raw) as { id?: number | null; error?: { code?: number }; result?: { isError?: boolean } };
+          expect(wire.id).toBe(9);
+          expect(wire.error).toBe(undefined);
+          expect(wire.result?.isError).toBe(true);
+        }
+
+        const sseErr = await fetch(handle.url, {
+          method: "POST",
+          headers: { "content-type": "application/json", accept: "text/event-stream" },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 15, method: "tools/call", params: { name: "nosuchtool", arguments: {} } }),
+        });
+        const sseText = await sseErr.text();
+        expect(sseText.includes("notifications/message") && sseText.includes("UNKNOWN_COMMAND")).toBe(true);
+
+        const baseTok = (
+          (await callMcpTool(handle.url, "orders", { _sync: { format: "compact" } })).content[0]?.text.split("\n")[0] ?? ""
+        ).slice(1);
+        await callMcpTool(handle.url, "updateOrder", { id: "ord-002", status: "packed", _sync: { op_id: "mcp-multi-1" } });
+        await callMcpTool(handle.url, "updateOrder", { id: "ord-003", status: "packed", _sync: { op_id: "mcp-multi-2" } });
+        const clash = await callMcpTool(handle.url, "updateOrder", {
+          id: "ord-001",
+          status: "shipped",
+          _sync: { if_state: baseTok, op_id: "mcp-multi-3" },
+        });
+        expect(clash.isError && clash._meta?.outcome === "CONFLICT").toBe(true);
+        const clashText = clash.content[0]?.text ?? "";
+        expect(
+          clashText.includes("~ ord-002 /status:") && clashText.includes("~ ord-003 /status:") && !clashText.includes("+ ord-001"),
+        ).toBe(true);
       } finally {
         await handle.stop();
       }

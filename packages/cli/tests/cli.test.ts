@@ -5,7 +5,11 @@ import { OUTCOME_TO_EXIT_CODE, PROTOCOL_VERSION, type TransportApp, type Transpo
 import { assertErrorPayload, spawnCliWithOptions, withTempDir } from "../../../scripts/test-invariants";
 import { serveCli } from "../src/index";
 
-function makeCapApp(caps: TransportCapabilities, onInvoke?: () => void): TransportApp {
+function makeCapApp(
+  caps: TransportCapabilities,
+  onInvoke?: () => void,
+  renderEntities?: readonly Record<string, string | number>[],
+): TransportApp {
   return {
     name: "cli-cap-test",
     version: PROTOCOL_VERSION,
@@ -32,6 +36,7 @@ function makeCapApp(caps: TransportCapabilities, onInvoke?: () => void): Transpo
         outcome: "OK",
         exitCode: 0,
         frame: { kind: "snapshot", token: "k7m2p9x1/m3b8x2v9:v1", text: "k7m2p9x1/m3b8x2v9:v1", json: "{}" },
+        renderEntities,
       };
     },
   };
@@ -280,7 +285,7 @@ describe("CLI-TRANSPORT-AND-TTY", () => {
         assertErrorPayload(bad.stderr, "INVALID_FLAG");
       }
 
-      for (const hugeFd of ["2147483647", "999999999999"] as const) {
+      for (const hugeFd of ["2147483647", "2147483648", "999999999999", "9007199254740993"] as const) {
         const huge = await spawnCliWithOptions(
           ["bun", "run", runnerPath, "fail", "--mode", "RESOLVED", "--until", "etaMin <= 15", "--progress-fd", hugeFd],
           { timeoutMs: 3000 },
@@ -317,6 +322,26 @@ describe("CLI-TRANSPORT-AND-TTY", () => {
       });
       expect(p4.exitCode).toBe(4);
       assertErrorPayload(p4.stderr, "CAS_CONFLICT");
+
+      const pFields = await spawnCliWithOptions(["bun", "run", sqliteEntry, "tasks", "--fields", "state,title", "--budget", "30"], {
+        env,
+        timeoutMs: 5000,
+      });
+      expect(pFields.exitCode).toBe(0);
+      const tokFields = (pFields.stdout.trim().split("\n")[0] ?? "").slice(1);
+      expect(tokFields).toContain("~f");
+      const mutFields = await spawnCliWithOptions(["bun", "run", sqliteEntry, "completeTask", "--id", "task-1", "--if-state", tokFields], {
+        env,
+        timeoutMs: 5000,
+      });
+      expect(mutFields.exitCode).toBe(0);
+      const pMasked = await spawnCliWithOptions(["bun", "run", sqliteEntry, "tasks", "--fields", "title"], { env, timeoutMs: 5000 });
+      const mutMasked = await spawnCliWithOptions(
+        ["bun", "run", sqliteEntry, "completeTask", "--id", "task-2", "--if-state", (pMasked.stdout.trim().split("\n")[0] ?? "").slice(1)],
+        { env, timeoutMs: 5000 },
+      );
+      expect(mutMasked.exitCode).toBe(4);
+      assertErrorPayload(mutMasked.stderr, "FIELD_MASKED");
 
       const hasBinCache =
         existsSync(env.XDG_CACHE_HOME) &&
@@ -364,56 +389,58 @@ describe("CLI-TRANSPORT-AND-TTY", () => {
         await proc.exited;
       }
     });
+  });
 
-    it("[CLI-005] shop CLI masks secret fields in --format json and rejects non-positive --qty", async () => {
-      await withTempDir(async (tmp) => {
-        const shopEntry = join(import.meta.dir, "../../../examples/shop/src/index.ts");
-        const env = { XDG_CACHE_HOME: join(tmp, "xdg-cache"), XDG_STATE_HOME: join(tmp, "xdg-state") };
-        const jsonRes = await spawnCliWithOptions(["bun", "run", shopEntry, "orders", "--format", "json"], { env, timeoutMs: 5000 });
-        expect(jsonRes.exitCode).toBe(0);
-        const parsed = JSON.parse(jsonRes.stdout) as { readonly token: string; readonly entities: readonly Record<string, string>[] };
-        expect(String(parsed.entities[0]?.["cardToken"] ?? "").startsWith("hmac:")).toBe(false);
+  it("[CLI-005] shop CLI masks secret fields in --format json and rejects empty --add-sku and non-positive --qty", async () => {
+    await withTempDir(async (tmp) => {
+      const shopEntry = join(import.meta.dir, "../../../examples/shop/src/index.ts");
+      const env = { XDG_CACHE_HOME: join(tmp, "xdg-cache"), XDG_STATE_HOME: join(tmp, "xdg-state") };
+      const jsonRes = await spawnCliWithOptions(["bun", "run", shopEntry, "orders", "--format", "json"], { env, timeoutMs: 5000 });
+      expect(jsonRes.exitCode).toBe(0);
+      const parsed = JSON.parse(jsonRes.stdout) as { readonly token: string; readonly entities: readonly Record<string, string>[] };
+      expect(parsed.entities[0]?.["cardToken"]).toBe("[REDACTED]");
 
-        for (const badQty of ["-5", "0"] as const) {
-          const rejected = await spawnCliWithOptions(
-            [
-              "bun",
-              "run",
-              shopEntry,
-              "updateOrder",
-              "--id",
-              "ord-001",
-              "--add-sku",
-              "sku-7",
-              "--qty",
-              badQty,
-              "--if-state",
-              parsed.token,
-              "--op-id",
-              `op-qty-${badQty}`,
-            ],
-            { env, timeoutMs: 5000 },
-          );
-          expect(rejected.exitCode).toBe(1);
-          expect(rejected.stdout.trim()).toBe("");
-        }
-      });
-    });
-
-    it("[CLI-006] serveCli with isTty true emits ANSI escapes in human table output", async () => {
-      const chunks: string[] = [];
-      const origWrite = process.stdout.write;
-      process.stdout.write = ((chunk: string) => {
-        chunks.push(String(chunk));
-        return true;
-      }) as typeof process.stdout.write;
-      try {
-        const code = await serveCli(makeCapApp({ baseline: true, merkle: true, wal: true, gate: true }), { argv: ["orders"], isTty: true });
-        expect(code).toBe(0);
-      } finally {
-        process.stdout.write = origWrite;
+      for (const badArgs of [
+        ["--add-sku", "", "--qty", "1", "--op-id", "op-empty-sku"],
+        ["--add-sku", "sku-7", "--qty", "-5", "--op-id", "op-qty-neg"],
+        ["--add-sku", "sku-7", "--qty", "0", "--op-id", "op-qty-zero"],
+      ] as const) {
+        const rejected = await spawnCliWithOptions(
+          ["bun", "run", shopEntry, "updateOrder", "--id", "ord-001", "--if-state", parsed.token, ...badArgs],
+          { env, timeoutMs: 5000 },
+        );
+        expect(rejected.exitCode).toBe(1);
+        expect(rejected.stdout.trim()).toBe("");
       }
-      expect(chunks.join("")).toContain("\u001b[");
+      const afterJson = await spawnCliWithOptions(["bun", "run", shopEntry, "orders", "--format", "json"], { env, timeoutMs: 5000 });
+      const items =
+        (JSON.parse(afterJson.stdout) as { readonly entities: readonly { items?: Record<string, unknown> }[] }).entities[0]?.items ?? {};
+      expect(Object.hasOwn(items, "") || Object.hasOwn(items, "sku-7")).toBe(false);
     });
+  });
+
+  it("[CLI-006] serveCli with isTty true emits ANSI escapes in human table output", async () => {
+    const chunks: string[] = [];
+    const origWrite = process.stdout.write;
+    process.stdout.write = ((chunk: string) => {
+      chunks.push(String(chunk));
+      return true;
+    }) as typeof process.stdout.write;
+    try {
+      const code = await serveCli(
+        makeCapApp({ baseline: true, merkle: true, wal: true, gate: true }, undefined, [
+          { id: "n-01", status: "degraded", tempC: 88, traceId: "req_a81f", cardToken: "[REDACTED]" },
+        ]),
+        { argv: ["orders"], isTty: true },
+      );
+      expect(code).toBe(0);
+    } finally {
+      process.stdout.write = origWrite;
+    }
+    const rendered = chunks.join("");
+    expect(rendered).toContain("\u001b[");
+    expect(rendered).toContain("n-01");
+    expect(rendered).toContain("88");
+    expect(rendered).toContain("req_a81f");
   });
 });

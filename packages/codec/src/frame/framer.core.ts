@@ -97,13 +97,17 @@ function normalizeViewFields(fields: readonly string[] | undefined): readonly st
   return fields;
 }
 
+function isSyncEntity<TEntity extends EntityRecord>(obj: JsonObject, keyField: string): obj is TEntity & JsonObject {
+  const topSeg = keyField.split(".")[0] ?? "";
+  return obj[topSeg] !== undefined;
+}
+
 function buildOrdered<TEntity extends EntityRecord>(
   ctx: CodecCoreContext<TEntity>,
   entities: readonly EntityRecord[],
   fields: readonly string[] | undefined,
   priority: EntityPriority<TEntity> | undefined,
   alreadyProjected: boolean,
-  typedLookup?: ReadonlyMap<string, TEntity>,
 ): readonly OrderedItem<EntityRecord>[] {
   const normalizedFields = normalizeViewFields(fields);
   const items: OrderedItem<EntityRecord>[] = [];
@@ -117,23 +121,13 @@ function buildOrdered<TEntity extends EntityRecord>(
         ? ctx.deps.projectPred(ctx.policy, raw, ctx.options.crypto, alreadyProjected)
         : sync;
     const selected = ctx.deps.selectFieldsOnEntity(ctx.policy.keyField, base, normalizedFields);
-    const typedEntity = typedLookup?.get(key);
     const rank =
-      typeof priority === "function" && typedEntity !== undefined
-        ? priority(typedEntity)
+      typeof priority === "function" && isSyncEntity<TEntity>(sync, ctx.policy.keyField)
+        ? priority(sync)
         : ctx.deps.resolvePriority(raw, sync, key, staticPriority, ctx.policy.priorityRanks);
     items.push({ key, priority: rank, raw, sync, render, selected });
   }
   return ctx.deps.sortOrderedItems(items);
-}
-
-function indexCurrEntities<TEntity extends EntityRecord>(
-  ctx: CodecCoreContext<TEntity>,
-  entities: readonly TEntity[],
-): ReadonlyMap<string, TEntity> {
-  const map = new Map<string, TEntity>();
-  for (const entity of entities) map.set(ctx.deps.extractEntityKey(ctx.policy, entity), entity);
-  return map;
 }
 
 function computeFieldsTagInfo<TEntity extends EntityRecord>(
@@ -161,7 +155,7 @@ function hashCodecStateCore<TEntity extends EntityRecord>(
   protocolVer: ProtocolVersion,
   entities: readonly TEntity[],
 ): string {
-  const ordered = buildOrdered(ctx, entities, undefined, undefined, false, indexCurrEntities(ctx, entities));
+  const ordered = buildOrdered(ctx, entities, undefined, undefined, false);
   return ctx.deps.computeStateDigest(
     protocolVer,
     ordered.map((item) => item.sync),
@@ -192,15 +186,7 @@ function tryFrameUnchangedCore<TEntity extends EntityRecord>(
 }
 
 function frameEntitiesCore<TEntity extends EntityRecord>(ctx: CodecCoreContext<TEntity>, input: FrameInput<TEntity>): FrameResult {
-  const typedMap = indexCurrEntities(ctx, input.curr.entities);
-  const currOrdered = buildOrdered(
-    ctx,
-    input.curr.entities,
-    input.view.fields,
-    input.view.priority,
-    input.curr.alreadyProjected ?? false,
-    typedMap,
-  );
+  const currOrdered = buildOrdered(ctx, input.curr.entities, input.view.fields, input.view.priority, input.curr.alreadyProjected ?? false);
   const { tag, entry } = computeFieldsTagInfo(ctx, input.view.fields, input.view.fieldsRegistry ?? ctx.options.fieldsRegistry);
   const prevFields = ctx.deps.resolvePrevFields(input);
   if (prevFields === null || input.prev === null) return ctx.deps.emitSnapshot(input, currOrdered, tag, entry);
@@ -211,8 +197,8 @@ function frameEntitiesCore<TEntity extends EntityRecord>(ctx: CodecCoreContext<T
 function framePlanEntitiesCore<TEntity extends EntityRecord>(ctx: CodecCoreContext<TEntity>, input: FramePlanInput<TEntity>): FrameResult {
   const fields = input.view?.fields;
   const priority = input.view?.priority;
-  const prevOrdered = buildOrdered(ctx, input.curr, fields, priority, false, indexCurrEntities(ctx, input.curr));
-  const nextOrdered = buildOrdered(ctx, input.next, fields, priority, false, indexCurrEntities(ctx, input.next));
+  const prevOrdered = buildOrdered(ctx, input.curr, fields, priority, false);
+  const nextOrdered = buildOrdered(ctx, input.next, fields, priority, false);
   const rawOps = ctx.deps.computeEntityDiffs(
     prevOrdered.map((p) => p.selected),
     nextOrdered.map((n) => n.selected),

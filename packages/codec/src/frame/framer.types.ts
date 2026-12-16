@@ -22,6 +22,7 @@ export interface ViewOptions<TEntity extends EntityRecord = EntityRecord> {
   readonly fields?: readonly string[] | undefined;
   readonly budget?: number | undefined;
   readonly after?: string | undefined;
+  readonly cutKey?: string | undefined;
   readonly format?: "compact" | "json" | "human" | undefined;
   readonly repairPrefix?: string | undefined;
   readonly priority?: EntityPriority<TEntity> | undefined;

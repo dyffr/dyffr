@@ -73,12 +73,36 @@ describe("stateful-sqlite example integration", () => {
       ).toBe(0);
 
       const fieldsTok =
-        (await app.invoke({ command: "tasks", args: {}, sync: { fields: ["id", "state"], format: "compact" }, traceId: "sq-s3" })).frame
-          ?.token ?? "";
+        (
+          await app.invoke({
+            command: "tasks",
+            args: {},
+            sync: { fields: ["state", "title"], budget: 30, format: "compact" },
+            traceId: "sq-s3",
+          })
+        ).frame?.token ?? "";
       expect(fieldsTok).toContain("~f");
-      expect(
-        (await app.invoke({ command: "completeTask", args: { id: "task-2" }, sync: { ifState: fieldsTok }, traceId: "sq-s4" })).error?.code,
-      ).not.toBe("UNKNOWN_FIELDS_DIGEST");
+      expect(fieldsTok).not.toContain("~d");
+      const okFieldsMut = await app.invoke({
+        command: "completeTask",
+        args: { id: "task-1" },
+        sync: { ifState: fieldsTok },
+        traceId: "sq-s4",
+      });
+      expect(okFieldsMut.outcome).toBe("OK");
+      expect(okFieldsMut.exitCode).toBe(0);
+
+      const maskedTok =
+        (await app.invoke({ command: "tasks", args: {}, sync: { fields: ["title"], format: "compact" }, traceId: "sq-s5" })).frame?.token ??
+        "";
+      const maskedMut = await app.invoke({
+        command: "completeTask",
+        args: { id: "task-2" },
+        sync: { ifState: maskedTok },
+        traceId: "sq-s6",
+      });
+      expect(maskedMut.exitCode).toBe(4);
+      expect(maskedMut.error?.code).toBe("FIELD_MASKED");
     });
   });
 });

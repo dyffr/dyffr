@@ -31,7 +31,7 @@ export function renderHumanTableCore(entities: readonly JsonObject[], columns?: 
     }
     return maxW;
   });
-  const header = ` ${cols.map((col, idx) => col.toUpperCase().padEnd(widths[idx] ?? col.length)).join("  ")}`;
+  const header = `\u001b[1;36m ${cols.map((col, idx) => col.toUpperCase().padEnd(widths[idx] ?? col.length)).join("  ")}\u001b[0m`;
   const rows = entities.map(
     (entity) => ` ${cols.map((col, idx) => truncate(formatCell(entity[col])).padEnd(widths[idx] ?? col.length)).join("  ")}`,
   );

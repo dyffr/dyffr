@@ -189,31 +189,49 @@ describe("shop walkthrough turn 6", () => {
       expect(win.exitCode).toBe(0);
       expect(win.frame?.text).not.toContain("spam-16");
       const winPrefix = (win.frame?.token ?? "").split("~")[0] ?? "";
-      expect(
-        (await updateOrder({ id: "spam-16", status: "shipped" }, { ifState: `${winPrefix}~fwAA,cspam-16`, opId: "op-fv-1" }, "fv-1"))
-          .exitCode,
-      ).toBe(4);
+      const v1 = await updateOrder(
+        { id: "spam-16", status: "shipped" },
+        { ifState: `${winPrefix}~fwAA,cspam-16`, opId: "op-fv-1" },
+        "fv-1",
+      );
+      expect(v1.exitCode).toBe(4);
+      expect(["HIDDEN_TARGET", "FIELD_MASKED", "CAS_CONFLICT", "INVALID_VIEWSIG"]).toContain(v1.error?.code ?? "");
 
       const coldApp = createShopApp({ cacheDir: join(dir, "cold-cache"), stateDir: join(dir, "cold-state") });
-      expect(
-        (
-          await shopClient(coldApp).updateOrder(
-            { id: "spam-16", status: "shipped" },
-            { ifState: `${winPrefix}~fwAA,cspam-16`, opId: "op-fv-2" },
-            "fv-2",
-          )
-        ).exitCode,
-      ).toBe(4);
+      const v2 = await shopClient(coldApp).updateOrder(
+        { id: "spam-16", status: "shipped" },
+        { ifState: `${winPrefix}~fwAA,cspam-16`, opId: "op-fv-2" },
+        "fv-2",
+      );
+      expect(v2.exitCode).toBe(4);
+      expect(["HIDDEN_TARGET", "FIELD_MASKED", "CAS_CONFLICT", "INVALID_VIEWSIG"]).toContain(v2.error?.code ?? "");
 
       const masked = await readOrders({ fields: ["status"], budget: 75, format: "compact" }, "fv-mask");
       expect(masked.exitCode).toBe(0);
       expect(masked.frame?.text).not.toContain("items=");
       const maskPrefix = (masked.frame?.token ?? "").split("~")[0] ?? "";
-      expect(
-        (await updateOrder({ id: "ord-001", addSku: "sku-7", qty: 1 }, { ifState: `${maskPrefix}~fkAA`, opId: "op-fv-3" }, "fv-3"))
-          .exitCode,
-      ).toBe(4);
-      expect((await updateOrder({ id: "spam-16", status: "canceled" }, { ifState: maskPrefix, opId: "op-fv-4" }, "fv-4")).exitCode).toBe(4);
+      const v3 = await updateOrder({ id: "ord-001", addSku: "sku-7", qty: 1 }, { ifState: `${maskPrefix}~fkAA`, opId: "op-fv-3" }, "fv-3");
+      expect(v3.exitCode).toBe(4);
+      expect(["HIDDEN_TARGET", "FIELD_MASKED", "CAS_CONFLICT", "INVALID_VIEWSIG"]).toContain(v3.error?.code ?? "");
+      const v4 = await updateOrder({ id: "spam-16", status: "canceled" }, { ifState: maskPrefix, opId: "op-fv-4" }, "fv-4");
+      expect(v4.exitCode).toBe(4);
+      expect(["HIDDEN_TARGET", "FIELD_MASKED", "CAS_CONFLICT", "INVALID_VIEWSIG"]).toContain(v4.error?.code ?? "");
+
+      const p2 = await readOrders({ fields: ["status"], after: "ord-004", budget: 30, format: "compact" }, "fv-p2");
+      const p2Fields = (p2.frame?.token ?? "").split("~")[1]?.split(",")[0] ?? "fgAA";
+      const v5 = await updateOrder(
+        { id: "ord-002", status: "packed" },
+        { ifState: `${(p2.frame?.token ?? "").split("~")[0]}~${p2Fields},aord-001`, opId: "op-fv-5" },
+        "fv-5",
+      );
+      expect(v5.exitCode).toBe(4);
+
+      const after = JSON.parse((await readOrders({ format: "json" }, "fv-after")).frame?.json ?? "{}") as {
+        entities?: readonly { id: string; status: string; items?: Record<string, unknown> }[];
+      };
+      expect(after.entities?.find((e) => e.id === "spam-16")?.status).toBe("pending");
+      expect(Object.hasOwn(after.entities?.find((e) => e.id === "ord-001")?.items ?? {}, "sku-7")).toBe(false);
+      expect(after.entities?.find((e) => e.id === "ord-002")?.status).toBe("pending");
     });
   });
 
@@ -285,7 +303,17 @@ describe("shop walkthrough turn 6", () => {
       const dbDir = join(dir, "qa-db");
       await withEnv({ DYFFR_QA_DB: dbDir, DYFFR_QA_FAULT: "drop_after_commit" }, async () => {
         const faultApp = createShopApp({ cacheDir: join(dir, "fault-cache"), stateDir: join(dir, "fault-state") });
-        const dropped = await shopClient(faultApp).updateOrder({ id: "ord-001", status: "packed" }, { opId: "op-drop-1" }, "shop-drop-1");
+        const unsat = await shopClient(faultApp).updateOrder(
+          { id: "ord-001", status: "packed" },
+          { opId: "op-t5b-unsat", until: "etaMin <= 15", timeoutMs: 30 },
+          "shop-t5b-unsat",
+        );
+        expect(unsat.exitCode === 5 && unsat.outcome === "GATE_TIMEOUT" && unsat.frame?.token !== null).toBe(true);
+        const dropped = await shopClient(faultApp).updateOrder(
+          { id: "ord-001", status: "packed" },
+          { opId: "op-drop-1", until: "etaMin <= 99", timeoutMs: 30 },
+          "shop-drop-1",
+        );
         expect(
           dropped.exitCode === 6 &&
             dropped.outcome === "AMBIGUOUS_COMMIT" &&
@@ -337,6 +365,13 @@ describe("shop walkthrough turn 6", () => {
       ).toBe("=");
       const mut = await c.updateOrder({ id: "ord-001", status: "packed" }, { ifState: tok, opId: "op-real-1" }, "t4");
       expect(mut.frame?.kind === "delta" && (mut.frame?.text ?? "").includes('~ ord-001 /status: "pending"→"packed"')).toBe(true);
+      expect(mut.frame?.text ?? "").not.toContain("+ ord-001");
+      expect(mut.frame?.text ?? "").not.toContain("cardToken=");
+      expect(parseToken(mut.frame?.token ?? "").viewSig?.fieldsTag).toBe(parseToken(tok).viewSig?.fieldsTag);
+      expect(parseToken(mut.frame?.token ?? "").viewSig?.cutKey).toBe(parseToken(tok).viewSig?.cutKey);
+      const tokItems = (await c.readOrders({ fields: ["status", "items"], budget: 75, format: "compact" }, "t4b")).frame?.token ?? "";
+      const mut3 = await c.updateOrder({ id: "ord-003", status: "packed" }, { ifState: tokItems, opId: "op-real-3" }, "t4c");
+      expect(mut3.frame?.kind === "delta" && (mut3.frame?.text ?? "").includes('~ ord-003 /status: "pending"→"packed"')).toBe(true);
       expect((await cold.updateOrder({ id: "ord-001", status: "packed" }, { ifState: tok, opId: "op-real-1" }, "t5")).frame?.text).toBe(
         mut.frame?.text,
       );
@@ -354,6 +389,9 @@ describe("shop walkthrough turn 6", () => {
       await updateOrder({ id: "ord-004", status: "canceled" }, { ifState: await fullToken("div-full-2"), opId: "op-div-2" }, "div-u2");
       const conflict = await updateOrder({ id: "ord-001", status: "canceled" }, { ifState: winTok, opId: "op-div-3" }, "div-c");
       expect(conflict.error?.code).toBe("CAS_CONFLICT");
+      expect(conflict.frame?.kind).toBe("delta");
+      expect(conflict.frame?.text ?? "").toContain("~ ord-001 /status:");
+      expect(parseToken(conflict.frame?.token ?? "").viewSig?.cutKey).toBe(parseToken(winTok).viewSig?.cutKey);
       expect(conflict.frame?.text ?? "").not.toContain("ord-003");
       expect(conflict.frame?.text ?? "").not.toContain("ord-004");
       expect(conflict.frame?.text ?? "").not.toContain("spam-01");
@@ -363,9 +401,11 @@ describe("shop walkthrough turn 6", () => {
       await c2.updateOrder({ id: "ord-002", status: "packed" }, { ifState: staleTok, opId: "op-m1" }, "multi-u1");
       await c2.updateOrder({ id: "ord-003", status: "packed" }, { ifState: await c2.fullToken("multi-mid"), opId: "op-m2" }, "multi-u2");
       const multi = await c2.updateOrder({ id: "ord-001", status: "shipped" }, { ifState: staleTok, opId: "op-m3" }, "multi-c");
+      expect(multi.exitCode === 4 && multi.error?.code === "CAS_CONFLICT").toBe(true);
       expect(multi.frame?.kind).toBe("delta");
       expect(multi.frame?.text ?? "").toContain("~ ord-002 /status:");
       expect(multi.frame?.text ?? "").toContain("~ ord-003 /status:");
+      expect(multi.frame?.text ?? "").not.toContain("+ ord-001");
     });
   });
 
@@ -375,23 +415,37 @@ describe("shop walkthrough turn 6", () => {
         createShopApp({ cacheDir: join(dir, "cache"), stateDir: join(dir, "state") }),
       );
       const tok = await fullToken("val-base");
-      expect((await updateOrder({ id: "ord-001", addSku: "", qty: 1 }, { ifState: tok, opId: "op-empty-sku" }, "val-empty")).exitCode).toBe(
-        1,
-      );
+      const emptySku = await updateOrder({ id: "ord-001", addSku: "", qty: 1 }, { ifState: tok, opId: "op-empty-sku" }, "val-empty");
+      expect(emptySku.exitCode === 1 && emptySku.error?.code === "INVALID_ARGS").toBe(true);
       for (const badQty of [0, -5] as const) {
-        expect(
-          (await updateOrder({ id: "ord-001", addSku: "sku-7", qty: badQty }, { ifState: tok, opId: `op-q-${badQty}` }, "val-q")).exitCode,
-        ).toBe(1);
+        const bad = await updateOrder({ id: "ord-001", addSku: "sku-7", qty: badQty }, { ifState: tok, opId: `op-q-${badQty}` }, "val-q");
+        expect(bad.exitCode === 1 && bad.error?.code === "INVALID_ARGS").toBe(true);
       }
       const parsed = JSON.parse((await readOrders({ format: "json" }, "val-json")).frame?.json ?? "{}") as {
-        readonly entities: readonly Record<string, unknown>[];
+        readonly entities: readonly { cardToken?: string; items?: Record<string, unknown> }[];
       };
-      expect(String(parsed.entities[0]?.["cardToken"] ?? "").startsWith("hmac:")).toBe(false);
+      expect(parsed.entities[0]?.cardToken).toBe("[REDACTED]");
+      const ord1Items = parsed.entities[0]?.items ?? {};
+      expect(Object.hasOwn(ord1Items, "") || Object.hasOwn(ord1Items, "sku-7")).toBe(false);
 
       const narrow = (await readOrders({ fields: ["status"], format: "compact" }, "wid-narrow")).frame?.token ?? "";
-      expect((await readOrders({ since: narrow, fields: ["status", "tier"], format: "compact" }, "wid-wide")).frame?.text ?? "").toContain(
-        '~ ord-001 +/tier "vip"',
+      const widened = await readOrders({ since: narrow, fields: ["status", "tier"], format: "compact" }, "wid-wide");
+      expect(widened.frame?.kind).toBe("delta");
+      expect(widened.frame?.text ?? "").toContain('~ ord-001 +/tier "vip"');
+      expect(widened.frame?.text ?? "").not.toContain("+ ord-001");
+      const postMut = await updateOrder({ id: "ord-002", status: "packed" }, { ifState: narrow, opId: "op-wid-mut" }, "wid-mut");
+      const postWidened = await readOrders(
+        { since: postMut.frame?.token ?? "", fields: ["status", "tier"], format: "compact" },
+        "wid-post",
       );
+      expect(postWidened.frame?.kind === "delta" && (postWidened.frame?.text ?? "").includes('~ ord-001 +/tier "vip"')).toBe(true);
+      const afterNarrow =
+        (await readOrders({ fields: ["status"], after: "spam-05", budget: 60, format: "compact" }, "wid-a1")).frame?.token ?? "";
+      const afterWide = await readOrders(
+        { since: afterNarrow, fields: ["status", "tier"], after: "spam-05", budget: 60, format: "compact" },
+        "wid-a2",
+      );
+      expect(afterWide.frame?.kind === "delta" && (afterWide.frame?.text ?? "").includes('~ spam-06 +/tier "std"')).toBe(true);
 
       const mTok = (await readOrders({ fields: ["customer", "tier"], format: "compact" }, "gt-mask")).frame?.token ?? "";
       const gtMasked = await updateOrder(
@@ -400,8 +454,26 @@ describe("shop walkthrough turn 6", () => {
         "gt-m",
       );
       expect(
-        gtMasked.exitCode === 5 && !(gtMasked.frame?.text ?? "").includes("ship=") && !(gtMasked.frame?.text ?? "").includes("cardToken="),
+        gtMasked.exitCode === 5 &&
+          !(gtMasked.frame?.text ?? "").includes("ship=") &&
+          !(gtMasked.frame?.text ?? "").includes("cardToken=") &&
+          !(gtMasked.frame?.text ?? "").includes("items=") &&
+          !(gtMasked.frame?.text ?? "").includes("status="),
       ).toBe(true);
+      expect(parseToken(gtMasked.frame?.token ?? "").viewSig?.fieldsTag).toBe(parseToken(mTok).viewSig?.fieldsTag);
+
+      const winTok =
+        (await readOrders({ fields: ["status", "ship", "items"], budget: 30, format: "compact" }, "gt-win")).frame?.token ?? "";
+      const gtWin = await updateOrder(
+        { id: "ord-001", status: "packed" },
+        { ifState: winTok, opId: "op-gt-win", until: "etaMin <= 0", timeoutMs: 30, format: "compact" },
+        "gt-w",
+      );
+      expect(gtWin.exitCode).toBe(5);
+      expect(gtWin.frame?.text ?? "").not.toContain("ord-002");
+      expect(gtWin.frame?.text ?? "").not.toContain("ord-003");
+      expect(gtWin.frame?.text ?? "").not.toContain("spam-01");
+      expect(parseToken(gtWin.frame?.token ?? "").viewSig?.cutKey).toBe("ord-001");
 
       const realTok = await fullToken("gt-real");
       const gtTok =
@@ -436,6 +508,14 @@ describe("shop walkthrough turn 6", () => {
             ?.text ?? "",
         ).toContain('~ ord-001 /status: "pending"→"packed"');
 
+        const afterEdit = JSON.parse(readFileSync(ordersPath, "utf8")) as JsonObject[];
+        writeFileSync(ordersPath, JSON.stringify(afterEdit.filter((o) => o["id"] !== "spam-02")));
+        await updateOrder({ id: "ord-001", status: "packed" }, { opId: "op-offwin-bump" }, "up-bump");
+        const delPoll = await readOrders({ since: winTok, fields: ["status", "ship", "items"], budget: 75, format: "compact" }, "up-del");
+        expect(parseToken(delPoll.frame?.token ?? "").state).not.toBe(parseToken(winTok).state);
+        expect(delPoll.frame?.text ?? "").not.toMatch(/^< /m);
+        expect(delPoll.frame?.text ?? "").toContain("/19 ");
+
         const promoted = raw.map((o) => (o["id"] === "ord-004" ? { ...o, tier: "vip" } : o));
         writeFileSync(ordersPath, JSON.stringify(promoted));
         const baseTok =
@@ -447,6 +527,7 @@ describe("shop walkthrough turn 6", () => {
           { since: baseTok, fields: ["status", "ship", "items"], budget: 75, format: "compact" },
           "ent-poll",
         );
+        expect(entPoll.frame?.text ?? "").toContain("- ord-004");
         expect(entPoll.frame?.text ?? "").toMatch(/^> ord-002 /m);
         expect(entPoll.frame?.text ?? "").not.toMatch(/^< /m);
 
@@ -497,6 +578,8 @@ describe("shop walkthrough turn 6", () => {
         expect(printedCut).toBe("slash%2Fkey");
         const p2 = await readOrders({ fields: ["status"], after: printedCut, format: "compact" }, "slash-p2");
         expect((p2.frame?.text ?? "").includes("z") && !(p2.frame?.text ?? "").includes("slash/key")).toBe(true);
+        const p2Raw = await readOrders({ fields: ["status"], after: "slash/key", format: "compact" }, "slash-p2-raw");
+        expect((p2Raw.frame?.text ?? "").includes("z") && !(p2Raw.frame?.text ?? "").includes("slash/key")).toBe(true);
       });
     });
   });

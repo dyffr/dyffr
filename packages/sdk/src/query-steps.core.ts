@@ -114,6 +114,7 @@ interface QueryPersistInput<TEntity extends EntityRecord> {
   readonly meta: ScopeMetadata | null;
   readonly fieldsEntry: readonly [string, readonly string[]] | undefined;
   readonly skipBaseline?: boolean | undefined;
+  readonly viewSigStr?: string | undefined;
 }
 
 export async function persistQueryMetaAndBaseline<TEntity extends EntityRecord>(input: QueryPersistInput<TEntity>): Promise<void> {
@@ -133,6 +134,15 @@ export async function persistQueryMetaAndBaseline<TEntity extends EntityRecord>(
     input.fieldsEntry !== undefined
       ? { ...(input.meta?.known_fields ?? {}), [input.fieldsEntry[0]]: input.fieldsEntry[1] }
       : input.meta?.known_fields;
+  const prevViews = input.meta?.issued_views ?? {};
+  const existingForState = prevViews[input.currState] ?? [];
+  const issuedViews =
+    input.viewSigStr !== undefined && !input.skipBaseline
+      ? {
+          ...prevViews,
+          [input.currState]: existingForState.includes(input.viewSigStr) ? existingForState : [...existingForState, input.viewSigStr],
+        }
+      : input.meta?.issued_views;
   await store.baselines.putScopeMeta(ver, input.scope, {
     scope: input.scope,
     command: input.command,
@@ -140,5 +150,6 @@ export async function persistQueryMetaAndBaseline<TEntity extends EntityRecord>(
     authz_identity: input.authzId,
     schema_hash: input.schemaHash,
     known_fields: knownFields,
+    issued_views: issuedViews,
   });
 }

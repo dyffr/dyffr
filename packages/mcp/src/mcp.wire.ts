@@ -1,5 +1,6 @@
 import type { JsonObject, TransportApp, TransportCapabilities, TransportInvocationResult, TransportProgressEvent } from "@dyffr/contracts";
 import { createMcpClientProxyCore } from "./client-proxy.core";
+import { runWithEnvScopeCore, scopedEnvCore } from "./env-scope.core";
 import { serveMcpHttpCore } from "./http.core";
 import {
   formatLogNotificationCore,
@@ -20,9 +21,11 @@ import type {
   McpStdioOptions,
   McpToolCallResult,
   McpToolDefinition,
+  McpTransportArgs,
   McpTransportDeps,
   ServeMcpOptions,
 } from "./mcp.types";
+import { parseMcpTransportArgsCore } from "./rpc.core";
 import { buildMcpToolsCore, extractSyncArgsCore } from "./schema.core";
 import { serveMcpStdioCore } from "./stdio.core";
 
@@ -81,4 +84,16 @@ export function serveMcp(app: TransportApp, options?: ServeMcpOptions): Promise<
     serveStdio: (target: TransportApp, opts?: McpStdioOptions) => serveMcpStdioCore(target, opts, transportDeps()),
     serveHttp: (target: TransportApp, opts?: McpHttpOptions) => serveMcpHttpCore(target, opts, transportDeps()),
   });
+}
+
+export function parseMcpTransportArgs(argv: readonly string[], toolName: string): McpTransportArgs {
+  return parseMcpTransportArgsCore(argv, toolName);
+}
+
+export function runWithEnvScope<T>(overrides: Readonly<Record<string, string | undefined>>, fn: () => Promise<T>): Promise<T> {
+  return runWithEnvScopeCore(overrides, fn);
+}
+
+export function scopedEnv(key: string): string | undefined {
+  return scopedEnvCore(key);
 }

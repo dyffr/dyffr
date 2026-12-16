@@ -1,4 +1,5 @@
 import type { CompiledEntityPolicy, EntityRecord } from "@dyffr/contracts";
+import { createFieldsRegistry } from "@dyffr/viewsig";
 import { collapseTombstones, computeEntityDiffs } from "../codec/diff.wire";
 import { computeSchemaHash, computeStateDigest } from "../codec/hash.wire";
 import { classifyPath, pathTouchesVolatile } from "../schema/policy.wire";
@@ -23,9 +24,11 @@ export function createCodec<TEntity extends EntityRecord>(
   policy: CompiledEntityPolicy<TEntity>,
   options: CodecOptions,
 ): CodecInstance<TEntity> {
+  const fieldsRegistry = options.fieldsRegistry ?? createFieldsRegistry();
+  const codecOptions: CodecOptions = { ...options, fieldsRegistry };
   const deltaDeps: DeltaDeps<TEntity> = {
     policy,
-    options,
+    options: codecOptions,
     classifyPath,
     decodePointerToDotPath,
     computeEntityDiffs,
@@ -38,8 +41,9 @@ export function createCodec<TEntity extends EntityRecord>(
     sliceAfterKey,
     sliceToCutKey,
     slicesEqual,
+    selectFieldsOnEntity,
   };
-  return createCodecCore(policy, options, {
+  return createCodecCore(policy, codecOptions, {
     computeSchemaHash: () => computeSchemaHash(policy, options.hasher),
     computeStateDigest: (ver, entities) => computeStateDigest(ver, entities, options.hasher),
     projectSync,

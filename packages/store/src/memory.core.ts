@@ -108,7 +108,7 @@ export async function memorySweepCore(state: MemoryBaselineStoreState, maxBytes:
   return removed;
 }
 
-function createMemoryIntentStore(): IntentStore {
+export function createMemoryIntentStoreCore(): IntentStore {
   const records = new Map<string, IntentRecord>();
   const keyOf = (ver: ProtocolVersion, scope: string, opId: string): string => `${String(ver)}:${scope}:${opId}`;
   return {
@@ -139,7 +139,7 @@ export function createMemoryStoreCore(options?: MemoryStoreOptions): StoreBundle
       putScopeMeta: (ver, s, m) => memoryPutScopeMetaCore(storeState, ver, s, m),
       sweep: (maxBytes, ttlMs) => memorySweepCore(storeState, maxBytes, ttlMs),
     },
-    intents: options?.withIntents === false ? null : createMemoryIntentStore(),
+    intents: options?.withIntents === false ? null : createMemoryIntentStoreCore(),
     crypto,
   };
 }

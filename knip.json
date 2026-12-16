@@ -12,6 +12,12 @@
     "qa/bin/audit.ts"
   ],
   "project": ["packages/**/*.ts", "examples/**/*.ts", "scripts/**/*.ts", "qa/**/*.ts"],
-  "ignore": [],
+  "ignore": [
+    "qa/bin/shim.ts",
+    "scripts/test-helpers.ts",
+    "packages/mcp/tests/fixtures.ts",
+    "packages/sdk/tests/fixtures.ts",
+    "scripts/store-contract.ts"
+  ],
   "ignoreDependencies": []
 }

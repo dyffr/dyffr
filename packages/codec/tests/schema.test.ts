@@ -228,18 +228,15 @@ describe("CODEC-SCHEMA-AND-PROJECTIONS", () => {
 
   it("[VSIG-015] bindEntityPolicy preserves config knownPaths for closed-schema pure-core assertVisible", async () => {
     const known = ["cardToken", "customer", "etaMin", "id", "items", "reqId", "status", "tier", "updatedAt"];
-    const configWithKnownPaths = JSON.parse(
-      JSON.stringify({
-        key: "id",
-        identity: ["customer", "tier"],
-        volatile: ["etaMin", "updatedAt"],
-        secret: ["cardToken"],
-        noise: ["reqId"],
-        keyedMaps: { items: "sku" },
-        knownPaths: known,
-      }),
-    ) as Parameters<typeof bindEntityPolicy>[1];
-    const policy = bindEntityPolicy("Order", configWithKnownPaths);
+    const policy = bindEntityPolicy("Order", {
+      key: "id",
+      identity: ["customer", "tier"],
+      volatile: ["etaMin", "updatedAt"],
+      secret: ["cardToken"],
+      noise: ["reqId"],
+      keyedMaps: { items: "sku" },
+      knownPaths: known,
+    });
     const ir = exportPolicyIr(policy);
     expect(ir.isClosedSchema).toBe(true);
     expect(ir.knownPaths.length).toBeGreaterThan(0);
@@ -270,5 +267,9 @@ describe("CODEC-SCHEMA-AND-PROJECTIONS", () => {
       assertVisible(policy, tok.viewSig, { targetKey: "o1", requiredFields: ["customer"], inWindow: () => true });
     }, "FIELD_MASKED");
     expect(err).toBeInstanceOf(ViewSigError);
+    const hidden = await assertDomainErrorCode(() => {
+      assertVisible(policy, tok.viewSig, { targetKey: "o1", requiredFields: ["status"], inWindow: () => false });
+    }, "HIDDEN_TARGET");
+    expect(hidden).toBeInstanceOf(ViewSigError);
   });
 });

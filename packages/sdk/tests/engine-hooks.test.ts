@@ -319,7 +319,13 @@ describe("sdk engine override hooks", () => {
       .entity(VolPolicy)
       .query("items", {
         filters: EmptyFilterSchema,
-        fetch: async () => ({ entities: [{ id: "i-1", status: "open", etaMin: liveEta }], cas: "v1" }),
+        fetch: async () => ({
+          entities: [
+            { id: "i-1", status: "open", etaMin: liveEta },
+            { id: "i-2", status: "open", etaMin: 999 },
+          ],
+          cas: "v1",
+        }),
       });
     const base = await queryItems(app, { fields: ["status", "etaMin"], format: "compact" }, "v-a0");
     liveEta = 222;
@@ -330,6 +336,25 @@ describe("sdk engine override hooks", () => {
     liveEta = 444;
     const widened = await queryItems(app, { since: narrow.frame?.token ?? "", fields: ["status", "etaMin"], format: "compact" }, "v-b1");
     expect((widened.frame?.text ?? "").includes("444") && !(widened.frame?.text ?? "").includes("111")).toBe(true);
+
+    liveEta = 555;
+    const wBase = await queryItems(app, { fields: ["status", "etaMin"], budget: 1, format: "compact" }, "v-w0");
+    liveEta = 666;
+    const wPoll = await queryItems(
+      app,
+      { since: wBase.frame?.token ?? "", fields: ["status", "etaMin"], budget: 1, format: "compact" },
+      "v-w1",
+    );
+    expect(wPoll.frame?.kind === "delta" && (wPoll.frame?.text ?? "").includes("666")).toBe(true);
+    liveEta = 111;
+    const wNarrow = await queryItems(app, { fields: ["status"], budget: 1, format: "compact" }, "v-wn");
+    liveEta = 777;
+    const wWiden = await queryItems(
+      app,
+      { since: wNarrow.frame?.token ?? "", fields: ["status", "etaMin"], budget: 1, format: "compact" },
+      "v-ww",
+    );
+    expect((wWiden.frame?.text ?? "").includes("777") && !(wWiden.frame?.text ?? "").includes("111")).toBe(true);
   });
 
   test("[SDK-009] windowed --since omits ifNoneMatchCas and detects upstream state change even when CAS matches", async () => {
@@ -397,10 +422,12 @@ describe("sdk engine override hooks", () => {
     cas = "v2";
     const q2 = await app.invoke({ command: "tasks", args: {}, sync: { ...view, since: q1.frame?.token ?? "" }, traceId: "ov-2" });
     expect(q2.frame?.token ?? "").toContain("~d");
+    expect(parseToken(q2.frame?.token ?? "").viewSig?.cutKey).toBe("tsk-004");
     rows = rows.map((r) => (r["id"] === "tsk-001" ? { ...r, updatedAt: "t2" } : r));
     cas = "v3";
     const q3 = await app.invoke({ command: "tasks", args: {}, sync: { ...view, since: q2.frame?.token ?? "" }, traceId: "ov-3" });
     expect(q3.frame?.text).toBe("=:v3");
     expect(q3.frame?.text ?? "").not.toMatch(/^< /m);
+    expect(parseToken(q3.frame?.token ?? "").viewSig?.hop ?? 0).toBe(parseToken(q2.frame?.token ?? "").viewSig?.hop ?? 0);
   });
 });

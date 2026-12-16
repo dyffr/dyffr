@@ -1,15 +1,17 @@
 import type { CodecInstance } from "@dyffr/codec";
-import type {
-  BaselineEntry,
-  CryptoProvider,
-  EntityRecord,
-  JsonObject,
-  ParsedToken,
-  ScopeMetadata,
-  TransportInvocationInput,
-  TransportInvocationResult,
-  TransportProgressEvent,
+import {
+  type BaselineEntry,
+  type CryptoProvider,
+  type EntityRecord,
+  type JsonObject,
+  type ParsedToken,
+  type ScopeMetadata,
+  type TransportInvocationInput,
+  type TransportInvocationResult,
+  type TransportProgressEvent,
+  findUniquePrefixHit,
 } from "@dyffr/contracts";
+import { formatViewSig } from "@dyffr/viewsig";
 import {
   assertTokenScope,
   checkRacyCasPrecondition,
@@ -17,6 +19,7 @@ import {
   runGateStep,
   verifyBareTokenState,
 } from "./mutate-pipeline.core";
+import { conflictResult } from "./mutate.types";
 import { normalizeCanonicalJson } from "./query-pipeline.core";
 import type { MutateHandlerDef, PipelineContext, RegisteredQueryAccessor } from "./sdk.types";
 
@@ -96,9 +99,27 @@ export async function runMutatePreconditionGuards<TEntity extends EntityRecord, 
     );
     if (scopeErr !== null) return scopeErr;
   }
-  const gateErr = await runGateStep(ctx, queryAcc, codec, crypto, baseline.resolvedScope, readFilters, targetKey, input, onProgress);
+  const gateErr = await runGateStep(
+    ctx,
+    queryAcc,
+    codec,
+    crypto,
+    readScope,
+    readFilters,
+    targetKey,
+    input,
+    onProgress,
+    ifTok,
+    baseline.meta,
+    authzId,
+  );
   if (gateErr !== null) return gateErr;
   if (ifTok === null) return null;
+  const storeOwnsViews =
+    ctx.config.store !== undefined && queryAcc.hooks.fetchBaseline === undefined && queryAcc.hooks.assertVisibility === undefined;
+  if (storeOwnsViews && baseline.prevEntry === null && (ifTok.viewSig?.cutKey !== undefined || ifTok.viewSig?.afterKey !== undefined)) {
+    return conflictResult("HIDDEN_TARGET", input.traceId, "ViewSig window unverifiable on cold cache");
+  }
   const bareErr = await verifyBareTokenState(ifTok, baseline.prevEntry, input);
   if (bareErr !== null) return bareErr;
   const tokErr = await assertTokenVisibility(
@@ -118,6 +139,15 @@ export async function runMutatePreconditionGuards<TEntity extends EntityRecord, 
     resolveScopeMeta,
   );
   if (tokErr !== null) return tokErr;
+  if (storeOwnsViews && baseline.prevEntry !== null) {
+    const issued = baseline.meta?.issued_views ?? {};
+    const stateHit = findUniquePrefixHit(Object.keys(issued), baseline.prevEntry.stateDigest);
+    if (stateHit !== "miss" && stateHit !== "ambiguous") {
+      const allowed = issued[stateHit] ?? [];
+      const presented = ifTok.viewSig === null ? "" : formatViewSig(ifTok.viewSig);
+      if (!allowed.includes(presented)) return conflictResult("INVALID_VIEWSIG", input.traceId, "Unissued or stripped ViewSig trailer");
+    }
+  }
   return checkRacyCasPrecondition(
     ctx,
     queryAcc,

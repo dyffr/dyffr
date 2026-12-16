@@ -1,4 +1,4 @@
-export { createMemoryStore, MemoryBaselineStore } from "./memory.wire";
+export { createMemoryIntentStore, createMemoryStore, MemoryBaselineStore } from "./memory.wire";
 export type { FileLockHandle, FsStoreOptions, MemoryStoreOptions } from "./store.types";
 export {
   acquireFlock,

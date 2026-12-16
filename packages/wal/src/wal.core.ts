@@ -5,10 +5,25 @@ import {
   PROTOCOL_VERSION,
   type ProtocolVersion,
   type TransportFrameKind,
+  ViewSigError,
   isJsonObject,
   parseJsonValue,
 } from "@dyffr/contracts";
 import { type IntentWal, type WalConfig, WalError, type WalRunParams, type WalRunResult } from "./wal.types";
+
+type CasConflictError = Error & { readonly code: string; readonly actual?: string };
+
+function hasConflictCode(err: Error): err is CasConflictError {
+  return "code" in err;
+}
+
+function extractThrownCasActual(err: Error): string | null {
+  if (err instanceof ViewSigError && err.code === "CAS_CONFLICT") return err.details.actual ?? "";
+  if (hasConflictCode(err) && err.code === "CAS_CONFLICT") {
+    return typeof err.actual === "string" ? err.actual : "";
+  }
+  return null;
+}
 
 async function handleTerminalOutcome(params: WalRunParams, ver: ProtocolVersion, outcome: MutateOutcome): Promise<WalRunResult> {
   switch (outcome.kind) {
@@ -163,7 +178,13 @@ export function createIntentWalCore(config?: WalConfig): IntentWal {
       let outcome: MutateOutcome;
       try {
         outcome = await params.execute();
-      } catch {
+      } catch (err) {
+        if (err instanceof Error) {
+          const actualCas = extractThrownCasActual(err);
+          if (actualCas !== null) {
+            return handleTerminalOutcome(params, ver, { kind: "cas_conflict", actualCas: actualCas.length > 0 ? actualCas : undefined });
+          }
+        }
         return { status: "ambiguous", opId: params.opId, message: "Mutation execution failed before response" };
       }
       return handleTerminalOutcome(params, ver, outcome);

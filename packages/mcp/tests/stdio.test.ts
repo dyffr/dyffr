@@ -106,23 +106,23 @@ describe("@dyffr/mcp stdio transport", () => {
       io.send({ jsonrpc: "2.0", id: 3, method: "bogus/method" });
       io.send({ jsonrpc: "2.0", id: 4, method: "tools/call", params: { name: "orders", arguments: { _sync: { budget: 20 } } } });
       io.send({ jsonrpc: "2.0", id: 5, method: "tools/call", params: { name: "orders", arguments: { _sync: { bogus_key: 1 } } } });
-      const lines = await io.readUntil((c) => c.length >= 6);
+      const lines = await io.readUntil((c) => c.some((l) => l.includes('"id":5')));
       const parsed = lines.map(
         (l) =>
           JSON.parse(l) as {
             id?: number | null;
+            method?: string;
             error?: { code?: number };
             result?: { isError?: boolean; content?: { text?: string }[]; tools?: unknown[] };
           },
       );
-      expect(parsed[0]?.id === 1 && parsed[0]?.result !== undefined).toBe(true);
+      const byId = (id: number) => parsed.find((m) => m.id === id);
+      expect(byId(1)?.result !== undefined).toBe(true);
       expect(parsed[1]?.id === null && parsed[1]?.error?.code === -32700).toBe(true);
-      expect(parsed[2]?.id === 2 && (parsed[2]?.result?.tools?.length ?? 0) > 0).toBe(true);
-      expect(parsed[3]?.id === 3 && parsed[3]?.error?.code === -32601).toBe(true);
-      expect(parsed[4]?.id === 4 && parsed[4]?.result?.isError === false && parsed[4]?.result?.content?.[0]?.text?.startsWith("@")).toBe(
-        true,
-      );
-      expect(parsed[5]?.id === 5 && parsed[5]?.result?.isError === true).toBe(true);
+      expect(byId(2)?.result?.tools?.length ?? 0).toBeGreaterThan(0);
+      expect(byId(3)?.error?.code).toBe(-32601);
+      expect(byId(4)?.result?.isError === false && byId(4)?.result?.content?.[0]?.text?.startsWith("@")).toBe(true);
+      expect(byId(5)?.result?.isError).toBe(true);
     } finally {
       await io.close();
     }
@@ -214,20 +214,35 @@ describe("@dyffr/mcp stdio transport", () => {
         io.writeRaw('{"jsonrpc":"2.0","method":"notifications/initialized"}');
         io.writeRaw('{"jsonrpc":"2.0","id":123456789012345678901234567890,"method":"tools/list"}');
         io.writeRaw('{"jsonrpc":"2.0","id":{"x":1},"method":"tools/list"}');
+        io.writeRaw('{"jsonrpc":"2.0","id":[1],"method":"tools/list"}');
+        io.writeRaw('{"jsonrpc":"2.0","id":true,"method":"tools/list"}');
+        io.writeRaw('{"jsonrpc":"2.0","id":98,"method":"tools/list","params":"x"}');
         io.writeRaw(
           '{"jsonrpc":"2.0","id":9,"method":"tools/call","params":{"name":"orders","arguments":{"_sync":{"__proto__":{"polluted":true}}}}}',
         );
-        io.writeRaw('{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"orders","arguments":{"_sync":{"bogus_key":1}}}}');
+        io.writeRaw(
+          '{"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"orders","arguments":{"_sync":{"constructor":{"x":1}}}}}',
+        );
+        io.writeRaw(
+          '{"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"orders","arguments":{"__proto__":{"polluted":true}}}}',
+        );
+        io.writeRaw('{"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"nosuchtool","arguments":{}}}');
         io.writeRaw('{"jsonrpc":"2.0","id":99,"method":"ping"}');
         const stdioLines = await io.readUntil((c) => c.some((l) => l.includes('"id":99')), 8000);
         expect(stdioLines.some((l) => l.includes('"id":123456789012345678901234567890'))).toBe(true);
-        const badIdResp = stdioLines
-          .map((l) => JSON.parse(l) as { id?: unknown; error?: { code?: number } })
-          .find((m) => typeof m.id === "object" && m.id !== null);
-        expect(badIdResp?.error?.code).toBe(-32600);
-        const protoLine = stdioLines.find((l) => l.includes('"id":9'));
-        expect(protoLine !== undefined && !protoLine.includes("-32700")).toBe(true);
-        expect(stdioLines.some((l) => l.includes("notifications/message"))).toBe(true);
+        const parsedMsgs = stdioLines.map(
+          (l) =>
+            JSON.parse(l) as { id?: number | boolean | object; method?: string; error?: { code?: number }; result?: { isError?: boolean } },
+        );
+        for (const badMsg of parsedMsgs.filter((m) => m.id === 98 || m.id === true || (typeof m.id === "object" && m.id !== null))) {
+          expect(badMsg.error?.code).toBe(-32600);
+        }
+        for (const keyTestId of [9, 11, 12] as const) {
+          const msg = parsedMsgs.find((m) => m.id === keyTestId);
+          expect(msg?.error).toBe(undefined);
+          expect(msg?.result?.isError).toBe(true);
+        }
+        expect(parsedMsgs.some((m) => m.method === "notifications/message")).toBe(true);
       } finally {
         await io.close();
       }

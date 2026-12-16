@@ -227,7 +227,20 @@ describe("@dyffr/gate waiter", () => {
         );
       });
 
-      for (const distinctScope of ["orders_eu", "orders*eu"] as const) {
+      const ninthErr = await waitForGate(
+        {
+          scope: "orders/eu",
+          expr: "ok == true",
+          timeoutMs: 100,
+          policy: GATE_POLICY,
+          crypto: GATE_CRYPTO,
+          poll: async () => ({ cas: "v1", entities: [{ id: "1", ok: true }] }),
+        },
+        { lockDir, maxConcurrentWaiters: 8, minBackoffMs: 5 },
+      ).catch((e) => e);
+      expect((ninthErr as GateError).code).toBe("WAITER_LIMIT_EXCEEDED");
+
+      for (const distinctScope of ["orders_eu", "orders*eu", "orders:eu"] as const) {
         const res = await waitForGate(
           {
             scope: distinctScope,

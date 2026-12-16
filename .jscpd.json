@@ -13,6 +13,8 @@
     "**/docs/**",
     "**/core/target/**",
     "**/*.test.ts",
-    "**/*.spec.ts"
+    "**/*.spec.ts",
+    "**/qa/**",
+    "**/examples/*/src/index.ts"
   ]
 }

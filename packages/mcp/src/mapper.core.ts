@@ -6,7 +6,7 @@ export function mapOutcomeToMcpCore(result: TransportInvocationResult): McpToolC
     return { isError: false, content: [{ type: "text", text: result.frame?.text ?? "" }] };
   }
   if (result.outcome === "CONFLICT" || result.outcome === "GATE_TIMEOUT") {
-    const text = result.frame?.text ?? JSON.stringify(result.error ?? { code: result.outcome });
+    const text = result.frame?.text ?? "";
     return {
       isError: true,
       _meta: { outcome: result.outcome, retryable: result.error?.retryable ?? true, trace_id: result.error?.trace_id },

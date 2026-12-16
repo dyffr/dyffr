@@ -161,6 +161,7 @@ export interface MutateExecuteEnv<TEntity extends EntityRecord, TArgs extends En
   readonly readFilters: JsonObject;
   readonly ifTok: ParsedToken | null;
   readonly prevEntry: BaselineEntry | null;
+  readonly meta?: ScopeMetadata | null | undefined;
   readonly input: TransportInvocationInput;
   readonly caps: TransportCapabilities;
 }

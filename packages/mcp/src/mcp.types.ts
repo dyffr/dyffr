@@ -115,3 +115,8 @@ export interface McpStdioOptions {
   readonly authHeader?: string | undefined;
   readonly headers?: Readonly<Record<string, string>> | undefined;
 }
+
+export type McpTransportArgs =
+  | { readonly mode: "stdio" }
+  | { readonly mode: "http"; readonly port: number }
+  | { readonly mode: "invalid"; readonly hint: string };

@@ -1,37 +1,44 @@
-import { type JsonObject, type JsonValue, type TransportApp, decodeUtf8, isJsonObject, parseJsonValue } from "@dyffr/contracts";
+import { type JsonObject, type JsonValue, type TransportApp, decodeUtf8 } from "@dyffr/contracts";
 import type { McpStdioOptions, McpTransportDeps } from "./mcp.types";
-import { executeToolCallRpcCore, extractCallParamsCore, handleStaticRpcCore, rpcErrPayload, rpcOkPayload } from "./rpc.core";
+import {
+  executeToolCallRpcCore,
+  extractCallParamsCore,
+  handleStaticRpcCore,
+  parseJsonRpcRequestCore,
+  rpcErrPayload,
+  rpcOkPayload,
+  serializeRpcPayloadCore,
+} from "./rpc.core";
 
-function rpcOk(id: JsonValue, result: object): string {
-  return JSON.stringify(rpcOkPayload(id, result));
+function rpcOk(id: JsonValue, rawIdToken: string | null, result: object): string {
+  return serializeRpcPayloadCore(rpcOkPayload(id, result), rawIdToken);
 }
 
-function rpcErr(id: JsonValue, code: number, message: string): string {
-  return JSON.stringify(rpcErrPayload(id, code, message));
+function rpcErr(id: JsonValue, rawIdToken: string | null, code: number, message: string): string {
+  return serializeRpcPayloadCore(rpcErrPayload(id, code, message), rawIdToken);
 }
 
 async function handleRpcMessage(
   app: TransportApp,
+  id: JsonValue,
+  rawIdToken: string | null,
+  method: string,
   rawMsg: JsonObject,
   deps: McpTransportDeps,
   options: McpStdioOptions | undefined,
   emitLine: (line: string) => void,
 ): Promise<string | null> {
-  const method = rawMsg["method"];
-  const id = rawMsg["id"];
-  if (rawMsg["jsonrpc"] !== "2.0" || typeof method !== "string") return id !== undefined ? rpcErr(id, -32600, "Invalid Request") : null;
-  if (id === undefined) return null;
   const staticRes = handleStaticRpcCore(app, method, options?.protocolVersion ?? "2024-11-05", deps);
-  if (staticRes !== null) return rpcOk(id, staticRes);
+  if (staticRes !== null) return rpcOk(id, rawIdToken, staticRes);
   if (method === "tools/call") {
     const params = extractCallParamsCore(rawMsg);
-    if (params === null) return rpcErr(id, -32602, "Invalid tools/call params");
+    if (params === null) return rpcErr(id, rawIdToken, -32602, "Invalid tools/call params");
     const res = await executeToolCallRpcCore(app, params, deps, options?.authHeader, options?.headers, (ev) =>
       emitLine(JSON.stringify(ev)),
     );
-    return rpcOk(id, res);
+    return rpcOk(id, rawIdToken, res);
   }
-  return rpcErr(id, -32601, `Method not found: ${method}`);
+  return rpcErr(id, rawIdToken, -32601, `Method not found: ${method}`);
 }
 
 export async function serveMcpStdioCore(app: TransportApp, options: McpStdioOptions | undefined, deps: McpTransportDeps): Promise<void> {
@@ -49,11 +56,22 @@ export async function serveMcpStdioCore(app: TransportApp, options: McpStdioOpti
       const line = buffer.slice(0, nl).trim();
       buffer = buffer.slice(nl + 1);
       if (line.length > 0) {
-        const parsed = parseJsonValue(line);
-        if (parsed === null || !isJsonObject(parsed)) {
-          writeLine(rpcErr(null, -32700, "Parse error"));
-        } else {
-          const reply = await handleRpcMessage(app, parsed, deps, options, writeLine);
+        const reqParsed = parseJsonRpcRequestCore(line);
+        if (reqParsed.kind === "parse_error") {
+          writeLine(rpcErr(null, null, -32700, "Parse error"));
+        } else if (reqParsed.kind === "invalid_request") {
+          writeLine(rpcErr(reqParsed.id, reqParsed.rawIdToken, -32600, "Invalid Request"));
+        } else if (reqParsed.kind === "request") {
+          const reply = await handleRpcMessage(
+            app,
+            reqParsed.id,
+            reqParsed.rawIdToken,
+            reqParsed.method,
+            reqParsed.msg,
+            deps,
+            options,
+            writeLine,
+          );
           if (reply !== null) writeLine(reply);
         }
       }

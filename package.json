@@ -27,6 +27,8 @@
     "@types/bun": "latest",
     "jscpd": "^4.0.5",
     "knip": "^5.46.0",
-    "typescript": "^5.7.0"
+    "typescript": "^5.7.0",
+    "@dyffr/store": "workspace:*",
+    "@dyffr/mcp": "workspace:*"
   }
 }

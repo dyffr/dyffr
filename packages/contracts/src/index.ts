@@ -73,7 +73,6 @@ export {
   type BaselineEntry,
   type BaselineStore,
   BIN_FORMAT_VERSION,
-  DYFI_MAGIC,
   DYFR_MAGIC,
   type BinBaselineDeps,
   type IntentFinalizeUpdate,

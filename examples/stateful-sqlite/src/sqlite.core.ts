@@ -17,7 +17,7 @@ import {
   parseJsonValue,
   toHex,
 } from "@dyffr/contracts";
-import { assertVisible, parseToken } from "@dyffr/viewsig";
+import { assertVisible, decodeFieldsTag, parseToken } from "@dyffr/viewsig";
 import type { SqliteTask } from "./sqlite.types";
 
 interface TaskRow {
@@ -168,6 +168,24 @@ async function frameTasksSnapshot(
   return { outcome: "OK", exitCode: 0, frame, renderEntities: frame.renderEntities };
 }
 
+function viewFromToken(
+  codec: CodecInstance<SqliteTask>,
+  tok: ParsedToken | null,
+  format: TransportInvocationInput["sync"]["format"],
+): {
+  readonly fields?: readonly string[] | undefined;
+  readonly after?: string | undefined;
+  readonly format?: "compact" | "json" | "human" | undefined;
+} {
+  const fields =
+    tok?.viewSig?.fieldsTag !== undefined ? (decodeFieldsTag(codec.policy.knownPaths, tok.viewSig.fieldsTag) ?? undefined) : undefined;
+  return {
+    fields,
+    after: tok?.viewSig?.afterKey,
+    format,
+  };
+}
+
 function completeSqliteTask(
   codec: CodecInstance<SqliteTask>,
   ring: BaselineCache<SqliteTask>,
@@ -192,11 +210,12 @@ function completeSqliteTask(
         const snapBefore = queryTasksFromDb(conn, targetScope, stateFilter);
         const currCas = `v${String(snapBefore.rev)}`;
         if (tok.cas !== currCas) {
+          const prevForConflict = ring.get(PROTOCOL_VERSION, targetScope, tok.state);
           const div = codec.frame({
             scope: targetScope,
-            prev: null,
+            prev: buildPrevInput(tok, prevForConflict),
             curr: { state: codec.hashState(PROTOCOL_VERSION, snapBefore.tasks), cas: currCas, entities: snapBefore.tasks },
-            view: { format: input.sync.format },
+            view: viewFromToken(codec, tok, input.sync.format),
           });
           conn.run("ROLLBACK");
           inTx = false;
@@ -240,7 +259,7 @@ function completeSqliteTask(
       scope: targetScope,
       prev: buildPrevInput(tok, prevEntities),
       curr: { state: currState, cas: `v${String(nextRev)}`, entities: snapAfter.tasks },
-      view: { format: input.sync.format },
+      view: viewFromToken(codec, tok, input.sync.format),
     });
     return { outcome: "OK", exitCode: 0, frame, renderEntities: frame.renderEntities };
   } catch (err) {

@@ -65,6 +65,7 @@ export function bindEntityPolicyCore<TEntity extends EntityRecord>(
     throw new CodecError("INVALID_POLICY", "Entity policy requires non-empty name and key field");
   }
   const keyField = normalizeDotPath(config.key, true);
+  const effectiveKnown = knownPaths ?? config.knownPaths;
   const base: Record<string, FieldClass> = { [keyField]: "key" };
   const withIdentity = registerClassList(base, config.identity, "identity");
   const withVolatile = registerClassList(withIdentity, config.volatile, "volatile");
@@ -75,11 +76,11 @@ export function bindEntityPolicyCore<TEntity extends EntityRecord>(
     name,
     keyField,
     config,
-    knownPaths: (knownPaths ?? []).map((p) => normalizeDotPath(p, true)),
+    knownPaths: (effectiveKnown ?? []).map((p) => normalizeDotPath(p, true)),
     fieldClasses,
     writableVolatile: (config.writableVolatile ?? []).map((p) => normalizeDotPath(p, true)),
     keyedMaps: config.keyedMaps ?? {},
-    isClosedSchema: knownPaths !== undefined,
+    isClosedSchema: effectiveKnown !== undefined,
     priorityRanks: config.priorityRanks ?? [],
   };
 }

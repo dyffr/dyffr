@@ -10,7 +10,7 @@ const ESCAPE_MAP: Readonly<Record<string, string>> = {
   ",": "%2C",
   " ": "%20",
 };
-const DIGEST_RE = /^([A-Za-z0-9_-]{8}|[A-Za-z0-9_-]{22})$/;
+const DIGEST_RE = /^([A-Za-z0-9_-]{5,8}|[A-Za-z0-9_-]{22})$/;
 const HOP_RE = /^(0|[1-9][0-9]*)$/;
 const UNESCAPED_PERCENT_RE = /%(?![0-9a-fA-F]{2})/;
 

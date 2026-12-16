@@ -5,7 +5,6 @@ import { loadCoreVectors } from "../../../scripts/test-helpers";
 import { assertDomainErrorCode, assertIdempotent, assertProperty, assertRoundTrip } from "../../../scripts/test-invariants";
 import {
   BIN_FORMAT_VERSION,
-  DYFI_MAGIC,
   DYFR_MAGIC,
   DyffrDomainError,
   type EntityPolicyIr,
@@ -147,13 +146,13 @@ describe("CONTRACTS-IR-AND-MAPPINGS", () => {
     }
   });
 
-  test("[CONTRACT-003] DYFR / DYFI binary magic and ProtocolVersion=1 constants match spec", () => {
+  test("[CONTRACT-003] DYFR binary magic and ProtocolVersion=1 constants match spec without legacy DYFI alias", async () => {
+    const contractsExports = await import("../src/index");
     expect(PROTOCOL_VERSION).toBe(1);
     expect(BIN_FORMAT_VERSION).toBe(1);
     expect(DYFR_MAGIC).toBe("DYFR");
-    expect(DYFI_MAGIC).toBe("DYFI");
     expect(encodeUtf8(DYFR_MAGIC)).toStrictEqual(new Uint8Array([0x44, 0x59, 0x46, 0x52]));
-    expect(encodeUtf8(DYFI_MAGIC)).toStrictEqual(new Uint8Array([0x44, 0x59, 0x46, 0x49]));
+    expect("DYFI_MAGIC" in contractsExports).toBe(false);
   });
 
   test("[CONTRACT-004] EntityPolicyIr validates deterministically against spec/v1/policy.schema.json", () => {

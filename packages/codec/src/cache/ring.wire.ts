@@ -20,8 +20,11 @@ export class MemoryBaselineRing<TEntity extends EntityRecord = EntityRecord> imp
   }
 }
 
+type MemoryBaselineRingCtor<TEntity extends EntityRecord> = new (options?: MemoryBaselineRingOptions) => MemoryBaselineRing<TEntity>;
+
 export function createMemoryBaselineRing<TEntity extends EntityRecord = EntityRecord>(
   options?: MemoryBaselineRingOptions,
 ): MemoryBaselineRing<TEntity> {
-  return new MemoryBaselineRing<TEntity>(options);
+  const ctor: MemoryBaselineRingCtor<TEntity> = MemoryBaselineRing;
+  return new ctor(options);
 }

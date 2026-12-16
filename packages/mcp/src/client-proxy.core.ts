@@ -1,4 +1,12 @@
-import { type AxisFlags, type JsonObject, type JsonValue, PROTOCOL_VERSION, type ViewSig, compareUtf8 } from "@dyffr/contracts";
+import {
+  type AxisFlags,
+  type JsonObject,
+  type JsonValue,
+  PROTOCOL_VERSION,
+  type ViewSig,
+  compareUtf8,
+  isJsonArray,
+} from "@dyffr/contracts";
 import type { McpClientProxy, McpClientProxyOptions, McpToolCallResult } from "./mcp.types";
 import { defaultApplyFrame, defaultComputeAttestation, parseHeaderToken, replaceTokenCas } from "./proxy-frame.core";
 
@@ -16,7 +24,7 @@ function setIfDefined(payload: Record<string, JsonObject[string]>, key: string, 
 }
 
 function canonicalizeValue(value: JsonValue): JsonValue {
-  if (Array.isArray(value)) return value.map((item) => canonicalizeValue(item));
+  if (isJsonArray(value)) return value.map((item) => canonicalizeValue(item));
   if (typeof value === "object" && value !== null) {
     const sorted = Object.entries(value)
       .filter((entry): entry is [string, JsonValue] => entry[1] !== undefined)

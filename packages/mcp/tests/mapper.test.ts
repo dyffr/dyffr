@@ -37,14 +37,17 @@ describe("@dyffr/mcp mapping and schema", () => {
     expect(conflictMapped._meta?.retryable).toBe(false);
     expect(conflictMapped._meta?.trace_id).toBe("tr-1");
     expect(conflictMapped.content[0]?.text).toBe("@conflict");
-    const guardConflict = mapOutcomeToMcp({
-      outcome: "CONFLICT",
-      exitCode: 4,
-      error: { code: "HIDDEN_TARGET", retryable: true, trace_id: "tr-2", hint: "target ord-003 outside ViewSig window" },
-    });
-    expect(guardConflict.isError).toBe(true);
-    expect(guardConflict._meta?.outcome).toBe("CONFLICT");
-    expect((guardConflict.content[0]?.text ?? "").trimStart().startsWith("{")).toBe(false);
+    for (const guardCode of ["HIDDEN_TARGET", "FIELD_MASKED", "SCOPE_MISMATCH"] as const) {
+      const guardConflict = mapOutcomeToMcp({
+        outcome: "CONFLICT",
+        exitCode: 4,
+        error: { code: guardCode, retryable: true, trace_id: "tr-guard", hint: "guard rejected" },
+      });
+      expect(guardConflict.isError).toBe(true);
+      expect(guardConflict._meta?.outcome).toBe("CONFLICT");
+      const guardText = guardConflict.content[0]?.text ?? "";
+      expect(guardText === "" || guardText.startsWith("@")).toBe(true);
+    }
     const gateTimeout = mapOutcomeToMcp({
       outcome: "GATE_TIMEOUT",
       exitCode: 5,

@@ -9,9 +9,11 @@ import {
   type TransportInvocationInput,
   type TransportProgressEvent,
 } from "@dyffr/contracts";
+import { createMemoryStore } from "@dyffr/store";
 import { formatToken, parseToken } from "@dyffr/viewsig";
-import { type IdArgs, IdArgsSchema, unwrapStep } from "../../../scripts/test-helpers";
+import { EmptyFilterSchema, type IdArgs, IdArgsSchema, unwrapStep } from "../../../scripts/test-helpers";
 import { withTempDir } from "../../../scripts/test-invariants";
+import { dyffr } from "../src/index";
 import {
   assertTokenScope,
   checkRacyCasPrecondition,
@@ -22,7 +24,7 @@ import {
   runPlanMode,
 } from "../src/mutate-pipeline.core";
 import type { MutateHandlerDef, RegisteredQueryAccessor } from "../src/sdk.types";
-import { TEST_CRYPTO, commitEmpty, makeAccessorStub, makeCodecHarness, makePipelineCtx } from "./fixtures";
+import { TEST_CRYPTO, TEST_IDENTITY, commitEmpty, makeAccessorStub, makeCodecHarness, makePipelineCtx } from "./fixtures";
 
 const WidgetPolicy = bindEntityPolicy<EntityRecord>("Widget", { key: "id", volatile: ["updatedAt"], secret: ["note"] }, [
   "id",
@@ -513,6 +515,58 @@ describe("sdk racy CAS, visibility guards, and plan inference", () => {
       expect(blocked?.outcome).toBe("CONFLICT");
       expect(blocked?.error?.code).toBe("HIDDEN_TARGET");
     }
+
+    let runs = 0;
+    const taskPolicy = dyffr.bind("Task", { key: "id", volatile: ["updatedAt"], keyedMaps: { loads: "pallet" } });
+    const priRows = [
+      { id: "tsk-001", shift: "night", status: "open", site: "a", loads: {}, updatedAt: "t1" },
+      { id: "bulk-01", shift: "day", status: "open", site: "a", loads: {}, updatedAt: "t1" },
+    ];
+    const makePriApp = (store: ReturnType<typeof createMemoryStore>) =>
+      dyffr
+        .app({ name: "pri-e2e", version: PROTOCOL_VERSION, store })
+        .authz(async () => TEST_IDENTITY)
+        .entity(taskPolicy)
+        .query("tasks", {
+          filters: EmptyFilterSchema,
+          priority: (e) => (e["shift"] === "night" ? 0 : 1),
+          fetch: async () => ({ entities: priRows, cas: "v1" }),
+        })
+        .mutate("updateTask", {
+          args: IdArgsSchema,
+          readScope: "tasks",
+          writeScope: () => ({ status: "done" }),
+          targetKey: (a: IdArgs) => a.id,
+          requireOpId: true,
+          run: async () => {
+            runs += 1;
+            return { kind: "committed", cas: "v2", entities: priRows };
+          },
+        });
+    const warm = makePriApp(createMemoryStore());
+    const cutBulkTok =
+      (await warm.invoke({ command: "tasks", args: {}, sync: { fields: ["status", "site", "loads"], budget: 75 }, traceId: "p1" })).frame
+        ?.token ?? "";
+    const cutTskTok =
+      (await warm.invoke({ command: "tasks", args: {}, sync: { fields: ["status", "site", "loads"], budget: 1 }, traceId: "p2" })).frame
+        ?.token ?? "";
+    for (const targetApp of [warm, makePriApp(createMemoryStore())] as const) {
+      const ok = await targetApp.invoke({
+        command: "updateTask",
+        args: { id: "tsk-001" },
+        sync: { ifState: cutBulkTok, opId: `op-pri-ok-${String(runs)}` },
+        traceId: "p3",
+      });
+      expect(ok.exitCode).toBe(0);
+      const beforeRuns = runs;
+      const hidden = await targetApp.invoke({
+        command: "updateTask",
+        args: { id: "bulk-01" },
+        sync: { ifState: cutTskTok, opId: `op-pri-hid-${String(runs)}` },
+        traceId: "p4",
+      });
+      expect(hidden.exitCode === 4 && hidden.error?.code === "HIDDEN_TARGET" && runs === beforeRuns).toBe(true);
+    }
   });
 
   test("[VSIG-017] CAS_CONFLICT divergence frame honors ViewSig window cut without leaking out-of-cut entities", async () => {
@@ -539,7 +593,42 @@ describe("sdk racy CAS, visibility guards, and plan inference", () => {
       widgetInput(),
     );
     expect(conflict?.error?.code).toBe("CAS_CONFLICT");
-    expect(conflict?.frame?.text ?? "").not.toContain("w-2");
+    expect(conflict?.frame?.kind).toBe("delta");
+    expect(conflict?.frame?.text).toContain("~ w-1 /kind:");
+    expect(conflict?.frame?.text).not.toContain("w-2");
+    expect(conflict?.frame?.text).not.toContain("+ w-1");
+    expect(parseToken(conflict?.frame?.token ?? "").viewSig?.cutKey).toBe("w-1");
+
+    const openPolicy = dyffr.bind("WidgetOpen", { key: "id", volatile: ["updatedAt"], secret: ["note"] });
+    const openApp = dyffr
+      .app({ name: "open-vsig", version: PROTOCOL_VERSION, store: createMemoryStore() })
+      .authz(async () => TEST_IDENTITY)
+      .entity(openPolicy)
+      .query("widgets", { filters: EmptyFilterSchema, fetch: async () => ({ entities: [WIDGET_A, WIDGET_B], cas: "v1" }) })
+      .mutate("putWidget", {
+        args: IdArgsSchema,
+        readScope: "widgets",
+        writeScope: () => ({ kind: "omega" }),
+        targetKey: (a: IdArgs) => a.id,
+        run: async () => ({ kind: "committed", cas: "v2", entities: [WIDGET_A, WIDGET_B] }),
+      });
+    const qOpen = await openApp.invoke({ command: "widgets", args: {}, sync: { fields: ["kind"], budget: 1 }, traceId: "ov1" });
+    const qFull = await openApp.invoke({ command: "widgets", args: {}, sync: { fields: ["kind", "note"] }, traceId: "ov2" });
+    const openPrefix = (qOpen.frame?.token ?? "").split("~")[0] ?? "";
+    const fullDigest = (qFull.frame?.token ?? "").split("~")[1]?.split(",")[0] ?? "";
+    for (const [id, forged] of [
+      ["w-2", `${(qOpen.frame?.token ?? "").split(",")[0]},cw-2`],
+      ["w-1", `${openPrefix}~${fullDigest}`],
+      ["w-2", openPrefix],
+    ] as const) {
+      const res = await openApp.invoke({
+        command: "putWidget",
+        args: { id },
+        sync: { ifState: forged, opId: `op-ov-${forged}` },
+        traceId: "ov3",
+      });
+      expect(res.exitCode).toBe(4);
+    }
   });
 
   test("[SDK-005] plan mode emits intended transition lines without requiring an undocumented plan hook", async () => {
@@ -571,5 +660,43 @@ describe("sdk racy CAS, visibility guards, and plan inference", () => {
         .slice(1)
         .filter((l) => l.trim().length > 0).length,
     ).toBeGreaterThan(0);
+    expect(planned.frame?.text).toContain('~ w-1 /kind: "alpha"→"omega"');
+
+    let runs = 0;
+    const store = createMemoryStore();
+    const planApp = dyffr
+      .app({ name: "plan-e2e", version: PROTOCOL_VERSION, store })
+      .authz(async () => TEST_IDENTITY)
+      .entity(WidgetPolicy)
+      .query("widgets", { filters: EmptyFilterSchema, fetch: async () => ({ entities: [WIDGET_A], cas: "v1" }) })
+      .mutate("putWidget", {
+        args: IdArgsSchema,
+        readScope: "widgets",
+        writeScope: (a: EntityRecord) => ({ kind: a["kind"] }),
+        targetKey: (a: EntityRecord) => String(a["id"]),
+        requireOpId: true,
+        run: async () => {
+          runs += 1;
+          return { kind: "committed", cas: "v2", entities: [WIDGET_A] };
+        },
+      });
+    const base = await planApp.invoke({ command: "widgets", args: {}, sync: { fields: ["kind"], format: "compact" }, traceId: "pl-1" });
+    const e2ePlan = await planApp.invoke({
+      command: "putWidget",
+      args: { id: "w-1", kind: "omega" },
+      sync: { plan: true, ifState: base.frame?.token ?? "", format: "compact" },
+      traceId: "pl-2",
+    });
+    expect(e2ePlan.outcome === "OK" && e2ePlan.exitCode === 0 && e2ePlan.frame?.token === null).toBe(true);
+    expect(e2ePlan.frame?.text).toContain('~ w-1 /kind: "alpha"→"omega"');
+    expect(runs).toBe(0);
+    const planScope = (base.frame?.token ?? "").split("/")[0] ?? "";
+    expect(
+      await store.baselines.getBaseline(
+        PROTOCOL_VERSION,
+        planScope,
+        widgetCodec.hashState(PROTOCOL_VERSION, [{ ...WIDGET_A, kind: "omega" }]),
+      ),
+    ).toBe(null);
   });
 });

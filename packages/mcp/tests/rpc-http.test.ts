@@ -234,21 +234,24 @@ describe("@dyffr/mcp rpc core and http transport", () => {
   });
 
   test("[MCP-009] emits notifications/message diagnostics in-band over RPC notify callback and HTTP SSE", async () => {
-    const notified: object[] = [];
     const failing = makeFakeMcpApp(async () => {
       throw new DyffrDomainError("ToolError", "INVALID_ARGS", "bad input", { retryable: false });
     });
-    await executeToolCallRpcCore(
-      failing,
-      { name: "echo", args: {}, progressToken: undefined },
-      testRpcDeps,
-      undefined,
-      undefined,
-      (payload) => {
-        notified.push(payload);
-      },
-    );
-    expect(notified.some((p) => (p as { method?: string }).method === "notifications/message")).toBe(true);
+    const returnedError = makeFakeMcpApp(async (input) => ({
+      outcome: "ERROR",
+      exitCode: 1,
+      error: { code: "UNKNOWN_COMMAND", retryable: false, trace_id: input.traceId, hint: "Unknown command: nope" },
+    }));
+    for (const app of [failing, returnedError] as const) {
+      const notified: object[] = [];
+      const { stderr } = await captureStderr(() =>
+        executeToolCallRpcCore(app, { name: "echo", args: {}, progressToken: undefined }, testRpcDeps, undefined, undefined, (payload) => {
+          notified.push(payload);
+        }),
+      );
+      expect(notified.some((p) => (p as { method?: string }).method === "notifications/message")).toBe(true);
+      expect(stderr).toContain("notifications/message");
+    }
 
     const handle = await serveMcpHttp(failing, { port: 0 });
     try {
@@ -282,6 +285,7 @@ describe("@dyffr/mcp rpc core and http transport", () => {
         const res = await postWire(handle.url, payload);
         expect(res.wire.error?.code).toBe(-32600);
         expect(res.wire.result).toBe(undefined);
+        if (payload.includes('"id":1,')) expect(res.wire.id).toBe(1);
       }
       expect(invoked).toBe(0);
     } finally {
@@ -296,9 +300,14 @@ describe("@dyffr/mcp rpc core and http transport", () => {
     );
     try {
       const bigId = "123456789012345678901234567890";
-      const { raw } = await postJsonRpc(handle.url, `{"jsonrpc":"2.0","id":${bigId},"method":"tools/list"}`);
-      expect(raw).toContain(`"id":${bigId}`);
-      expect(raw).not.toContain("e+");
+      for (const req of [
+        `{"jsonrpc":"2.0","id":${bigId},"method":"tools/list"}`,
+        `{"jsonrpc":"2.0","id":${bigId},"method":"tools/call","params":{"name":"echo","arguments":{}}}`,
+      ] as const) {
+        const { raw } = await postJsonRpc(handle.url, req);
+        expect(raw).toContain(`"id":${bigId}`);
+        expect(raw).not.toContain("e+");
+      }
     } finally {
       await handle.stop();
     }

@@ -1,5 +1,6 @@
-import type { BaselineEntry, BaselineStore, ProtocolVersion, ScopeMetadata, StoreBundle } from "@dyffr/contracts";
+import type { BaselineEntry, BaselineStore, IntentStore, ProtocolVersion, ScopeMetadata, StoreBundle } from "@dyffr/contracts";
 import {
+  createMemoryIntentStoreCore,
   createMemoryStoreCore,
   createMemoryStoreStateCore,
   memoryGetBaselineCore,
@@ -42,4 +43,8 @@ export class MemoryBaselineStore implements BaselineStore {
 
 export function createMemoryStore(options?: MemoryStoreOptions): StoreBundle {
   return createMemoryStoreCore(options);
+}
+
+export function createMemoryIntentStore(): IntentStore {
+  return createMemoryIntentStoreCore();
 }

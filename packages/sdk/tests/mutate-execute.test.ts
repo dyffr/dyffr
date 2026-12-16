@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { join } from "node:path";
 import { bindEntityPolicy } from "@dyffr/codec";
 import {
   type AxisFlags,
@@ -12,10 +13,12 @@ import {
 } from "@dyffr/contracts";
 import { createMemoryStore } from "@dyffr/store";
 import { parseToken } from "@dyffr/viewsig";
-import { type IdArgs, IdArgsSchema, expectRejection } from "../../../scripts/test-helpers";
+import { EmptyFilterSchema, type IdArgs, IdArgsSchema, expectRejection } from "../../../scripts/test-helpers";
+import { withTempDir } from "../../../scripts/test-invariants";
+import { Store, dyffr } from "../src/index";
 import { executeCommittedMutate } from "../src/mutate-execute.core";
 import type { DriverFetchResult, MutateExecuteEnv, MutateHandlerDef } from "../src/sdk.types";
-import { TEST_CRYPTO, makeAccessorStub, makeCodecHarness, makePipelineCtx } from "./fixtures";
+import { TEST_CRYPTO, TEST_IDENTITY, makeAccessorStub, makeCodecHarness, makePipelineCtx } from "./fixtures";
 
 const GadgetPolicy = bindEntityPolicy<EntityRecord>("Gadget", { key: "id", volatile: ["rev"], secret: ["pin"] });
 const { codec: gadgetCodec } = makeCodecHarness(GadgetPolicy, "putGadget");
@@ -219,6 +222,7 @@ describe("sdk WAL-backed mutate execution", () => {
   });
 
   test("[WAL-007] driver-thrown CAS_CONFLICT maps to ABORTED intent and retryable exit-4 CONFLICT instead of AMBIGUOUS_COMMIT", async () => {
+    const prevEntities = [GADGET_A, GADGET_B];
     const throwCases = [
       [
         "op-drv-cas-vsig",
@@ -238,6 +242,7 @@ describe("sdk WAL-backed mutate execution", () => {
     ] as const;
     for (const [opId, runFn] of throwCases) {
       const f = makeEnv(runFn, { caps: walCaps, sync: { opId } });
+      f.setFetch({ entities: [{ ...GADGET_A, zone: "west" }, GADGET_B], cas: "v2" });
       const res = await executeCommittedMutate(f.env);
       expect(res.outcome).toBe("CONFLICT");
       expect(res.exitCode).toBe(4);
@@ -246,6 +251,41 @@ describe("sdk WAL-backed mutate execution", () => {
       const rec = await f.store.intents?.getIntent(PROTOCOL_VERSION, "gscope", opId);
       expect(rec?.status).toBe("ABORTED");
     }
+
+    await withTempDir(async (dir) => {
+      let liveCas = "v1";
+      let liveRow = { ...GADGET_A };
+      const drvStore = Store.fs({ binName: "drv-cas-app", cacheDir: join(dir, "c"), stateDir: join(dir, "s") });
+      const drvApp = dyffr
+        .app({ name: "drv-cas-app", version: PROTOCOL_VERSION, store: drvStore })
+        .authz(async () => TEST_IDENTITY)
+        .entity(GadgetPolicy)
+        .query("gadgets", { filters: EmptyFilterSchema, fetch: async () => ({ entities: [liveRow, GADGET_B], cas: liveCas }) })
+        .mutate("putGadget", {
+          args: IdArgsSchema,
+          readScope: "gadgets",
+          writeScope: () => ({ zone: "north" }),
+          targetKey: (a: IdArgs) => a.id,
+          requireOpId: true,
+          run: async () => {
+            throw Object.assign(new Error("etag mismatch"), { code: "CAS_CONFLICT", actual: liveCas });
+          },
+        });
+      const read1 = await drvApp.invoke({ command: "gadgets", args: {}, sync: { fields: ["zone"] }, traceId: "drv-r1" });
+      liveCas = "v2";
+      liveRow = { ...liveRow, zone: "south" };
+      const clash = await drvApp.invoke({
+        command: "putGadget",
+        args: { id: "g-1" },
+        sync: { ifState: read1.frame?.token ?? "", opId: "op-drv-e2e" },
+        traceId: "drv-c1",
+      });
+      expect(clash.outcome === "CONFLICT" && clash.exitCode === 4).toBe(true);
+      expect(clash.error?.code === "CAS_CONFLICT" && clash.error?.retryable === true).toBe(true);
+      expect(clash.error?.expected === "v1" && clash.error?.actual === "v2").toBe(true);
+      expect(clash.frame?.kind === "delta" && (clash.frame?.text ?? "").includes("~ g-1 /zone:")).toBe(true);
+      expect(prevEntities.length).toBe(2);
+    });
   });
 
   test("[SDK-004] post-commit frame with ViewSig baseline emits bounded delta without full snapshot bloat", async () => {
@@ -279,5 +319,38 @@ describe("sdk WAL-backed mutate execution", () => {
     expect(res.frame?.kind).toBe("delta");
     expect(res.frame?.text ?? "").toContain("~ g-1 /zone:");
     expect(res.frame?.text ?? "").not.toContain("+ g-2");
+
+    let appCas = "v1";
+    let appRow = { ...GADGET_A };
+    const app = dyffr
+      .app({ name: "vsig-exec-e2e", version: PROTOCOL_VERSION, store: createMemoryStore() })
+      .authz(async () => TEST_IDENTITY)
+      .entity(GadgetPolicy)
+      .query("gadgets", { filters: EmptyFilterSchema, fetch: async () => ({ entities: [appRow, GADGET_B], cas: appCas }) })
+      .mutate("putGadget", {
+        args: IdArgsSchema,
+        readScope: "gadgets",
+        writeScope: () => ({ zone: "south" }),
+        targetKey: (a: IdArgs) => a.id,
+        requireOpId: true,
+        run: async () => {
+          appCas = "v2";
+          appRow = { ...appRow, zone: "south" };
+          return { kind: "committed", cas: appCas, entities: [appRow, GADGET_B] };
+        },
+      });
+    const q = await app.invoke({ command: "gadgets", args: {}, sync: { fields: ["zone"], budget: 1, format: "compact" }, traceId: "vs1" });
+    const mut = await app.invoke({
+      command: "putGadget",
+      args: { id: "g-1" },
+      sync: { ifState: q.frame?.token ?? "", opId: "op-vsig-e2e" },
+      traceId: "vs2",
+    });
+    expect(mut.outcome === "OK" && mut.frame?.kind === "delta").toBe(true);
+    expect(mut.frame?.text).toContain("~ g-1 /zone:");
+    expect(mut.frame?.text).not.toContain("+ g-2");
+    expect(mut.frame?.text).not.toContain("pin=");
+    expect(parseToken(mut.frame?.token ?? "").viewSig?.fieldsTag).toBe(parseToken(q.frame?.token ?? "").viewSig?.fieldsTag);
+    expect(parseToken(mut.frame?.token ?? "").viewSig?.cutKey).toBe("g-1");
   });
 });

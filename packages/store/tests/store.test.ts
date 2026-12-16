@@ -4,7 +4,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   type CryptoProvider,
-  DYFI_MAGIC,
   DYFR_MAGIC,
   type IntentRecord,
   PROTOCOL_VERSION,
@@ -108,14 +107,13 @@ describe("@dyffr/store FS & binary codec", () => {
     };
     const intentBin = encodeIntentRecord(intent);
     expect(decodeUtf8(intentBin.subarray(0, 4))).toBe(DYFR_MAGIC);
-    const legacyDyfi = new Uint8Array(intentBin);
-    legacyDyfi.set(encodeUtf8(DYFI_MAGIC), 0);
-    expect(decodeIntentRecord(legacyDyfi).opId).toBe("op-1");
     expect(new DataView(intentBin.buffer, intentBin.byteOffset, intentBin.byteLength).getUint16(4, false)).toBe(1);
     expect(decodeIntentRecord(intentBin).opId).toBe("op-1");
-    const badIntentMagic = new Uint8Array(intentBin);
-    badIntentMagic.set(encodeUtf8("NOPE"), 0);
-    expect(captureThrown(() => decodeIntentRecord(badIntentMagic))).toBeInstanceOf(StoreError);
+    for (const badMagic of ["DYFI", "NOPE"] as const) {
+      const badIntent = new Uint8Array(intentBin);
+      badIntent.set(encodeUtf8(badMagic), 0);
+      expect(captureThrown(() => decodeIntentRecord(badIntent))).toBeInstanceOf(StoreError);
+    }
   });
 
   test("[STORE-002] FS store enforces 0700 dirs, 0600 files, and atomic visibility", async () => {
@@ -148,7 +146,9 @@ describe("@dyffr/store FS & binary codec", () => {
       const scopeDir = join(verDir, scope);
       const metaFile = join(scopeDir, "scope.json");
       const binFile = join(scopeDir, `${entry.stateDigest}.bin`);
-      expect(existsSync(metaFile) && existsSync(binFile) && existsSync(join(cacheRoot, "intents", "1", scope))).toBe(true);
+      const intentFile = join(cacheRoot, "intents", "1", scope, "op-perm-1.bin");
+      expect(existsSync(metaFile) && existsSync(binFile) && existsSync(intentFile)).toBe(true);
+      expect(decodeUtf8(readFileSync(intentFile).subarray(0, 4))).toBe(DYFR_MAGIC);
       if (process.platform !== "win32") {
         expect(statSync(statesDir).mode & 0o777).toBe(0o700);
         expect(statSync(verDir).mode & 0o777).toBe(0o700);

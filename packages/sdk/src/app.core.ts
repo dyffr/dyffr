@@ -1,5 +1,5 @@
 import { CodecError, bindEntityPolicy, extractJsonSchema, validateWithSchema } from "@dyffr/codec";
-import type { DyffrDomainError } from "@dyffr/contracts";
+import { DyffrDomainError } from "@dyffr/contracts";
 import type {
   AuthzIdentity,
   CompiledEntityPolicy,
@@ -158,11 +158,12 @@ function createBuilder<TEntity extends EntityRecord>(state: BuilderState<TEntity
     invoke: (input: TransportInvocationInput, onProgress?: (event: TransportProgressEvent) => void): Promise<TransportInvocationResult> => {
       const query = state.queries.get(input.command);
       const mutate = state.mutates.get(input.command);
-      const runner = query
-        ? (): Promise<TransportInvocationResult> => query.invoke(state.config, state.authzFn, input, onProgress)
-        : mutate
-          ? (): Promise<TransportInvocationResult> => mutate.invoke(state.config, state.authzFn, input, onProgress)
-          : null;
+      let runner: (() => Promise<TransportInvocationResult>) | null = null;
+      if (query !== undefined) {
+        runner = (): Promise<TransportInvocationResult> => query.invoke(state.config, state.authzFn, input, onProgress);
+      } else if (mutate !== undefined) {
+        runner = (): Promise<TransportInvocationResult> => mutate.invoke(state.config, state.authzFn, input, onProgress);
+      }
       if (runner === null) {
         return Promise.resolve({
           outcome: "ERROR",
@@ -170,25 +171,20 @@ function createBuilder<TEntity extends EntityRecord>(state: BuilderState<TEntity
           error: { code: "UNKNOWN_COMMAND", retryable: false, trace_id: input.traceId, hint: `Unknown command: ${input.command}` },
         });
       }
-      return runner().catch((err: unknown): TransportInvocationResult => {
-        const domain = err as DyffrDomainError;
-        const isDomain =
-          domain instanceof Error &&
-          typeof (domain as DyffrDomainError).code === "string" &&
-          typeof (domain as DyffrDomainError).retryable === "boolean";
-        if (isDomain && !(err instanceof CodecError)) {
+      return runner().catch((rejection: Error): TransportInvocationResult => {
+        if (rejection instanceof DyffrDomainError && !(rejection instanceof CodecError)) {
           return {
             outcome: "ERROR",
             exitCode: 1,
             error: {
-              code: domain.code,
-              retryable: domain.retryable,
+              code: rejection.code,
+              retryable: rejection.retryable,
               trace_id: input.traceId,
-              hint: domain.details?.hint ?? domain.message,
+              hint: rejection.details?.hint ?? rejection.message,
             },
           };
         }
-        if (isDomain || err instanceof CodecError) throw err;
+        if (rejection instanceof DyffrDomainError || rejection instanceof CodecError) throw rejection;
         return {
           outcome: "ERROR",
           exitCode: 1,
@@ -196,7 +192,7 @@ function createBuilder<TEntity extends EntityRecord>(state: BuilderState<TEntity
             code: "INTERNAL_ERROR",
             retryable: true,
             trace_id: input.traceId,
-            hint: err instanceof Error ? err.message : "Uncaught engine exception",
+            hint: rejection.message,
           },
         };
       });

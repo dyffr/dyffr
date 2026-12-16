@@ -1,4 +1,4 @@
-import { type FrameResult, encodeCanonicalCbor, projectPred } from "@dyffr/codec";
+import { type FrameResult, encodeCanonicalCbor } from "@dyffr/codec";
 import {
   DyffrDomainError,
   type EntityRecord,
@@ -8,13 +8,32 @@ import {
   type MutateOutcome,
   type TransportInvocationInput,
   type TransportInvocationResult,
+  ViewSigError,
   blake3Digest,
   encodeBase64Url,
 } from "@dyffr/contracts";
+import { formatViewSig, parseToken } from "@dyffr/viewsig";
 import { createIntentWal, formatAmbiguousFrame } from "@dyffr/wal";
 import { conflictResult } from "./mutate.types";
-import { failResult, isNotModified, normalizeCanonicalJson } from "./query-pipeline.core";
+import { failResult, isNotModified, normalizeCanonicalJson, resolveViewOptionsFromToken } from "./query-pipeline.core";
+import { persistQueryMetaAndBaseline } from "./query-steps.core";
 import type { MutateExecuteEnv } from "./sdk.types";
+
+type CasConflictError = Error & { readonly code: string; readonly actual?: string };
+
+function hasConflictCode(err: Error): err is CasConflictError {
+  return "code" in err;
+}
+
+function extractThrownCasConflict(err: Error): MutateOutcome | null {
+  if (err instanceof ViewSigError && err.code === "CAS_CONFLICT") {
+    return { kind: "cas_conflict", actualCas: err.details.actual };
+  }
+  if (hasConflictCode(err) && err.code === "CAS_CONFLICT") {
+    return { kind: "cas_conflict", actualCas: typeof err.actual === "string" ? err.actual : undefined };
+  }
+  return null;
+}
 
 function ambiguousResult(input: TransportInvocationInput, opId: string, hint: string): TransportInvocationResult {
   return {
@@ -134,36 +153,58 @@ export async function executeCommittedMutate<TEntity extends EntityRecord, TArgs
             alreadyProjected: true,
           }
         : null;
+    const store = env.ctx.config.store;
+    const existingMeta =
+      env.meta ??
+      (store !== undefined && env.queryAcc.hooks.resolveScopeMeta === undefined
+        ? await store.baselines.getScopeMeta(env.ctx.config.version, env.scope)
+        : null);
+    const view = resolveViewOptionsFromToken(env.queryAcc.policy, env.ifTok, existingMeta, env.input.sync, env.queryAcc.priority);
     const frame = env.codec.frame({
       scope: env.scope,
       prev,
       curr: { state: currState, cas: finalCas, entities: finalEntities },
-      view: { fields: env.input.sync.fields, budget: env.input.sync.budget, after: env.input.sync.after, format: env.input.sync.format },
+      view,
     });
     lastRenderEntities = frame.renderEntities;
-    const store = env.ctx.config.store;
     if (persistBaseline && store !== undefined) {
-      await store.baselines.putBaseline({
-        protocolVer: env.ctx.config.version,
-        scope: env.scope,
-        stateDigest: currState,
-        cas: finalCas,
-        entities: finalEntities.map((e) => projectPred(env.queryAcc.policy, e, env.crypto)),
-      });
-      if (frame.fieldsEntry !== undefined) {
-        const existingMeta = await store.baselines.getScopeMeta(env.ctx.config.version, env.scope);
-        if (existingMeta !== null) {
-          await store.baselines.putScopeMeta(env.ctx.config.version, env.scope, {
-            ...existingMeta,
-            known_fields: { ...(existingMeta.known_fields ?? {}), [frame.fieldsEntry[0]]: frame.fieldsEntry[1] },
-          });
+      let issuedSig: ReturnType<typeof parseToken>["viewSig"] = null;
+      if (frame.token !== null) {
+        try {
+          issuedSig = parseToken(frame.token).viewSig;
+        } catch {
+          issuedSig = null;
         }
       }
+      await persistQueryMetaAndBaseline({
+        ctx: { ...env.ctx, policy: env.queryAcc.policy },
+        scope: env.scope,
+        command: existingMeta?.command ?? env.input.command,
+        filters: existingMeta?.canonical_filters ?? env.readFilters,
+        authzId: existingMeta?.authz_identity ?? "",
+        schemaHash: existingMeta?.schema_hash ?? env.codec.schemaHash,
+        currState,
+        cas: finalCas,
+        entities: finalEntities,
+        crypto: env.crypto,
+        meta: existingMeta,
+        fieldsEntry: frame.fieldsEntry,
+        viewSigStr: issuedSig !== null ? formatViewSig(issuedSig) : "",
+      });
     }
     return frame;
   };
-  const executeMutate = (): Promise<MutateOutcome> =>
-    env.def.run({ args: env.args, cas: env.ifTok?.cas ?? null, opId: env.input.sync.opId ?? null });
+  const executeMutate = async (): Promise<MutateOutcome> => {
+    try {
+      return await env.def.run({ args: env.args, cas: env.ifTok?.cas ?? null, opId: env.input.sync.opId ?? null });
+    } catch (err) {
+      if (err instanceof Error) {
+        const conflict = extractThrownCasConflict(err);
+        if (conflict !== null) return conflict;
+      }
+      throw err;
+    }
+  };
   const reconcileMutate = async (opId: string): Promise<MutateOutcome | null> => {
     if (env.def.reconcile === undefined) return null;
     const snap = await env.def.reconcile({ opId });

@@ -3,7 +3,6 @@ import { DyffrDomainError, type DyffrErrorOptions } from "./errors.types";
 import type { ScopeMetadata } from "./frame.types";
 
 export const DYFR_MAGIC: string = "DYFR";
-export const DYFI_MAGIC: string = "DYFI";
 export const BIN_FORMAT_VERSION: ProtocolVersion = 1;
 
 export type StoreErrorCode = "CORRUPT_RECORD" | "AMBIGUOUS_PREFIX" | "LOCK_CONTENTION" | "IO_ERROR" | "UNSUPPORTED";

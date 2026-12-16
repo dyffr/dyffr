@@ -7,6 +7,8 @@
       "devDependencies": {
         "@biomejs/biome": "^1.9.0",
         "@dyffr/contracts": "workspace:*",
+        "@dyffr/mcp": "workspace:*",
+        "@dyffr/store": "workspace:*",
         "@types/bun": "latest",
         "jscpd": "^4.0.5",
         "knip": "^5.46.0",
@@ -88,6 +90,9 @@
         "@dyffr/store": "workspace:*",
         "@dyffr/viewsig": "workspace:*",
         "@dyffr/wal": "workspace:*",
+      },
+      "devDependencies": {
+        "@dyffr/cli": "workspace:*",
       },
     },
     "packages/store": {

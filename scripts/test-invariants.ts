@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DyffrDomainError, type FrameKind, type JsonObject, type JsonValue, isJsonObject, parseJsonValue } from "@dyffr/contracts";
+import { runWithEnvScope } from "@dyffr/mcp";
 import { getTestTempPrefix } from "./test-preload";
 
 export function deepFreeze<T extends object>(value: T): T {
@@ -26,21 +27,7 @@ export async function withTempDir<T>(fn: (dir: string) => T | Promise<T>): Promi
 }
 
 export async function withEnv<T>(overrides: Readonly<Record<string, string | undefined>>, fn: () => T | Promise<T>): Promise<T> {
-  const prev = new Map<string, string | undefined>();
-  for (const key of Object.keys(overrides)) {
-    prev.set(key, process.env[key]);
-    const nextValue = overrides[key];
-    if (nextValue === undefined) Reflect.deleteProperty(process.env, key);
-    else process.env[key] = nextValue;
-  }
-  try {
-    return await fn();
-  } finally {
-    for (const [key, oldValue] of prev) {
-      if (oldValue === undefined) Reflect.deleteProperty(process.env, key);
-      else process.env[key] = oldValue;
-    }
-  }
+  return runWithEnvScope(overrides, async () => fn());
 }
 
 export async function withCwd<T>(dir: string, fn: () => T | Promise<T>): Promise<T> {

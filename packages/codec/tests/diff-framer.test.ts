@@ -518,6 +518,36 @@ describe("CODEC-DIFF-AND-FRAMER", () => {
     expect(conflict.text).toContain("~ ord-002 /status:");
     expect(conflict.text).toContain("~ ord-003 /status:");
     expect(conflict.text).not.toContain("+ ord-001");
+
+    const openOrderPolicy = bindEntityPolicy("Order", {
+      key: "id",
+      identity: ["customer", "tier"],
+      volatile: ["etaMin", "updatedAt"],
+      secret: ["cardToken"],
+      noise: ["reqId"],
+      keyedMaps: { items: "sku" },
+    });
+    const openCodec = createCodec(openOrderPolicy, { crypto: makeMockCrypto(), protocolVer: PROTOCOL_VERSION });
+    const o1 = {
+      id: "o1",
+      customer: "alice",
+      tier: "vip",
+      status: "pending",
+      etaMin: 25,
+      updatedAt: 111,
+      cardToken: "t1",
+      items: { "sku-9": { qty: 1, price: 50 } },
+    };
+    const o1b = { ...o1, status: "shipped" };
+    const openDelta = openCodec.frame({
+      scope: ORDERS_SCOPE,
+      prev: { state: openCodec.hashState(PROTOCOL_VERSION, [o1]), cas: "v1", entities: [o1], viewSig: null },
+      curr: { state: openCodec.hashState(PROTOCOL_VERSION, [o1b]), cas: "v2", entities: [o1b], upstreamTruncated: false },
+      view: { fields: ["status", "items"] },
+    });
+    expect(openDelta.kind).toBe("delta");
+    expect(openDelta.text).toContain('~ o1 /status: "pending"→"shipped"');
+    expect(openDelta.text).not.toContain("+ o1");
   });
 
   it("[CODEC-020] [CODEC-022] [CODEC-023] handles volatile live views, window entrants, and open-schema d<Fields4> rotation", () => {
@@ -592,6 +622,16 @@ describe("CODEC-DIFF-AND-FRAMER", () => {
     expect(fEnt.text).toContain("- ord-004");
     expect(fEnt.text).toMatch(/^> ord-002 /m);
     expect(fEnt.text).not.toMatch(/^< /m);
+
+    const demoted = entBase.map((e) => (e["id"] === "ord-004" ? { ...e, tier: "std" } : e));
+    const fDemote = codec.frame({
+      scope: ORDERS_SCOPE,
+      prev: { state: sEnt, cas: "v1", entities: entBase, viewSig: parseToken(wEnt.token ?? "").viewSig },
+      curr: { state: codec.hashState(PROTOCOL_VERSION, demoted), cas: "v2", entities: demoted },
+      view: { fields: ["status", "ship", "items"], budget: 75 },
+    });
+    expect(fDemote.text).toMatch(/^> ord-002 /m);
+    expect(fDemote.text).not.toMatch(/^< /m);
 
     const openPolicy = bindEntityPolicy("Task", {
       key: "id",

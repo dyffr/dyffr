@@ -194,9 +194,24 @@ describe("sdk app builder edges", () => {
       .query("edges", {
         filters: specOnlyFilters,
         fetch: async () => ({ entities: [{ id: "e-1" }], cas: "v1" }),
+      })
+      .mutate("patchEdge", {
+        args: specOnlyFilters,
+        readScope: "edges",
+        writeScope: () => ({}),
+        targetKey: (a) => String(a["id"] ?? "e-1"),
+        run: async () => ({ kind: "committed", cas: "v2", entities: [{ id: "e-1" }] }),
       });
     const res = await app.invoke({ command: "edges", args: {}, sync: { format: "compact" }, traceId: "tr-std-only" });
     expect(res.outcome).toBe("OK");
     expect(res.exitCode).toBe(0);
+    expect(app.commands.every((c) => typeof c.inputSchema === "object" && c.inputSchema !== null)).toBe(true);
+    const mut = await app.invoke({
+      command: "patchEdge",
+      args: { id: "e-1" },
+      sync: { ifState: res.frame?.token ?? "" },
+      traceId: "tr-std-mut",
+    });
+    expect(mut.outcome === "OK" && mut.exitCode === 0).toBe(true);
   });
 });

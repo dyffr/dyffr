@@ -174,7 +174,7 @@ export function extractJsonSchemaCore<TOutput>(schema: SchemaSource<TOutput>): J
     const hooks = schema["~standard"].jsonSchema;
     if (hooks !== undefined) return parseRawSchemaObject(hooks.input({ target: "draft-2020-12" }));
     if (schema.jsonSchema !== undefined) return parseRawSchemaObject(schema.jsonSchema);
-    throw new CodecError("INVALID_POLICY", "Standard schema does not provide jsonSchema");
+    return { $schema: JSON_SCHEMA_2020_12, type: "object", properties: {}, additionalProperties: true };
   }
   return parseRawSchemaObject(schema);
 }

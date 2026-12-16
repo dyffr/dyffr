@@ -40,6 +40,14 @@ const UpdateSchema: JsonSchemaSpec<UpdateOrderArgs> = {
   decode: (v: JsonObject): StandardSchemaResult<UpdateOrderArgs> => {
     const id = v["id"];
     if (typeof id !== "string" || id.length === 0) return { issues: [{ message: "id is required", path: ["id"] }] };
+    const rawSku = v["addSku"];
+    if (rawSku !== undefined && (typeof rawSku !== "string" || rawSku.length === 0)) {
+      return { issues: [{ message: "addSku must be a non-empty string", path: ["addSku"] }] };
+    }
+    const rawQty = v["qty"];
+    if (rawQty !== undefined && (typeof rawQty !== "number" || !Number.isInteger(rawQty) || rawQty <= 0)) {
+      return { issues: [{ message: "qty must be a positive integer", path: ["qty"] }] };
+    }
     const s = v["status"];
     const status = s === "pending" || s === "packed" || s === "shipped" || s === "canceled" ? s : undefined;
     return {
@@ -47,8 +55,8 @@ const UpdateSchema: JsonSchemaSpec<UpdateOrderArgs> = {
         id,
         status,
         city: typeof v["city"] === "string" ? v["city"] : undefined,
-        addSku: typeof v["addSku"] === "string" ? v["addSku"] : undefined,
-        qty: typeof v["qty"] === "number" && Number.isInteger(v["qty"]) && v["qty"] > 0 ? v["qty"] : undefined,
+        addSku: typeof rawSku === "string" ? rawSku : undefined,
+        qty: typeof rawQty === "number" ? rawQty : undefined,
       },
     };
   },

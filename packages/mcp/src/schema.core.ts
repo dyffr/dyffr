@@ -4,6 +4,7 @@ import {
   type JsonObject,
   type JsonSchemaObject,
   type JsonSchemaProperty,
+  type JsonValue,
   type TransportApp,
   type TransportCapabilities,
   isJsonArray,
@@ -35,6 +36,7 @@ const ALLOWED_SYNC_KEYS: ReadonlySet<string> = new Set([
   "allow_racy_cas",
   "until",
   "timeout",
+  "format",
 ]);
 
 function buildSyncSchemaProperty(caps: TransportCapabilities): JsonSchemaProperty {
@@ -75,7 +77,6 @@ export function buildMcpToolsCore(app: TransportApp): readonly McpToolDefinition
 
 function parseTimeoutMs(val: JsonObject[string] | undefined): number | undefined {
   if (val === undefined) return undefined;
-  if (typeof val === "number" && Number.isFinite(val)) return val;
   if (typeof val === "string") {
     const ms = parseDurationMs(val);
     if (ms !== null) return ms;
@@ -87,6 +88,22 @@ function readSyncString(obj: JsonObject, key: string): string | undefined {
   const v = obj[key];
   if (v === undefined) return undefined;
   if (typeof v !== "string") throw new DyffrDomainError("McpProtocolError", "INVALID_SYNC_ARG", `_sync.${key} must be string`);
+  return v;
+}
+
+function readSyncFormat(obj: JsonObject): "compact" | "json" | "human" | undefined {
+  const v = obj["format"];
+  if (v === undefined) return undefined;
+  if (v !== "compact" && v !== "json" && v !== "human") {
+    throw new DyffrDomainError("McpProtocolError", "INVALID_SYNC_ARG", '_sync.format must be "compact" | "json" | "human"');
+  }
+  return v;
+}
+
+function readSyncBoolean(obj: JsonObject, key: string): boolean | undefined {
+  const v = obj[key];
+  if (v === undefined) return undefined;
+  if (typeof v !== "boolean") throw new DyffrDomainError("McpProtocolError", "INVALID_SYNC_ARG", `_sync.${key} must be boolean`);
   return v;
 }
 
@@ -135,14 +152,25 @@ function buildSyncFlags(rawSync: JsonObject, values: SyncFlagValues): AxisFlags 
     fields: readSyncFields(rawSync),
     budget: readSyncBudget(rawSync),
     after: readSyncString(rawSync, "after"),
-    format: "compact",
+    format: readSyncFormat(rawSync) ?? "compact",
     ifState: readSyncString(rawSync, "if_state"),
     opId: values.opId,
-    plan: typeof rawSync["plan"] === "boolean" ? rawSync["plan"] : undefined,
-    allowRacyCas: typeof rawSync["allow_racy_cas"] === "boolean" ? rawSync["allow_racy_cas"] : undefined,
+    plan: readSyncBoolean(rawSync, "plan"),
+    allowRacyCas: readSyncBoolean(rawSync, "allow_racy_cas"),
     until: values.until,
     timeoutMs: values.timeoutMs,
   };
+}
+
+const FORBIDDEN_PROTO_KEYS = new Set(["__proto__", "constructor", "prototype"]);
+
+function assertNoProtoKeys(value: JsonValue, depth: number): void {
+  if (depth <= 0 || (!isJsonObject(value) && !isJsonArray(value))) return;
+  for (const key of Object.keys(value)) {
+    if (FORBIDDEN_PROTO_KEYS.has(key))
+      throw new DyffrDomainError("McpProtocolError", "INVALID_SYNC_ARG", `Forbidden prototype-pollution key "${key}"`);
+  }
+  for (const child of Object.values(value)) assertNoProtoKeys(child, depth - 1);
 }
 
 export function extractSyncArgsCore(
@@ -150,6 +178,7 @@ export function extractSyncArgsCore(
   capabilities: TransportCapabilities,
   commandKind: "query" | "mutate" | null = null,
 ): ExtractedMcpArgs {
+  assertNoProtoKeys(rawArgs, 6);
   const args = stripSyncKey(rawArgs);
   const rawSync = rawArgs["_sync"];
   if (rawSync === undefined) return { args, sync: { format: "compact" } };

@@ -1,44 +1,11 @@
 import { serveCli } from "@dyffr/cli";
-import { serveMcp } from "@dyffr/mcp";
+import { parseMcpTransportArgs, serveMcp } from "@dyffr/mcp";
 import { createStatefulSqliteApp } from "./sqlite.wire";
-
-type McpTransportArgs =
-  | { readonly mode: "stdio" }
-  | { readonly mode: "http"; readonly port: number }
-  | { readonly mode: "invalid"; readonly hint: string };
-
-function parseMcpTransportArgs(argv: readonly string[]): McpTransportArgs {
-  let http = false;
-  let port: number | null = null;
-  const mcpIdx = argv.indexOf("mcp");
-  const start = mcpIdx >= 0 ? mcpIdx + 1 : 2;
-  for (let i = start; i < argv.length; i++) {
-    const arg = argv[i];
-    if (arg === "--http") {
-      http = true;
-      continue;
-    }
-    if (arg === "--port") {
-      const raw = argv[i + 1];
-      const parsed = raw !== undefined ? Number(raw) : Number.NaN;
-      if (!Number.isInteger(parsed) || parsed <= 0 || parsed > 65535) {
-        return { mode: "invalid", hint: "usage: stateful-sqlite mcp [--http --port <1-65535>] (--port needs an integer 1-65535)" };
-      }
-      port = parsed;
-      i++;
-      continue;
-    }
-    return { mode: "invalid", hint: `usage: stateful-sqlite mcp [--http --port <1-65535>] (unknown flag "${arg}")` };
-  }
-  if (http) return { mode: "http", port: port ?? 0 };
-  if (port !== null) return { mode: "invalid", hint: "usage: stateful-sqlite mcp [--http --port <1-65535>] (--port requires --http)" };
-  return { mode: "stdio" };
-}
 
 if (import.meta.main) {
   const app = createStatefulSqliteApp();
   if (process.argv[2] === "mcp") {
-    const transport = parseMcpTransportArgs(process.argv);
+    const transport = parseMcpTransportArgs(process.argv, "stateful-sqlite");
     if (transport.mode === "invalid") {
       process.stderr.write(`${JSON.stringify({ code: "INVALID_FLAG", retryable: false, hint: transport.hint })}\n`);
       process.exit(1);

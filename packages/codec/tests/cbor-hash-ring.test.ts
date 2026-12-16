@@ -227,6 +227,13 @@ describe("CODEC-CBOR-AND-HASHING", () => {
     const nfd2: EntityRecord = { id: "cafe\u0301-2", status: "nfd-two", etaMin: 5, reqId: "r2", cardToken: "c2" };
     const sliced = codec.slice({ entities: [nfd2, nfc1], viewSig: null });
     expect(sliced.map((e) => e["id"])).toStrictEqual(["caf\u00E9-1", "cafe\u0301-2"]);
+    const orderedFrame = codec.frame({
+      scope,
+      prev: null,
+      curr: { state: codec.hashState(PROTOCOL_VERSION, [nfd2, nfc1]), cas: "v1", entities: [nfd2, nfc1] },
+      view: { fields: ["status"], budget: 100 },
+    });
+    expect(orderedFrame.text.indexOf("caf\u00E9-1")).toBeLessThan(orderedFrame.text.indexOf("cafe\u0301-2"));
 
     const dupEntities: readonly EntityRecord[] = [
       { id: "caf\u00E9", status: "nfc-entity", etaMin: 5, reqId: "r1", cardToken: "c1" },

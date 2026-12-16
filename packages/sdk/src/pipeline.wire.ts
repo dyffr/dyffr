@@ -1,4 +1,12 @@
-import { type CodecInstance, type ViewOptions, computeScope, createCodec, validateWithSchema } from "@dyffr/codec";
+import {
+  CodecError,
+  type CodecInstance,
+  type FrameResult,
+  type ViewOptions,
+  computeScope,
+  createCodec,
+  validateWithSchema,
+} from "@dyffr/codec";
 import {
   type EntityRecord,
   type JsonObject,
@@ -9,7 +17,7 @@ import {
   isJsonObject,
   matchesDigestPrefix,
 } from "@dyffr/contracts";
-import { createFieldsRegistry } from "@dyffr/viewsig";
+import { createFieldsRegistry, formatViewSig, parseToken } from "@dyffr/viewsig";
 import { executeCommittedMutate } from "./mutate-execute.core";
 import { runMutatePreconditionGuards } from "./mutate-guards.core";
 import { loadIfBaseline, resolveIfToken, resolveMutateRequest, runPlanMode } from "./mutate-pipeline.core";
@@ -17,6 +25,7 @@ import {
   authzDigest,
   buildPrevInput,
   createQueryCodec,
+  decodeAfterCursor,
   failResult,
   ifNoneMatchCasFor,
   isNotModified,
@@ -63,7 +72,7 @@ async function runQueryPipeline<TEntity extends EntityRecord, TFilters extends E
   const view: ViewOptions<TEntity> = {
     fields: input.sync.fields,
     budget: input.sync.budget,
-    after: input.sync.after,
+    after: decodeAfterCursor(input.sync.after),
     format: input.sync.format,
     repairPrefix: input.sync.repair,
     priority: def.priority,
@@ -78,8 +87,15 @@ async function runQueryPipeline<TEntity extends EntityRecord, TFilters extends E
   if (isNotModified(fetched)) {
     return handleNotModifiedQuery(ctx, codec, scope, sinceTok, prevEntry, canFast, view, input.traceId, have.value, registry);
   }
-  const currState = codec.hashState(ver, fetched.entities);
+  let currState: string;
+  try {
+    currState = codec.hashState(ver, fetched.entities);
+  } catch (err) {
+    if (err instanceof CodecError && err.code === "INVALID_CBOR") return failResult("INVALID_CBOR", err.message, input.traceId);
+    throw err;
+  }
   if (
+    canFast &&
     sinceTok !== null &&
     sameScope &&
     prevEntry !== null &&
@@ -109,14 +125,24 @@ async function runQueryPipeline<TEntity extends EntityRecord, TFilters extends E
     input.sync.repair,
     caps.merkle,
   );
-  const framed = codec.frame({
-    scope,
-    prev: buildPrevInput(prevEntry, sinceTok),
-    curr: { state: currState, cas: fetched.cas, entities: frameEntities, upstreamTruncated: fetched.upstreamTruncated },
-    view,
-    forceSnapshot,
-    hasAttestation: have.value !== null,
-  });
+  let framed: FrameResult;
+  try {
+    framed = codec.frame({
+      scope,
+      prev: buildPrevInput(prevEntry, sinceTok),
+      curr: { state: currState, cas: fetched.cas, entities: frameEntities, upstreamTruncated: fetched.upstreamTruncated },
+      view,
+      forceSnapshot,
+      hasAttestation: have.value !== null,
+    });
+  } catch (err) {
+    if (err instanceof CodecError && err.code === "INVALID_CBOR") {
+      return failResult("INVALID_CBOR", err.message, input.traceId);
+    }
+    throw err;
+  }
+  const issuedViewSig = framed.token !== null ? parseToken(framed.token).viewSig : null;
+  const viewSigStr = issuedViewSig !== null ? formatViewSig(issuedViewSig) : "";
   await persistQueryMetaAndBaseline({
     ctx,
     scope,
@@ -131,6 +157,7 @@ async function runQueryPipeline<TEntity extends EntityRecord, TFilters extends E
     meta,
     fieldsEntry: framed.fieldsEntry,
     skipBaseline: input.sync.repair !== undefined,
+    viewSigStr,
   });
   return { outcome: "OK", exitCode: 0, frame: framed, renderEntities: framed.renderEntities };
 }
@@ -199,6 +226,7 @@ const runMutatePipeline: MutatePipelineFn = async (ctx, def, queryRegistry, inpu
     readFilters,
     ifTok,
     prevEntry: baseline.prevEntry,
+    meta: baseline.meta,
     input,
     caps,
   });

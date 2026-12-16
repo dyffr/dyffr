@@ -1,7 +1,15 @@
 import { chmodSync, mkdirSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { CompiledEntityPolicy, CryptoProvider, EntityRecord, JsonObject } from "@dyffr/contracts";
+import {
+  type CompiledEntityPolicy,
+  type CryptoProvider,
+  type EntityRecord,
+  type JsonObject,
+  blake3Digest,
+  encodeBase64Url,
+  encodeUtf8,
+} from "@dyffr/contracts";
 import type { FileLockHandle } from "@dyffr/store";
 import type { CelAstNode, GateConfig, GatePollResult, GateWaitInput } from "./gate.types";
 import { GateError } from "./gate.types";
@@ -44,7 +52,7 @@ function acquireWaiterSlot(scope: string, config: GateConfig | undefined, deps: 
   const uidSuffix = String(process.getuid?.() ?? 0);
   const lockDir = config?.lockDir ?? join(tmpdir(), `dyffr-gate-locks-${uidSuffix}`);
   ensurePrivateLockDir(lockDir);
-  const safeScope = scope.replace(/[^A-Za-z0-9_-]/g, "_");
+  const safeScope = encodeBase64Url(blake3Digest(encodeUtf8(scope), 16));
   for (let slot = 0; slot < maxWaiters; slot++) {
     const handle = deps.tryLock(join(lockDir, `${safeScope}.slot-${String(slot)}.lock`));
     if (handle !== null) return handle;

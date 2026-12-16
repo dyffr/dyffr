@@ -1,12 +1,14 @@
-import { type JsonValue, type TransportApp, encodeUtf8, isJsonObject, parseJsonValue } from "@dyffr/contracts";
+import { type JsonValue, type TransportApp, encodeUtf8 } from "@dyffr/contracts";
 import type { McpHttpOptions, McpHttpServerHandle, McpTransportDeps } from "./mcp.types";
 import {
   type McpCallParams,
   executeToolCallRpcCore,
   extractCallParamsCore,
   handleStaticRpcCore,
+  parseJsonRpcRequestCore,
   rpcErrPayload,
   rpcOkPayload,
+  serializeRpcPayloadCore,
 } from "./rpc.core";
 
 function headersToRecord(headers: Headers): Readonly<Record<string, string>> {
@@ -15,8 +17,15 @@ function headersToRecord(headers: Headers): Readonly<Record<string, string>> {
   return Object.fromEntries(entries);
 }
 
-function rpcError(id: JsonValue, code: number, message: string, init?: ResponseInit): Response {
-  return Response.json(rpcErrPayload(id, code, message), init);
+function rpcJsonResponse(
+  payload: { readonly jsonrpc: "2.0"; readonly id: JsonValue; readonly result?: object; readonly error?: object },
+  rawIdToken: string | null,
+  init?: ResponseInit,
+): Response {
+  return new Response(serializeRpcPayloadCore(payload, rawIdToken), {
+    ...init,
+    headers: { "content-type": "application/json; charset=utf-8", ...(init?.headers ?? {}) },
+  });
 }
 
 function invokeToolCallSse(
@@ -25,15 +34,20 @@ function invokeToolCallSse(
   params: McpCallParams,
   reqHeaders: Readonly<Record<string, string>>,
   id: JsonValue,
+  rawIdToken: string | null,
 ): Response {
   const stream = new ReadableStream<Uint8Array>({
     start: async (controller) => {
       const sendEvent = (payload: object): void => controller.enqueue(encodeUtf8(`data: ${JSON.stringify(payload)}\n\n`));
       try {
         const result = await executeToolCallRpcCore(app, params, deps, reqHeaders["authorization"], reqHeaders, sendEvent);
-        sendEvent(rpcOkPayload(id, result));
+        controller.enqueue(encodeUtf8(`data: ${serializeRpcPayloadCore(rpcOkPayload(id, result), rawIdToken)}\n\n`));
       } catch (err) {
-        sendEvent(rpcErrPayload(id, -32603, err instanceof Error ? err.message : "Internal error"));
+        controller.enqueue(
+          encodeUtf8(
+            `data: ${serializeRpcPayloadCore(rpcErrPayload(id, -32603, err instanceof Error ? err.message : "Internal error"), rawIdToken)}\n\n`,
+          ),
+        );
       } finally {
         controller.close();
       }
@@ -55,24 +69,23 @@ export async function serveMcpHttpCore(
       const url = new URL(req.url);
       if (url.pathname !== targetPath) return new Response("Not Found", { status: 404 });
       if (req.method !== "POST") return new Response("Method Not Allowed", { status: 405 });
-      const parsed = parseJsonValue(await req.text());
-      if (parsed === null || !isJsonObject(parsed)) return rpcError(null, -32700, "Parse error", { status: 400 });
-      const method = parsed["method"];
-      const hasId = Object.hasOwn(parsed, "id") && parsed["id"] !== undefined;
-      const id = hasId ? (parsed["id"] ?? null) : null;
-      if (parsed["jsonrpc"] !== "2.0" || typeof method !== "string") return rpcError(id, -32600, "Invalid Request");
-      if (!hasId) return new Response(null, { status: 202 });
+      const reqParsed = parseJsonRpcRequestCore(await req.text());
+      if (reqParsed.kind === "parse_error") return rpcJsonResponse(rpcErrPayload(null, -32700, "Parse error"), null, { status: 400 });
+      if (reqParsed.kind === "invalid_request")
+        return rpcJsonResponse(rpcErrPayload(reqParsed.id, -32600, "Invalid Request"), reqParsed.rawIdToken);
+      if (reqParsed.kind === "notification") return new Response(null, { status: 202 });
+      const { id, rawIdToken, method, msg } = reqParsed;
       const staticRes = handleStaticRpcCore(app, method, "2024-11-05", deps);
-      if (staticRes !== null) return Response.json(rpcOkPayload(id, staticRes));
-      if (method !== "tools/call") return rpcError(id, -32601, `Method not found: ${method}`);
-      const params = extractCallParamsCore(parsed);
-      if (params === null) return rpcError(id, -32602, "Invalid params");
+      if (staticRes !== null) return rpcJsonResponse(rpcOkPayload(id, staticRes), rawIdToken);
+      if (method !== "tools/call") return rpcJsonResponse(rpcErrPayload(id, -32601, `Method not found: ${method}`), rawIdToken);
+      const params = extractCallParamsCore(msg);
+      if (params === null) return rpcJsonResponse(rpcErrPayload(id, -32602, "Invalid params"), rawIdToken);
       const reqHeaders = headersToRecord(req.headers);
       if (!(req.headers.get("accept") ?? "").includes("text/event-stream")) {
         const result = await executeToolCallRpcCore(app, params, deps, reqHeaders["authorization"], reqHeaders, () => {});
-        return Response.json(rpcOkPayload(id, result));
+        return rpcJsonResponse(rpcOkPayload(id, result), rawIdToken);
       }
-      return invokeToolCallSse(app, deps, params, reqHeaders, id);
+      return invokeToolCallSse(app, deps, params, reqHeaders, id, rawIdToken);
     },
   });
   return {

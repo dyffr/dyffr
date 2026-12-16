@@ -99,7 +99,18 @@ export function resolvePriorityCore<TEntity extends EntityRecord>(
 export function sortOrderedItemsCore<TEntity extends EntityRecord>(
   items: readonly OrderedItem<TEntity>[],
 ): readonly OrderedItem<TEntity>[] {
-  return items.toSorted((a, b) => (a.priority !== b.priority ? a.priority - b.priority : compareUtf8(a.key, b.key)));
+  const sorted = items.toSorted((a, b) =>
+    a.priority !== b.priority ? a.priority - b.priority : compareUtf8(a.key.normalize("NFC"), b.key.normalize("NFC")),
+  );
+  const seenNfc = new Set<string>();
+  for (const item of sorted) {
+    const nfc = item.key.normalize("NFC");
+    if (seenNfc.has(nfc)) {
+      throw new CodecError("INVALID_CBOR", `NFC-equivalent duplicate entity key "${item.key}"`);
+    }
+    seenNfc.add(nfc);
+  }
+  return sorted;
 }
 
 export function sliceAfterKeyCore<TEntity extends EntityRecord>(

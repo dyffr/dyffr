@@ -22,7 +22,11 @@ export {
   formatProgressNotification,
   formatResourceUpdatedNotification,
   mapOutcomeToMcp,
+  parseMcpTransportArgs,
   serveMcp,
   serveMcpHttp,
   serveMcpStdio,
 } from "./mcp.wire";
+export type { McpTransportArgs } from "./mcp.types";
+
+export { runWithEnvScope, scopedEnv } from "./mcp.wire";

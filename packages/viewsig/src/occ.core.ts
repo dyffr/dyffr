@@ -44,7 +44,6 @@ function assertInWindowBounds(
   inWindow: VisibilityCheckInput["inWindow"],
   compareKeys: (a: string, b: string) => number,
 ): void {
-  if (viewSig.afterKey === undefined && viewSig.cutKey === undefined) return;
   if (inWindow !== undefined) {
     const allowed = typeof inWindow === "function" ? inWindow(viewSig.afterKey, viewSig.cutKey) : inWindow;
     if (!allowed) {
@@ -54,6 +53,7 @@ function assertInWindowBounds(
     }
     return;
   }
+  if (viewSig.afterKey === undefined && viewSig.cutKey === undefined) return;
   if (viewSig.afterKey !== undefined && compareKeys(targetKey, viewSig.afterKey) <= 0) {
     throw new ViewSigError("HIDDEN_TARGET", `target ${targetKey} at or before afterKey ${viewSig.afterKey}`);
   }
@@ -93,6 +93,11 @@ export function assertVisibleCore<TEntity extends EntityRecord>(
     const visibleFields = decodeFields(policy.knownPaths, viewSig.fieldsTag, input.fieldsRegistry);
     if (visibleFields === null) {
       throw new ViewSigError("UNKNOWN_FIELDS_DIGEST", `Cannot invert fieldsTag ${viewSig.fieldsTag}`);
+    }
+    for (const field of visibleFields) {
+      if (policy.fieldClasses[field] === "secret") {
+        throw new ViewSigError("INVALID_VIEWSIG", `fieldsTag ${viewSig.fieldsTag} claims secret field "${field}"`);
+      }
     }
     for (const reqField of input.requiredFields ?? []) {
       if (reqField !== policy.keyField && !isFieldVisible(visibleFields, reqField)) {

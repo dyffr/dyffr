@@ -4,18 +4,18 @@ import { join } from "node:path";
 import {
   type CryptoProvider,
   type EntityRecord,
-  type IntentRecord,
   type IntentStore,
   type JsonObject,
   type JsonSchemaSpec,
-  type ProtocolVersion,
   type StandardSchemaResult,
   type StoreBundle,
+  type TransportInvocationResult,
   encodeBase64Url,
   encodeUtf8,
   isJsonObject,
   parseJsonValue,
 } from "@dyffr/contracts";
+import { createMemoryIntentStore } from "@dyffr/store";
 
 export function makeMockCrypto(keySeed = "dyffr-test-key-32-bytes-00000001"): CryptoProvider {
   const key = encodeUtf8(keySeed.padEnd(32, "0").slice(0, 32));
@@ -78,24 +78,7 @@ export function loadCoreVectors(): JsonObject {
   return parsed;
 }
 
-export function makeMemoryIntents(): IntentStore {
-  const records = new Map<string, IntentRecord>();
-  const keyOf = (ver: ProtocolVersion, scope: string, opId: string): string => `${String(ver)}:${scope}:${opId}`;
-  return {
-    getIntent: async (ver, scope, opId) => records.get(keyOf(ver, scope, opId)) ?? null,
-    putIntentPending: async (record) => {
-      const key = keyOf(record.protocolVer, record.scope, record.opId);
-      if (records.has(key)) return false;
-      records.set(key, record);
-      return true;
-    },
-    finalizeIntent: async (ver, scope, opId, update) => {
-      const key = keyOf(ver, scope, opId);
-      const prev = records.get(key);
-      if (prev !== undefined && prev.status === "PENDING") records.set(key, { ...prev, ...update });
-    },
-  };
-}
+export const makeMemoryIntents: () => IntentStore = createMemoryIntentStore;
 
 export function makeThrowingStore(): StoreBundle {
   const fail = (msg: string) => async (): Promise<never> => {
@@ -113,24 +96,29 @@ export function makeThrowingStore(): StoreBundle {
   };
 }
 
-export function unwrapStep<T>(step: { readonly value?: T; readonly error?: unknown }): T | undefined {
+export function unwrapStep<T>(step: {
+  readonly value?: T;
+  readonly error?: TransportInvocationResult | undefined;
+}): T | undefined {
   return step.error === undefined ? step.value : undefined;
 }
 
-export async function expectRejection(fn: () => Promise<unknown>): Promise<unknown> {
+export async function expectRejection(fn: () => void): Promise<Error> {
   try {
     await fn();
   } catch (err) {
-    return err;
+    if (err instanceof Error) return err;
+    throw new TypeError("non-Error rejection");
   }
   throw new TypeError("expected promise rejection");
 }
 
-export function captureThrown(fn: () => unknown): unknown {
+export function captureThrown(fn: () => void): Error | null {
   try {
     fn();
   } catch (err) {
-    return err;
+    if (err instanceof Error) return err;
+    throw new TypeError("non-Error thrown");
   }
   return null;
 }

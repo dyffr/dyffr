@@ -10,7 +10,7 @@ import {
 import { computeAttestation } from "@dyffr/merkle";
 import { createMemoryStore } from "@dyffr/store";
 import { createFieldsRegistry } from "@dyffr/viewsig";
-import { EmptyFilterSchema, unwrapStep } from "../../../scripts/test-helpers";
+import { EmptyFilterSchema, IdArgsSchema, unwrapStep } from "../../../scripts/test-helpers";
 import { dyffr } from "../src/index";
 import {
   buildPrevInput,
@@ -25,7 +25,7 @@ import {
 } from "../src/query-pipeline.core";
 import { handleNotModifiedQuery, persistQueryMetaAndBaseline, shouldForceSnapshot } from "../src/query-steps.core";
 import type { QueryHandlerDef } from "../src/sdk.types";
-import { TEST_CRYPTO, makeCodecHarness, makePipelineCtx } from "./fixtures";
+import { TEST_CRYPTO, TEST_IDENTITY, makeCodecHarness, makePipelineCtx } from "./fixtures";
 
 const SamplePolicy = bindEntityPolicy<EntityRecord>("Sample", { key: "id", noise: ["tag"] });
 const { codec: sampleCodec, scope: sampleScope, tokenFor, baselineFor } = makeCodecHarness(SamplePolicy, "samples");
@@ -232,15 +232,25 @@ describe("sdk query snapshot decisions", () => {
       .query("samples", {
         filters: EmptyFilterSchema,
         fetch: async () => ({ entities: [SAMPLE_A], cas: "v1" }),
+      })
+      .mutate("patchSample", {
+        args: IdArgsSchema,
+        readScope: "samples",
+        writeScope: () => ({ region: "us" }),
+        targetKey: (a) => String(a["id"]),
+        run: async () => ({ kind: "committed", cas: "v2", entities: [SAMPLE_A] }),
       });
 
-    for (const badFields of ["region", null, { region: 1 }] as const) {
+    for (const badFields of ["region", null, { region: 1 }, [123], 123, true] as const) {
       const badSync = JSON.parse(JSON.stringify({ fields: badFields })) as TransportInvocationInput["sync"];
       const res = await app.invoke({ command: "samples", args: {}, sync: badSync, traceId: "tr-nonarray" });
       expect(res.outcome).toBe("ERROR");
       expect(res.exitCode).toBe(1);
       expect(res.error?.code).toBe("INVALID_ARGS");
     }
+    const mutSync = JSON.parse('{"fields":"region"}') as TransportInvocationInput["sync"];
+    const mutRes = await app.invoke({ command: "patchSample", args: { id: "s-1" }, sync: mutSync, traceId: "tr-nonarray-m" });
+    expect(mutRes.outcome === "ERROR" && mutRes.exitCode === 1).toBe(true);
   });
 
   test("[VSIG-014] replaying compact percent-encoded cut_key as sync.after does not overlap page boundary", async () => {
@@ -270,15 +280,66 @@ describe("sdk query snapshot decisions", () => {
     const boundaryLine = (p1.frame?.text ?? "").split("\n").at(-1) ?? "";
     const printedCut = boundaryLine.split(">").at(-1)?.trim() ?? "";
     expect(printedCut).toBe("slash%2Fkey");
+    const boundaryAfter = (JSON.parse(p1.frame?.json ?? "{}") as { boundary?: { after?: string } }).boundary?.after ?? "";
+    expect(boundaryAfter).toBe("slash/key");
 
-    const p2 = await app.invoke({
+    for (const cursor of [printedCut, boundaryAfter] as const) {
+      const p2 = await app.invoke({
+        command: "samples",
+        args: {},
+        sync: { fields: ["region"], after: cursor, format: "json" },
+        traceId: `cut-p2-${cursor}`,
+      });
+      expect(p2.exitCode).toBe(0);
+      const ids = (p2.renderEntities ?? []).map((e) => e["id"]);
+      expect(ids).toStrictEqual(["z"]);
+    }
+
+    const specialEntities: readonly EntityRecord[] = [
+      { id: "100%off", region: "eu-long-padding-text-to-force-budget", tag: "1" },
+      { id: "z:b~c, d", region: "eu", tag: "2" },
+    ];
+    const specialApp = dyffr
+      .app({ name: "cut-special", version: PROTOCOL_VERSION, store: createMemoryStore() })
+      .authz(async () => TEST_IDENTITY)
+      .entity(SamplePolicy)
+      .query("samples", { filters: EmptyFilterSchema, fetch: async () => ({ entities: specialEntities, cas: "v1" }) });
+    const sp1 = await specialApp.invoke({
       command: "samples",
       args: {},
-      sync: { fields: ["region"], after: printedCut, format: "json" },
-      traceId: "cut-p2",
+      sync: { fields: ["region"], budget: 32, format: "compact" },
+      traceId: "sp1",
     });
-    expect(p2.exitCode).toBe(0);
-    const ids = (p2.renderEntities ?? []).map((e) => e["id"]);
-    expect(ids).toStrictEqual(["z"]);
+    const spCut = (sp1.frame?.text ?? "").split("\n").at(-1)?.split(">").at(-1)?.trim() ?? "";
+    const sp2 = await specialApp.invoke({
+      command: "samples",
+      args: {},
+      sync: { fields: ["region"], after: spCut, format: "json" },
+      traceId: "sp2",
+    });
+    expect((sp2.renderEntities ?? []).map((e) => e["id"])).toStrictEqual(["z:b~c, d"]);
+  });
+
+  test("[CODEC-018] app.invoke orders entity keys by UTF-8 NFC bytes and fails cleanly on NFC duplicates", async () => {
+    let rows: readonly EntityRecord[] = [
+      { id: "cafe\u0301-2", region: "nfd", tag: "1" },
+      { id: "caf\u00E9-1", region: "nfc", tag: "2" },
+    ];
+    const app = dyffr
+      .app({ name: "nfc-sdk", version: PROTOCOL_VERSION, store: createMemoryStore() })
+      .authz(async () => TEST_IDENTITY)
+      .entity(SamplePolicy)
+      .query("samples", { filters: EmptyFilterSchema, fetch: async () => ({ entities: rows, cas: "v1" }) });
+    const ok = await app.invoke({ command: "samples", args: {}, sync: { fields: ["region"], format: "compact" }, traceId: "nfc-ok" });
+    expect(ok.outcome).toBe("OK");
+    expect((ok.renderEntities ?? []).map((e) => e["id"])).toStrictEqual(["caf\u00E9-1", "cafe\u0301-2"]);
+    expect((ok.frame?.text ?? "").indexOf("caf\u00E9-1")).toBeLessThan((ok.frame?.text ?? "").indexOf("cafe\u0301-2"));
+
+    rows = [
+      { id: "caf\u00E9", region: "a", tag: "1" },
+      { id: "cafe\u0301", region: "b", tag: "2" },
+    ];
+    const dup = await app.invoke({ command: "samples", args: {}, sync: { fields: ["region"] }, traceId: "nfc-dup" });
+    expect(dup.outcome === "ERROR" && dup.exitCode === 1 && dup.error?.code === "INVALID_CBOR").toBe(true);
   });
 });

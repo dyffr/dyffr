@@ -1,6 +1,5 @@
 import {
   BIN_FORMAT_VERSION,
-  DYFI_MAGIC,
   DYFR_MAGIC,
   type IntentRecord,
   type IntentStatus,
@@ -105,21 +104,21 @@ export function encodeIntentRecordCore(record: IntentRecord): Uint8Array {
 }
 
 export function decodeIntentRecordCore(bytes: Uint8Array): IntentRecord {
-  if (bytes.length < 10) throw new StoreError("CORRUPT_RECORD", "Truncated DYFI record header");
+  if (bytes.length < 10) throw new StoreError("CORRUPT_RECORD", "Truncated DYFR intent record header");
   const magic = decodeUtf8(bytes.subarray(0, 4));
-  if (magic !== DYFR_MAGIC && magic !== DYFI_MAGIC) throw new StoreError("CORRUPT_RECORD", "Invalid DYFR magic");
+  if (magic !== DYFR_MAGIC) throw new StoreError("CORRUPT_RECORD", "Invalid DYFR magic");
   const dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-  if (dv.getUint16(4, false) !== BIN_FORMAT_VERSION) throw new StoreError("CORRUPT_RECORD", "Unsupported DYFI version");
+  if (dv.getUint16(4, false) !== BIN_FORMAT_VERSION) throw new StoreError("CORRUPT_RECORD", "Unsupported DYFR intent version");
   const payloadLen = dv.getUint32(6, false);
-  if (10 + payloadLen !== bytes.length) throw new StoreError("CORRUPT_RECORD", "DYFI payload length mismatch");
+  if (10 + payloadLen !== bytes.length) throw new StoreError("CORRUPT_RECORD", "DYFR intent payload length mismatch");
   const decoded = decodeCbor(bytes.subarray(10));
-  if (!isJsonArray(decoded) || decoded.length !== 2) throw new StoreError("CORRUPT_RECORD", "Malformed DYFI payload");
+  if (!isJsonArray(decoded) || decoded.length !== 2) throw new StoreError("CORRUPT_RECORD", "Malformed DYFR intent payload");
   const [mac, rawObj] = decoded;
   if (typeof mac !== "string" || rawObj === undefined || !isJsonObject(rawObj)) {
-    throw new StoreError("CORRUPT_RECORD", "Malformed DYFI object");
+    throw new StoreError("CORRUPT_RECORD", "Malformed DYFR intent object");
   }
-  if (toHex(blake3Digest(encodeCbor(rawObj), 16)) !== mac) throw new StoreError("CORRUPT_RECORD", "DYFI checksum mismatch");
+  if (toHex(blake3Digest(encodeCbor(rawObj), 16)) !== mac) throw new StoreError("CORRUPT_RECORD", "DYFR intent checksum mismatch");
   const parsed = parseIntentObject(rawObj);
-  if (parsed === null) throw new StoreError("CORRUPT_RECORD", "Invalid DYFI fields");
+  if (parsed === null) throw new StoreError("CORRUPT_RECORD", "Invalid DYFR intent fields");
   return parsed;
 }

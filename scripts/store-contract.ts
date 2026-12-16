@@ -3,7 +3,9 @@ import {
   type BaselineEntry,
   type BaselineStore,
   type EntityRecord,
+  type IntentRecord,
   type IntentStore,
+  type JsonObject,
   type JsonValue,
   PROTOCOL_VERSION,
   type ScopeMetadata,
@@ -32,10 +34,22 @@ export function sampleEntry(
   return {
     protocolVer: PROTOCOL_VERSION,
     scope,
-    stateDigest: digestOverride ?? encodeBase64Url(blake3Digest(encodeCbor([PROTOCOL_VERSION, entities] as unknown as JsonValue), 16)),
+    stateDigest: digestOverride ?? encodeBase64Url(blake3Digest(encodeCbor(cborSampleValue(entities)), 16)),
     cas,
     entities,
   };
+}
+
+function cborSampleValue(entities: readonly EntityRecord[]): JsonValue {
+  return [PROTOCOL_VERSION, entities.map(cborEntityValue)];
+}
+
+function cborEntityValue(entity: EntityRecord): JsonObject {
+  const clean: { [key: string]: JsonValue } = {};
+  for (const [key, value] of Object.entries(entity)) {
+    if (value !== undefined) clean[key] = value;
+  }
+  return clean;
 }
 
 export function runBaselineStoreContract(label: string, setup: () => Promise<BaselineContractHarness>): void {
@@ -87,11 +101,11 @@ export function runIntentStoreContract(label: string, setup: () => Promise<Inten
       const h = await setup();
       try {
         const scope = "k7m2p9x1abcdefgh123456";
-        const record = {
+        const record: IntentRecord = {
           protocolVer: PROTOCOL_VERSION,
           scope,
           opId: "op-contract-1",
-          status: "PENDING" as const,
+          status: "PENDING",
           expectedCas: "v1",
           leaseExpiresAtMs: Date.now() + 10_000,
         };
