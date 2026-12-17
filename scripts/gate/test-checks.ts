@@ -1,5 +1,5 @@
 import ts from "typescript";
-import { type GateIssue, MOCK_TEST_IMPORTS, SKIP_TEST_PROPS, WEAK_MATCHERS, addNodeIssue, isTestPath } from "./types";
+import { ASYNC_MATCHERS, type GateIssue, MOCK_TEST_IMPORTS, SKIP_TEST_PROPS, WEAK_MATCHERS, addNodeIssue, isTestPath } from "./types";
 
 const TEST_RUNNERS: ReadonlySet<string> = new Set(["test", "it"]);
 const TEST_MODIFIABLE: ReadonlySet<string> = new Set(["test", "it", "describe"]);
@@ -16,12 +16,15 @@ function isExpectCall(node: ts.Node): node is ts.CallExpression {
   return ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === "expect";
 }
 
-function hasAssertionsCountCall(body: ts.Node): boolean {
+function inspectAssertionsCount(sf: ts.SourceFile, relPath: string, body: ts.Node, issues: GateIssue[]): boolean {
   let found = false;
   const walk = (n: ts.Node): void => {
-    if (found) return;
     if (ts.isCallExpression(n) && ts.isPropertyAccessExpression(n.expression) && ts.isIdentifier(n.expression.expression)) {
-      if (n.expression.expression.text === "expect" && n.expression.name.text === "assertions") found = true;
+      if (n.expression.expression.text === "expect" && n.expression.name.text === "assertions") {
+        const countArg = n.arguments[0];
+        if (countArg !== undefined && ts.isNumericLiteral(countArg) && Number(countArg.text) > 0) found = true;
+        else addNodeIssue(sf, relPath, n, "no-fake-tests", "expect.assertions(N) requires literal N > 0", issues);
+      }
     }
     ts.forEachChild(n, walk);
   };
@@ -53,6 +56,15 @@ function isInsideCatch(node: ts.Node, stopAt: ts.Node): boolean {
   return false;
 }
 
+function checkAsyncMatcherAwait(sf: ts.SourceFile, relPath: string, outer: ts.PropertyAccessExpression, issues: GateIssue[]): void {
+  if (!ASYNC_MATCHERS.has(outer.name.text)) return;
+  const matcherExpr = outer.parent;
+  if (!ts.isPropertyAccessExpression(matcherExpr) || !ts.isCallExpression(matcherExpr.parent)) return;
+  if (ts.isExpressionStatement(matcherExpr.parent.parent)) {
+    addNodeIssue(sf, relPath, matcherExpr.parent, "no-floating-promises", `await or return .${outer.name.text} assertion`, issues);
+  }
+}
+
 function checkExpectStatement(
   sf: ts.SourceFile,
   relPath: string,
@@ -64,11 +76,14 @@ function checkExpectStatement(
   const subject = expectNode.arguments[0];
   if (subject !== undefined && isLiteralExpr(subject))
     addNodeIssue(sf, relPath, expectNode, "no-fake-tests", "expect() subject cannot be a literal constant", issues);
+  if (subject !== undefined && ts.isTypeOfExpression(subject))
+    addNodeIssue(sf, relPath, expectNode, "no-shallow-tests", "typeof assertion forbidden; assert concrete value/shape", issues);
   if (isInsideCatch(expectNode, outerTest) && !hasAssertCount) {
     addNodeIssue(sf, relPath, expectNode, "no-shallow-tests", "expect() in catch requires expect.assertions(N) or use .toThrow()", issues);
   }
   const outer = expectNode.parent;
   if (!ts.isPropertyAccessExpression(outer) || !ts.isCallExpression(outer.parent)) return;
+  checkAsyncMatcherAwait(sf, relPath, outer, issues);
   const matcher = outer.name.text;
   if (WEAK_MATCHERS.has(matcher))
     addNodeIssue(sf, relPath, outer, "no-shallow-tests", `weak matcher .${matcher}() forbidden; assert concrete value`, issues);
@@ -105,7 +120,7 @@ function checkTestImportsAndSkips(sf: ts.SourceFile, relPath: string, node: ts.N
 function inspectTestCallback(sf: ts.SourceFile, relPath: string, fn: ts.FunctionLikeDeclaration, issues: GateIssue[]): void {
   if (fn.body === undefined) return;
   if (!hasRealAssert(fn.body)) addNodeIssue(sf, relPath, fn, "no-empty-tests", "test block must invoke expect() or assert*()", issues);
-  const hasAssertCount = hasAssertionsCountCall(fn.body);
+  const hasAssertCount = inspectAssertionsCount(sf, relPath, fn.body, issues);
   const walk = (node: ts.Node): void => {
     if (isExpectCall(node)) checkExpectStatement(sf, relPath, node, fn, hasAssertCount, issues);
     ts.forEachChild(node, walk);

@@ -39,7 +39,10 @@ const UpdateOrderArgs = z.object({
 // 3. App Definition (4 orthogonal axes enforced by SDK)
 const app = dyffr
   .app({ name: "shop", version: 1, store: Store.auto("shop") })
-  .authz(async (ctx) => ({ principal: ctx.staffId, scope: ctx.warehouseRole }))
+  .authz(async (ctx) => ({
+    principal: ctx.headers["x-staff-id"] ?? "staff-default",
+    scope: ctx.headers["x-warehouse-role"] ?? "fulfillment",
+  }))
   .entity(OrderPolicy)
 
   .query("orders", {
@@ -313,7 +316,8 @@ Stateful ACID engines (SQLite/KV/event stores, Surface read adapters) already ow
 
 ```ts
 import { createCodec, computeScope, MemoryBaselineRing } from "@dyffr/codec";
-import { parseToken, assertVisible, ViewSigError } from "@dyffr/viewsig";
+import { ViewSigError } from "@dyffr/contracts";
+import { parseToken, assertVisible } from "@dyffr/viewsig";
 
 // 1. Pure zero-I/O codec with injected host secret HMAC and bounded in-memory baseline ring
 const orderCodec = createCodec(OrderPolicy, {

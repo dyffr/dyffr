@@ -1,0 +1,19 @@
+{
+  "name": "@dyffr/gate",
+  "version": "1.0.0",
+  "type": "module",
+  "sideEffects": false,
+  "files": ["dist", "src"],
+  "dependencies": {
+    "@dyffr/codec": "workspace:*",
+    "@dyffr/contracts": "workspace:*",
+    "@dyffr/store": "workspace:*"
+  },
+  "exports": {
+    ".": {
+      "bun": "./src/index.ts",
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  }
+}

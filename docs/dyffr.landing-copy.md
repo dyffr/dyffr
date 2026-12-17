@@ -133,14 +133,15 @@ $ fleet patch n-01 --ver 1.9 --op-id op-8 \
 ~ n-01 /ver: "1.8"→"1.8.1"
 # exit 4 | stderr: CAS_CONFLICT (e9 -> e10)
 
-# 5b. Agent adopts e10, gates on tempC <= 75; socket drops
+# 5b. Agent adopts e10, gates on unsatisfied tempC <= 75 -> pre-commit timeout
 $ fleet patch n-01 --ver 1.9 --op-id op-9 \
   --if-state a9f2k1x8/k8v3m1p4:e10 \
   --until 'tempC <= 75' --timeout 15s
-?! op-9
-# exit 6 (AMBIGUOUS_COMMIT) | ZERO token emitted
+@k8v3m1p4:e10
++ n-01 status="degraded" ver="1.8.1" tempC=88 ...
+# exit 5 (GATE_TIMEOUT) | latest observed frame, zero mutation
 
-# 5c. Exact retry reconciles WAL -> zero duplicate patch
+# 5c. Gate converges -> socket drops mid-reply -> identical retry reconciles WAL
 $ fleet patch n-01 --ver 1.9 --op-id op-9 \
   --if-state a9f2k1x8/k8v3m1p4:e10
 @w5p9z2x1:e11

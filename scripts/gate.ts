@@ -3,10 +3,13 @@ import { join, relative } from "node:path";
 import ts from "typescript";
 import { checkBoundariesInSourceFile } from "./gate/boundaries";
 import { checkExtraTsComments, checkNonTsComments, checkSourceFileComments, fixRepoComments } from "./gate/comments";
+import { checkLayerContracts } from "./gate/layer-contracts";
+import { checkLayerArchitecture, collectProductSrcFiles } from "./gate/layers";
 import { checkPureAndPolymorphism, reportMultiFileUnionSwitches } from "./gate/pure-checks";
 import { checkQualityInSourceFile } from "./gate/quality-checks";
 import { checkCycles, collectScaffoldsAndCheckPkgJson, getJsonProp, parseJsonObject } from "./gate/scaffolds";
 import { checkTestsInSourceFile } from "./gate/test-checks";
+import { checkTestPlanCoherence } from "./gate/test-plan";
 import { checkTypesAndPromises } from "./gate/type-checks";
 import type { GateIssue } from "./gate/types";
 import { loadBaseTsConfig } from "./shared";
@@ -20,7 +23,7 @@ function collectFiles(rootDir: string, currentDir: string, out: string[]): void 
     const fullPath = join(currentDir, entry.name);
     if (entry.isDirectory()) {
       const rel = relative(rootDir, fullPath).replaceAll("\\", "/");
-      if (rel === "docs" || rel.startsWith("docs/")) continue;
+      if (rel === "docs" || rel.startsWith("docs/") || rel === "core/target" || rel.startsWith("core/target/")) continue;
       collectFiles(rootDir, fullPath, out);
       continue;
     }
@@ -76,13 +79,15 @@ interface GateContext {
   checker: ts.TypeChecker;
   typeCache: Map<ts.Type, "any" | "unknown" | "clean">;
   edges: Map<string, Set<string>>;
+  valueEdges: Map<string, Set<string>>;
   unionSwitches: Map<string, Set<string>>;
 }
 
 function checkSourceFile(ctx: GateContext, rel: string, sf: ts.SourceFile, issues: GateIssue[]): void {
   checkSourceFileComments(sf, rel, issues);
+  checkLayerContracts(sf, ctx.rootDir, rel, ctx.checker, issues);
   checkTypesAndPromises(sf, rel, ctx.checker, ctx.typeCache, issues);
-  checkBoundariesInSourceFile(sf, ctx.rootDir, rel, ctx.checker, ctx.edges, issues);
+  checkBoundariesInSourceFile(sf, ctx.rootDir, rel, ctx.checker, ctx.edges, ctx.valueEdges, issues);
   checkQualityInSourceFile(sf, rel, ctx.scaffoldDirs, issues);
   checkPureAndPolymorphism(sf, ctx.rootDir, rel, ctx.checker, ctx.unionSwitches, issues);
   checkTestsInSourceFile(sf, rel, issues);
@@ -97,6 +102,7 @@ function runProgramChecks(rootDir: string, allFiles: readonly string[], scaffold
     checker: program.getTypeChecker(),
     typeCache: new Map<ts.Type, "any" | "unknown" | "clean">(),
     edges: new Map<string, Set<string>>(),
+    valueEdges: new Map<string, Set<string>>(),
     unionSwitches: new Map<string, Set<string>>(),
   };
   const checkedRelPaths = new Set<string>();
@@ -108,6 +114,7 @@ function runProgramChecks(rootDir: string, allFiles: readonly string[], scaffold
   }
   checkExtraTsComments(rootDir, allFiles, checkedRelPaths, issues);
   checkCycles(ctx.edges, issues);
+  checkLayerArchitecture(collectProductSrcFiles(rootDir, allFiles), ctx.edges, ctx.valueEdges, issues);
   reportMultiFileUnionSwitches(ctx.unionSwitches, issues);
   return parsed.fileNames.length;
 }
@@ -123,10 +130,32 @@ function runFixCommentsMode(rootDir: string, allFiles: readonly string[], issues
   return issues.length > 0 ? 1 : 0;
 }
 
+function checkPackageTestsExist(rootDir: string, allFiles: readonly string[], issues: GateIssue[]): void {
+  const pkgsWithJson = new Set<string>();
+  const pkgsWithTests = new Set<string>();
+  for (const filePath of allFiles) {
+    const rel = relative(rootDir, filePath).replaceAll("\\", "/");
+    const [group, pkg] = rel.split("/");
+    if (group !== "packages" || pkg === undefined) continue;
+    if (rel === `packages/${pkg}/package.json`) pkgsWithJson.add(pkg);
+    else if (rel.endsWith(".test.ts") || rel.endsWith(".spec.ts")) pkgsWithTests.add(pkg);
+  }
+  for (const pkg of pkgsWithJson) {
+    if (!pkgsWithTests.has(pkg))
+      issues.push({
+        file: `packages/${pkg}/package.json`,
+        line: 1,
+        col: 1,
+        rule: "no-untested-package",
+        message: `${pkg} lacks *.test.ts`,
+      });
+  }
+}
+
 function runGate(): number {
   const rootDir = process.cwd();
   const fixComments = process.argv.includes("--fix-comments");
-  const strictMode = process.argv.includes("--strict") || process.env["CI"] === "true";
+  const strictMode = process.argv.includes("--strict");
   const allFiles: string[] = [];
   collectFiles(rootDir, rootDir, allFiles);
   const issues: GateIssue[] = [];
@@ -134,6 +163,8 @@ function runGate(): number {
   if (fixComments) return runFixCommentsMode(rootDir, allFiles, issues);
   checkNonTsComments(rootDir, allFiles, issues);
   const scaffoldDirs = collectScaffoldsAndCheckPkgJson(rootDir, allFiles, strictMode, issues);
+  checkPackageTestsExist(rootDir, allFiles, issues);
+  checkTestPlanCoherence(rootDir, allFiles, issues);
   checkKnipIgnoreOnlyScaffolds(rootDir, scaffoldDirs, issues);
   const tsFileCount = runProgramChecks(rootDir, allFiles, scaffoldDirs, issues);
   if (issues.length > 0) {

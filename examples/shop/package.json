@@ -1,0 +1,12 @@
+{
+  "name": "@dyffr/example-shop",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "@dyffr/cli": "workspace:*",
+    "@dyffr/contracts": "workspace:*",
+    "@dyffr/mcp": "workspace:*",
+    "@dyffr/sdk": "workspace:*"
+  }
+}

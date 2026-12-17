@@ -1,6 +1,6 @@
 import ts from "typescript";
 import { checkTypeNode, containsAnyOrUnknown } from "./type-core";
-import { type GateIssue, addNodeIssue } from "./types";
+import { type GateIssue, addNodeIssue, isTestPath } from "./types";
 
 interface TypeCheckCtx {
   sf: ts.SourceFile;
@@ -107,6 +107,24 @@ function checkFloatingPromise(ctx: TypeCheckCtx, node: ts.Node): void {
   );
 }
 
+function checkTestNodeTypes(ctx: TypeCheckCtx, node: ts.Node): void {
+  if (node.kind === ts.SyntaxKind.AnyKeyword) {
+    addNodeIssue(ctx.sf, ctx.relPath, node, "no-any-or-unknown", "explicit 'any' is forbidden", ctx.issues);
+    return;
+  }
+  checkFloatingPromise(ctx, node);
+  if (ts.isNonNullExpression(node)) {
+    addNodeIssue(ctx.sf, ctx.relPath, node, "no-type-assertions", "non-null assertion forbidden", ctx.issues);
+    return;
+  }
+  if (
+    (ts.isAsExpression(node) || ts.isTypeAssertionExpression(node)) &&
+    (node.type.kind === ts.SyntaxKind.AnyKeyword || node.type.kind === ts.SyntaxKind.UnknownKeyword)
+  ) {
+    addNodeIssue(ctx.sf, ctx.relPath, node, "no-type-assertions", "casting to any/unknown forbidden in tests", ctx.issues);
+  }
+}
+
 export function checkTypesAndPromises(
   sf: ts.SourceFile,
   relPath: string,
@@ -115,6 +133,14 @@ export function checkTypesAndPromises(
   issues: GateIssue[],
 ): void {
   const ctx: TypeCheckCtx = { sf, relPath, checker, cache, issues };
+  if (isTestPath(relPath)) {
+    const visitTest = (node: ts.Node): void => {
+      checkTestNodeTypes(ctx, node);
+      ts.forEachChild(node, visitTest);
+    };
+    visitTest(sf);
+    return;
+  }
   const visit = (node: ts.Node): void => {
     if (node.kind === ts.SyntaxKind.AnyKeyword) {
       addNodeIssue(sf, relPath, node, "no-any-or-unknown", "explicit 'any' is forbidden", issues);

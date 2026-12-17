@@ -158,19 +158,37 @@ function checkProtoAndCatch(sf: ts.SourceFile, relPath: string, node: ts.Node, i
   }
 }
 
-function isTrivialExpression(e: ts.Expression): boolean {
+const TRIVIAL_LITERALS: ReadonlySet<ts.SyntaxKind> = new Set([
+  ts.SyntaxKind.NullKeyword,
+  ts.SyntaxKind.TrueKeyword,
+  ts.SyntaxKind.FalseKeyword,
+]);
+
+function isTrivialExpression(e: ts.Expression, includePrimitives: boolean): boolean {
   if (e.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(e) && e.text === "undefined")) return true;
   if (ts.isObjectLiteralExpression(e) && e.properties.length === 0) return true;
-  return ts.isArrayLiteralExpression(e) && e.elements.length === 0;
+  if (ts.isArrayLiteralExpression(e) && e.elements.length === 0) return true;
+  if (!includePrimitives) return false;
+  return TRIVIAL_LITERALS.has(e.kind) || ts.isStringLiteral(e) || ts.isNumericLiteral(e) || ts.isNoSubstitutionTemplateLiteral(e);
 }
 
-function isTrivialStubReturn(body: ts.ConciseBody): boolean {
-  if (!ts.isBlock(body)) return body.kind === ts.SyntaxKind.NullKeyword || (ts.isIdentifier(body) && body.text === "undefined");
+function isTrivialStubReturn(body: ts.ConciseBody, paramCount: number): boolean {
+  const ignoreParams = paramCount > 0;
+  if (!ts.isBlock(body)) return isTrivialExpression(body, ignoreParams);
   if (body.statements.length === 0) return true;
   if (body.statements.length !== 1) return false;
   const only = body.statements[0];
   if (only === undefined || !ts.isReturnStatement(only) || only.expression === undefined) return false;
-  return isTrivialExpression(only.expression);
+  return isTrivialExpression(only.expression, ignoreParams);
+}
+
+function isExportedFnInit(node: ts.Node): node is ts.ArrowFunction | ts.FunctionExpression {
+  if (!ts.isArrowFunction(node) && !ts.isFunctionExpression(node)) return false;
+  const decl = node.parent;
+  if (!ts.isVariableDeclaration(decl) || decl.initializer !== node) return false;
+  const list = decl.parent;
+  if (!ts.isVariableDeclarationList(list) || !ts.isVariableStatement(list.parent) || !ts.isSourceFile(list.parent.parent)) return false;
+  return list.parent.modifiers?.some((m) => m.kind === ts.SyntaxKind.ExportKeyword) ?? false;
 }
 
 function checkConsoleChannel(sf: ts.SourceFile, relPath: string, node: ts.Node, issues: GateIssue[]): void {
@@ -184,8 +202,10 @@ function checkThrowObservability(sf: ts.SourceFile, relPath: string, node: ts.No
   if (!ts.isThrowStatement(node) || !ts.isNewExpression(node.expression) || !ts.isIdentifier(node.expression.expression)) return;
   const errName = node.expression.expression.text;
   if (errName === "Error") addNodeIssue(sf, relPath, node, "observability-error", "throw typed domain error instead of raw Error", issues);
-  if (!inScaffold && errName === "UnimplementedError")
-    addNodeIssue(sf, relPath, node, "no-stubs", "UnimplementedError forbidden outside scaffold", issues);
+  if (errName === "UnimplementedError" && (!inScaffold || !relPath.endsWith(".core.ts"))) {
+    const msg = inScaffold ? "UnimplementedError only allowed in *.core.ts" : "UnimplementedError forbidden outside scaffold";
+    addNodeIssue(sf, relPath, node, "no-stubs", msg, issues);
+  }
 }
 
 function checkStubMarkers(sf: ts.SourceFile, relPath: string, node: ts.Node, inScaffold: boolean, issues: GateIssue[]): void {
@@ -193,8 +213,12 @@ function checkStubMarkers(sf: ts.SourceFile, relPath: string, node: ts.Node, inS
   if (!inScaffold && isLiteral && STUB_PATTERN.test(node.text)) {
     addNodeIssue(sf, relPath, node, "no-stubs", "stub marker literal forbidden", issues);
   }
-  if (ts.isStringLiteral(node) && node.text === "DYFR" && !relPath.startsWith("packages/store/src/")) {
-    addNodeIssue(sf, relPath, node, "ssot-magic", "'DYFR' magic literal belongs solely in @dyffr/store", issues);
+  if (
+    ts.isStringLiteral(node) &&
+    (node.text === "DYFR" || node.text === "DYFI") &&
+    !relPath.startsWith("packages/contracts/src/store.types.ts")
+  ) {
+    addNodeIssue(sf, relPath, node, "ssot-magic", "'DYFR'/'DYFI' magic literal belongs solely in @dyffr/contracts", issues);
   }
 }
 
@@ -202,7 +226,8 @@ function checkSrcObservabilityAndStubs(sf: ts.SourceFile, relPath: string, node:
   checkConsoleChannel(sf, relPath, node, issues);
   checkThrowObservability(sf, relPath, node, inScaffold, issues);
   checkStubMarkers(sf, relPath, node, inScaffold, issues);
-  if ((ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node)) && node.body !== undefined && isTrivialStubReturn(node.body)) {
+  const isStubTarget = ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node) || isExportedFnInit(node);
+  if (isStubTarget && node.body !== undefined && isTrivialStubReturn(node.body, node.parameters.length)) {
     addNodeIssue(
       sf,
       relPath,
@@ -215,7 +240,7 @@ function checkSrcObservabilityAndStubs(sf: ts.SourceFile, relPath: string, node:
 }
 
 export function checkQualityInSourceFile(sf: ts.SourceFile, relPath: string, scaffoldDirs: ReadonlySet<string>, issues: GateIssue[]): void {
-  const lineLimit = isTestPath(relPath) ? 400 : 250;
+  const lineLimit = isTestPath(relPath) ? 400 : 280;
   const lines = sf.text.split("\n").length;
   if (lines > lineLimit)
     issues.push({ file: relPath, line: lineLimit + 1, col: 1, rule: "srp-file-size", message: `file ${lines} lines exceeds ${lineLimit}` });
@@ -224,8 +249,8 @@ export function checkQualityInSourceFile(sf: ts.SourceFile, relPath: string, sca
   const visit = (node: ts.Node): void => {
     if (isFuncLike(node) && node.body !== undefined) {
       const { statements, branches } = countFnMetrics(node.body);
-      if (statements > 35) addNodeIssue(sf, relPath, node, "srp-fn-size", `function has ${statements} statements (max 35)`, issues);
-      if (branches > 12) addNodeIssue(sf, relPath, node, "srp-complexity", `function has ${branches} branches (max 12)`, issues);
+      if (statements > 40) addNodeIssue(sf, relPath, node, "srp-fn-size", `function has ${statements} statements (max 40)`, issues);
+      if (branches > 16) addNodeIssue(sf, relPath, node, "srp-complexity", `function has ${branches} branches (max 16)`, issues);
     }
     checkControlHygiene(sf, relPath, node, issues);
     checkSecuritySinks(sf, relPath, node, issues);

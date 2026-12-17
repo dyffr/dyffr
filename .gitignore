@@ -1,8 +1,14 @@
 node_modules/
 dist/
 coverage/
+core/target/
 .env
 .env.*
 *.tsbuildinfo
 *.tmp.*
 .DS_Store
+
+qa/artifacts/
+qa/qa-map/claimed/*
+!qa/qa-map/claimed/.gitkeep
+repomix.md

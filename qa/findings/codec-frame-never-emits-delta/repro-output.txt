@@ -1,0 +1,10 @@
+A: snapshot token = YXNe5sS6/FVOGMAJB:v1~duHdo kind = snapshot
+A: frame-with-prev(CHANGED state) kind = snapshot | text = "@YXNe5sS6/w-u3Fk-T:v2~duHdo\n+ o1 items={sku-9={price=50,qty=1}} status=\"shipped\""
+REPRODUCED: codec.frame with valid prev + CHANGED state returns full snapshot (doc: `~` transition ops)
+A: frame-with-prev(IDENTICAL state) kind = delta | text = "@FVOGMAJB:v1~duHdo,h1"
+REPRODUCED: contrast: identical state yields kind=delta, changed state does not (diff path dead on change)
+B: Q1 token = YXNe5sS6/E34FrIdI:1~duHdo kind = snapshot
+B: idle poll text = "="
+B: delta poll text = "@YXNe5sS6/DBUlX_cP:2~duHdo\n+ ord-001 items={sku-9={price=50,qty=1}} status=\"shipped\"\n+ ord-002 items={sku-4={price=20,qty=2}} status=\"pending\""
+REPRODUCED: sdk delta poll after upstream change emits full snapshot instead of `~` delta ops
+repro exit: 0 (0 = reproduced)

@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://dyffr.dev/spec/v1/policy.schema.json",
+  "title": "EntityPolicyIr",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "version",
+    "name",
+    "key",
+    "identity",
+    "volatile",
+    "writableVolatile",
+    "secret",
+    "noise",
+    "keyedMaps",
+    "knownPaths",
+    "isClosedSchema",
+    "priorityRanks"
+  ],
+  "properties": {
+    "version": { "const": 1 },
+    "name": { "type": "string", "minLength": 1 },
+    "key": { "type": "string", "minLength": 1 },
+    "identity": { "type": "array", "items": { "type": "string" } },
+    "volatile": { "type": "array", "items": { "type": "string" } },
+    "writableVolatile": { "type": "array", "items": { "type": "string" } },
+    "secret": { "type": "array", "items": { "type": "string" } },
+    "noise": { "type": "array", "items": { "type": "string" } },
+    "keyedMaps": {
+      "type": "object",
+      "additionalProperties": { "type": "string" }
+    },
+    "knownPaths": { "type": "array", "items": { "type": "string" } },
+    "isClosedSchema": { "type": "boolean" },
+    "priorityRanks": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["path", "map"],
+        "properties": {
+          "path": { "type": "string", "minLength": 1 },
+          "map": {
+            "type": "object",
+            "additionalProperties": { "type": "number" }
+          },
+          "defaultRank": { "type": "number" }
+        }
+      }
+    }
+  }
+}

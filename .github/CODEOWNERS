@@ -7,3 +7,5 @@
 /scripts/ @maintainers
 /.github/ @maintainers
 /docs/ @maintainers
+/spec/ @maintainers
+/core/ @maintainers
