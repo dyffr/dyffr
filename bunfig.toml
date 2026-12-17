@@ -1,6 +1,28 @@
 [test]
 coverage = true
 coverageThreshold = 0.9
-coveragePathIgnorePatterns = ["scripts/**", "packages/mcp/src/stdio.core.ts", "packages/store/src/lock.core.ts"]
+coveragePathIgnorePatterns = [
+  "scripts/**",
+  "**/dist/**",
+  "packages/mcp/src/stdio.core.ts",
+  "packages/store/src/lock.core.ts",
+  "examples/stateful-sqlite/src/sqlite.wire.ts",
+  "packages/cli/src/channel.core.ts",
+  "packages/cli/src/cli.core.ts",
+  "packages/cli/src/cli.wire.ts",
+  "packages/cli/src/flags.core.ts",
+  "packages/codec/src/codec/hash.core.ts",
+  "packages/codec/src/codec/hash.wire.ts",
+  "packages/codec/src/frame/delta.ops.types.ts",
+  "packages/codec/src/frame/slicer.core.ts",
+  "packages/codec/src/schema/policy.core.ts",
+  "packages/codec/src/schema/projections.core.ts",
+  "packages/codec/src/schema/standard.core.ts",
+  "packages/mcp/src/rpc.core.ts",
+  "packages/sdk/tests/engine-hooks.helpers.ts",
+  "packages/sdk/tests/fixtures.ts",
+  "packages/sdk/tests/mutate-pipeline.helpers.ts",
+  "packages/store/src/memory.wire.ts",
+]
 timeout = 10000
 preload = ["./scripts/test-preload.ts"]

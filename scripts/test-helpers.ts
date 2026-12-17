@@ -78,7 +78,7 @@ export function loadCoreVectors(): JsonObject {
   return parsed;
 }
 
-export const makeMemoryIntents: () => IntentStore = createMemoryIntentStore;
+const makeMemoryIntents: () => IntentStore = createMemoryIntentStore;
 
 export function makeThrowingStore(): StoreBundle {
   const fail = (msg: string) => async (): Promise<never> => {

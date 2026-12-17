@@ -1,10 +1,18 @@
 import { join } from "node:path";
-import { PROTOCOL_VERSION, type TransportApp, type TransportCommandSpec, type TransportInvocationResult } from "@dyffr/contracts";
+import {
+  type JsonObject,
+  type JsonValue,
+  PROTOCOL_VERSION,
+  type TransportApp,
+  type TransportCommandSpec,
+  type TransportInvocationResult,
+  isJsonObject,
+} from "@dyffr/contracts";
 import type { McpToolCallResult } from "../src/index";
 import type { McpTransportDeps } from "../src/mcp.types";
 
 export interface RpcWire {
-  readonly id?: unknown;
+  readonly id?: JsonValue;
   readonly error?: { readonly code?: number; readonly message?: string };
   readonly result?: McpToolCallResult;
 }
@@ -18,10 +26,14 @@ export async function postJsonRpc(
   return { status: res.status, headers: res.headers, raw: await res.text() };
 }
 
-export async function callMcpTool(
+function isMcpToolCallResult(value: JsonObject): value is McpToolCallResult & JsonObject {
+  return value["isError"] !== undefined && value["content"] !== undefined;
+}
+
+export async function callMcpTool<T extends object>(
   url: string,
   name: string,
-  args: Record<string, unknown>,
+  args: T,
   headers: Record<string, string> = {},
 ): Promise<McpToolCallResult> {
   const { raw } = await postJsonRpc(
@@ -29,10 +41,15 @@ export async function callMcpTool(
     JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } }),
     headers,
   );
-  return (JSON.parse(raw) as { readonly result: McpToolCallResult }).result;
+  const parsed: JsonValue = JSON.parse(raw);
+  if (!isJsonObject(parsed)) throw new TypeError("mcp tools/call response is not a JSON object");
+  const result = parsed["result"];
+  if (result === undefined || !isJsonObject(result)) throw new TypeError("mcp tools/call response is missing a result envelope");
+  if (!isMcpToolCallResult(result)) throw new TypeError("mcp tools/call result envelope malformed");
+  return result;
 }
 
-export interface ShopStdioHandle {
+interface ShopStdioHandle {
   readonly writeRaw: (raw: string) => void;
   readonly send: (msg: object) => void;
   readonly readUntil: (done: (collected: readonly string[]) => boolean, timeoutMs?: number) => Promise<string[]>;

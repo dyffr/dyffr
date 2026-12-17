@@ -534,7 +534,7 @@
           "type": "unit",
           "target": "@dyffr/sdk tests/e2e-shop-walkthrough.test.ts",
           "preconditions": ["Workspace installed and test runner available"],
-          "steps": ["Run: bun test packages/sdk/tests/e2e-shop-walkthrough.test.ts -t \"VSIG-014\""],
+          "steps": ["Run: bun test packages/sdk/tests/e2e-shop-walkthrough.cas.test.ts -t \"VSIG-014\""],
           "expected": [
             "Regression assertion for tag [VSIG-014] passes (budget pagination exposes a stable cutKey and resumes without overlap)"
           ]
@@ -558,7 +558,7 @@
           "type": "unit",
           "target": "@dyffr/sdk tests/mutate-pipeline.test.ts",
           "preconditions": ["Workspace installed and test runner available"],
-          "steps": ["Run: bun test packages/sdk/tests/mutate-pipeline.test.ts -t \"VSIG-016\""],
+          "steps": ["Run: bun test packages/sdk/tests/mutate-pipeline.window.test.ts -t \"VSIG-016\""],
           "expected": [
             "Regression assertion for tag [VSIG-016] passes (priority window guard obeys (priority, key) order even when lexical key order inverts it)"
           ]
@@ -570,7 +570,7 @@
           "type": "unit",
           "target": "@dyffr/sdk tests/mutate-pipeline.test.ts",
           "preconditions": ["Workspace installed and test runner available"],
-          "steps": ["Run: bun test packages/sdk/tests/mutate-pipeline.test.ts -t \"VSIG-017\""],
+          "steps": ["Run: bun test packages/sdk/tests/mutate-pipeline.window.test.ts -t \"VSIG-017\""],
           "expected": [
             "Regression assertion for tag [VSIG-017] passes (CAS_CONFLICT divergence frame honors ViewSig window cut without leaking out-of-cut entities)"
           ]
@@ -1411,7 +1411,7 @@
           "type": "unit",
           "target": "@dyffr/sdk tests/e2e-shop-walkthrough.test.ts",
           "preconditions": ["Workspace installed and test runner available"],
-          "steps": ["Run: bun test packages/sdk/tests/e2e-shop-walkthrough.test.ts -t \"WAL-006\""],
+          "steps": ["Run: bun test packages/sdk/tests/e2e-shop-walkthrough.cas.test.ts -t \"WAL-006\""],
           "expected": [
             "Regression assertion for tag [WAL-006] passes (dropped response after commit yields AMBIGUOUS_COMMIT with no token and reconciles on retry)"
           ]
@@ -1620,7 +1620,7 @@
           "type": "unit",
           "target": "@dyffr/sdk tests/mutate-pipeline.test.ts",
           "preconditions": ["Workspace installed and test runner available"],
-          "steps": ["Run: bun test packages/sdk/tests/mutate-pipeline.test.ts -t \"SDK-005\""],
+          "steps": ["Run: bun test packages/sdk/tests/mutate-pipeline.window.test.ts -t \"SDK-005\""],
           "expected": [
             "Regression assertion for tag [SDK-005] passes (plan mode emits intended transition lines without requiring an undocumented plan hook)"
           ]
@@ -1656,7 +1656,7 @@
           "type": "unit",
           "target": "@dyffr/sdk tests/engine-hooks.test.ts",
           "preconditions": ["Workspace installed and test runner available"],
-          "steps": ["Run: bun test packages/sdk/tests/engine-hooks.test.ts -t \"SDK-008\""],
+          "steps": ["Run: bun test packages/sdk/tests/engine-hooks-override.test.ts -t \"SDK-008\""],
           "expected": [
             "Regression assertion for tag [SDK-008] passes (volatile field in sync.fields bypasses unchanged shortcut and emits live values on CAS-unchanged widening)"
           ]
@@ -1668,7 +1668,7 @@
           "type": "unit",
           "target": "@dyffr/sdk tests/engine-hooks.test.ts",
           "preconditions": ["Workspace installed and test runner available"],
-          "steps": ["Run: bun test packages/sdk/tests/engine-hooks.test.ts -t \"SDK-009\""],
+          "steps": ["Run: bun test packages/sdk/tests/engine-hooks-override.test.ts -t \"SDK-009\""],
           "expected": [
             "Regression assertion for tag [SDK-009] passes (windowed --since omits ifNoneMatchCas and detects upstream state change even when CAS matches)"
           ]
@@ -1680,7 +1680,7 @@
           "type": "unit",
           "target": "@dyffr/sdk tests/engine-hooks.test.ts",
           "preconditions": ["Workspace installed and test runner available"],
-          "steps": ["Run: bun test packages/sdk/tests/engine-hooks.test.ts -t \"SDK-010\""],
+          "steps": ["Run: bun test packages/sdk/tests/engine-hooks-override.test.ts -t \"SDK-010\""],
           "expected": [
             "Regression assertion for tag [SDK-010] passes (open-schema d<Fields4> windowed slice emits =:<NewCAS> without false displacement after priority shift)"
           ]
@@ -2013,7 +2013,7 @@
           "type": "e2e",
           "target": "@dyffr/sdk tests/e2e-shop-walkthrough.test.ts",
           "preconditions": ["Workspace installed and test runner available"],
-          "steps": ["Run: bun test packages/sdk/tests/e2e-shop-walkthrough.test.ts -t \"E2E-SHOP-002\""],
+          "steps": ["Run: bun test packages/sdk/tests/e2e-shop-walkthrough.cas.test.ts -t \"E2E-SHOP-002\""],
           "expected": [
             "Regression assertion for tag [E2E-SHOP-002] passes (CAS_CONFLICT divergence frame honors ViewSig window cut without leaking out-of-cut entities)"
           ]
@@ -2025,7 +2025,7 @@
           "type": "e2e",
           "target": "@dyffr/sdk tests/e2e-shop-walkthrough.test.ts",
           "preconditions": ["Workspace installed and test runner available"],
-          "steps": ["Run: bun test packages/sdk/tests/e2e-shop-walkthrough.test.ts -t \"E2E-SHOP-003\""],
+          "steps": ["Run: bun test packages/sdk/tests/e2e-shop-walkthrough.cas.test.ts -t \"E2E-SHOP-003\""],
           "expected": [
             "Regression assertion for tag [E2E-SHOP-003] passes (trailer-less CAS_CONFLICT with >=2 upstream changes emits exact ~ divergence instead of snapshot)"
           ]
@@ -2037,7 +2037,7 @@
           "type": "e2e",
           "target": "@dyffr/sdk tests/e2e-shop-walkthrough.test.ts",
           "preconditions": ["Workspace installed and test runner available"],
-          "steps": ["Run: bun test packages/sdk/tests/e2e-shop-walkthrough.test.ts -t \"E2E-SHOP-004\""],
+          "steps": ["Run: bun test packages/sdk/tests/e2e-shop-walkthrough.wire.test.ts -t \"E2E-SHOP-004\""],
           "expected": [
             "Regression assertion for tag [E2E-SHOP-004] passes (shop rejects empty addSku and non-positive qty and masks secrets in --format json)"
           ]
@@ -2049,7 +2049,7 @@
           "type": "e2e",
           "target": "@dyffr/sdk tests/e2e-shop-walkthrough.test.ts",
           "preconditions": ["Workspace installed and test runner available"],
-          "steps": ["Run: bun test packages/sdk/tests/e2e-shop-walkthrough.test.ts -t \"E2E-SHOP-005\""],
+          "steps": ["Run: bun test packages/sdk/tests/e2e-shop-walkthrough.wire.test.ts -t \"E2E-SHOP-005\""],
           "expected": [
             "Regression assertion for tag [E2E-SHOP-005] passes (pure field widening on shop emits ~ +/tier delta ops instead of full snapshot)"
           ]
@@ -2061,7 +2061,7 @@
           "type": "e2e",
           "target": "@dyffr/sdk tests/e2e-shop-walkthrough.test.ts",
           "preconditions": ["Workspace installed and test runner available"],
-          "steps": ["Run: bun test packages/sdk/tests/e2e-shop-walkthrough.test.ts -t \"E2E-SHOP-006\""],
+          "steps": ["Run: bun test packages/sdk/tests/e2e-shop-walkthrough.wire.test.ts -t \"E2E-SHOP-006\""],
           "expected": [
             "Regression assertion for tag [E2E-SHOP-006] passes (windowed --since poll detects direct upstream orders.json edits without CAS bump)"
           ]
@@ -2073,7 +2073,7 @@
           "type": "e2e",
           "target": "@dyffr/sdk tests/e2e-shop-walkthrough.test.ts",
           "preconditions": ["Workspace installed and test runner available"],
-          "steps": ["Run: bun test packages/sdk/tests/e2e-shop-walkthrough.test.ts -t \"E2E-SHOP-007\""],
+          "steps": ["Run: bun test packages/sdk/tests/e2e-shop-walkthrough.wire.test.ts -t \"E2E-SHOP-007\""],
           "expected": [
             "Regression assertion for tag [E2E-SHOP-007] passes (deleting in-window vip reveals entrant inside prior cutKey and rejects unrevealed blind-spot writes)"
           ]
@@ -2085,7 +2085,7 @@
           "type": "e2e",
           "target": "@dyffr/sdk tests/e2e-shop-walkthrough.test.ts",
           "preconditions": ["Workspace installed and test runner available"],
-          "steps": ["Run: bun test packages/sdk/tests/e2e-shop-walkthrough.test.ts -t \"E2E-SHOP-008\""],
+          "steps": ["Run: bun test packages/sdk/tests/e2e-shop-walkthrough.wire.test.ts -t \"E2E-SHOP-008\""],
           "expected": [
             "Regression assertion for tag [E2E-SHOP-008] passes (shop GATE_TIMEOUT frame respects field mask and emits anchored StateDigest for next delta)"
           ]
@@ -2097,7 +2097,7 @@
           "type": "e2e",
           "target": "@dyffr/sdk tests/e2e-shop-walkthrough.test.ts",
           "preconditions": ["Workspace installed and test runner available"],
-          "steps": ["Run: bun test packages/sdk/tests/e2e-shop-walkthrough.test.ts -t \"E2E-SHOP-009\""],
+          "steps": ["Run: bun test packages/sdk/tests/e2e-shop-walkthrough.wire.test.ts -t \"E2E-SHOP-009\""],
           "expected": [
             "Regression assertion for tag [E2E-SHOP-009] passes (shop compact pagination cut_key with '/' replays into --after without page overlap)"
           ]

@@ -4,74 +4,15 @@ import {
   type FrameBoundary,
   type FrameJsonEnvelope,
   type ViewSig,
-  WIRE_PREFIX_CHARS,
-  jsonValuesEqual,
   matchesDigestPrefix,
-  normalizeDotPath,
 } from "@dyffr/contracts";
-import { decodeFieldsTag, formatToken, percentEncodeTokenPart } from "@dyffr/viewsig";
+import { decodeFieldsTag, percentEncodeTokenPart } from "@dyffr/viewsig";
+import { fitBudgetWindow } from "./delta.budget.types";
+import { buildWindowDeltaOps, normalizeViewFieldsOf } from "./delta.ops.types";
+import { buildTokenStringCore } from "./delta.token.types";
 import type { DeltaDeps } from "./delta.types";
-import type { FrameInput, FrameResult } from "./framer.types";
+import type { FrameInput, FramePrevInput, FrameResult } from "./framer.types";
 import type { OrderedItem } from "./slicer.types";
-
-interface BudgetWindowResult {
-  readonly shown: readonly OrderedItem<EntityRecord>[];
-  readonly cutKey: string | undefined;
-  readonly minimumBig: boolean;
-  readonly truncated: boolean;
-}
-
-function buildTokenStringCore(scope: string | null, state: string, cas: string, viewSig: ViewSig | null): string {
-  return formatToken({
-    scope: scope !== null ? scope.slice(0, WIRE_PREFIX_CHARS) : null,
-    state: state.slice(0, WIRE_PREFIX_CHARS),
-    cas,
-    viewSig,
-  });
-}
-
-function fitBudgetWindow<TEntity extends EntityRecord>(
-  deps: DeltaDeps<TEntity>,
-  afterSliced: readonly OrderedItem<EntityRecord>[],
-  upstreamTruncated: boolean,
-  budget: number | undefined,
-  buildTextFor: (shown: readonly OrderedItem<EntityRecord>[], cutKey: string | undefined, minimumBig: boolean) => string,
-): BudgetWindowResult {
-  if (budget === undefined || afterSliced.length === 0) {
-    const hasMore = upstreamTruncated;
-    return {
-      shown: afterSliced,
-      cutKey: hasMore ? afterSliced[afterSliced.length - 1]?.key : undefined,
-      minimumBig: false,
-      truncated: hasMore,
-    };
-  }
-  let accepted = 0;
-  for (let i = 0; i < afterSliced.length; i++) {
-    const candidate = afterSliced.slice(0, i + 1);
-    const lastKey = candidate[candidate.length - 1]?.key;
-    const hasMore = candidate.length < afterSliced.length || upstreamTruncated;
-    if (estimateFrameTokens(deps, buildTextFor(candidate, hasMore ? lastKey : undefined, false)) <= budget) {
-      accepted = i + 1;
-      continue;
-    }
-    if (i === 0) return { shown: candidate, cutKey: lastKey, minimumBig: true, truncated: true };
-    break;
-  }
-  const shown = afterSliced.slice(0, accepted);
-  const hasMore = shown.length < afterSliced.length || upstreamTruncated;
-  return { shown, cutKey: hasMore ? shown[shown.length - 1]?.key : undefined, minimumBig: false, truncated: hasMore };
-}
-
-function estimateFrameTokens<TEntity extends EntityRecord>(deps: DeltaDeps<TEntity>, text: string): number {
-  let total = 0;
-  for (const line of text.split("\n")) {
-    let tokens = deps.estimateTokens(line);
-    if (line.startsWith("+ ") || line.startsWith("!big ")) tokens += 3;
-    total += tokens;
-  }
-  return total;
-}
 
 export function emitSnapshotResultCore<TEntity extends EntityRecord>(
   deps: DeltaDeps<TEntity>,
@@ -132,72 +73,6 @@ export function emitSnapshotResultCore<TEntity extends EntityRecord>(
   };
 }
 
-function isDeleteHiddenByView<TEntity extends EntityRecord>(
-  deps: DeltaDeps<TEntity>,
-  pointer: string,
-  viewFields: readonly string[] | undefined,
-): boolean {
-  const dotPath = deps.decodePointerToDotPath(pointer);
-  if (viewFields !== undefined) {
-    const normFields = viewFields.map((f) => normalizeDotPath(f));
-    return !normFields.some((f) => f === dotPath || dotPath.startsWith(`${f}.`) || f.startsWith(`${dotPath}.`));
-  }
-  return deps.classifyPath(deps.policy, dotPath) === "volatile";
-}
-
-function buildWindowDeltaOps<TEntity extends EntityRecord>(
-  deps: DeltaDeps<TEntity>,
-  prevOrdered: readonly OrderedItem<EntityRecord>[],
-  currOrdered: readonly OrderedItem<EntityRecord>[],
-  prevShown: readonly OrderedItem<EntityRecord>[],
-  currShown: readonly OrderedItem<EntityRecord>[],
-  viewFields: readonly string[] | undefined,
-  windowed: boolean,
-): { readonly ops: readonly DiffOp[]; readonly touchedCount: number } {
-  const prevAllKeys = new Set(prevOrdered.map((p) => p.key));
-  const currAllKeys = new Set(currOrdered.map((c) => c.key));
-  const prevShownMap = new Map(prevShown.map((item) => [item.key, item]));
-  const currShownMap = new Map(currShown.map((item) => [item.key, item]));
-  const currOrderedMap = new Map(currOrdered.map((item) => [item.key, item]));
-  const ops: DiffOp[] = [];
-  let touched = 0;
-  let hidden = 0;
-  for (const item of currShown) {
-    const prevItem = prevShownMap.get(item.key);
-    if (prevItem !== undefined) {
-      const rawOps = deps.computeEntityDiffs([prevItem.selected], [item.selected], deps.policy.keyField, deps.policy.keyedMaps);
-      const entityOps = rawOps.filter((op) => op.kind !== "delete" || !isDeleteHiddenByView(deps, op.pointer, viewFields));
-      if (entityOps.length > 0) touched++;
-      ops.push(...entityOps);
-    } else if (prevAllKeys.has(item.key)) {
-      ops.push({ kind: "reveal", key: item.key, attrs: item.selected });
-    } else if (windowed) {
-      touched++;
-      ops.push({ kind: "reveal", key: item.key, attrs: item.selected });
-    } else {
-      touched++;
-      ops.push({ kind: "add", key: item.key, attrs: item.selected });
-    }
-  }
-  for (const prevItem of prevShown) {
-    if (currShownMap.has(prevItem.key)) continue;
-    const currItem = currOrderedMap.get(prevItem.key);
-    if (currItem === undefined) {
-      touched++;
-      ops.push({ kind: "remove", key: prevItem.key });
-    } else if (jsonValuesEqual(prevItem.sync, currItem.sync)) {
-      hidden++;
-    }
-  }
-  if (hidden > 0) ops.push({ kind: "hide", count: hidden });
-  const collapsed = deps.collapseTombstones(ops, [...currAllKeys]);
-  const rawRemovals = ops.filter((op) => op.kind === "remove").length;
-  const remainingRemovals = collapsed.filter((op) => op.kind === "remove").length;
-  const collapseOps = collapsed.filter((op) => op.kind === "collapse").length;
-  const effectiveTouched = touched - (rawRemovals - remainingRemovals) + collapseOps;
-  return { ops: collapsed, touchedCount: effectiveTouched };
-}
-
 export function buildUnchangedFrameCore<TEntity extends EntityRecord>(
   deps: DeltaDeps<TEntity>,
   state: string,
@@ -222,6 +97,99 @@ export function buildUnchangedFrameCore<TEntity extends EntityRecord>(
   };
 }
 
+function bindCurrShown<TEntity extends EntityRecord>(
+  deps: DeltaDeps<TEntity>,
+  input: FrameInput<TEntity>,
+  currOrdered: readonly OrderedItem<EntityRecord>[],
+  shownCount: number,
+): readonly OrderedItem<EntityRecord>[] {
+  const currAfter = deps.sliceAfterKey(currOrdered, input.view.after);
+  const currBounded =
+    input.view.cutKey !== undefined && input.view.budget === undefined ? deps.sliceToCutKey(currAfter, input.view.cutKey) : currAfter;
+  return currBounded.slice(0, shownCount);
+}
+
+function isUnchangedFrame<TEntity extends EntityRecord>(
+  deps: DeltaDeps<TEntity>,
+  prev: FramePrevInput,
+  state: string,
+  fieldsTag: string | undefined,
+  after: string | undefined,
+  boundaryAfter: string | undefined,
+  prevShown: readonly OrderedItem<EntityRecord>[],
+  currShown: readonly OrderedItem<EntityRecord>[],
+): boolean {
+  return (
+    matchesDigestPrefix(prev.state, state) &&
+    prev.viewSig?.fieldsTag === fieldsTag &&
+    prev.viewSig?.afterKey === after &&
+    prev.viewSig?.cutKey === boundaryAfter &&
+    deps.slicesEqual(
+      prevShown.map((p) => p.selected),
+      currShown.map((c) => c.selected),
+    )
+  );
+}
+
+function isSnapshotFallback(
+  hasAttestation: boolean | undefined,
+  prevOrderedCount: number,
+  touchedCount: number,
+  maxDeltaFraction: number | undefined,
+  fieldsTag: string | undefined,
+  hopChained: boolean,
+): boolean {
+  return (
+    !hasAttestation &&
+    prevOrderedCount > 0 &&
+    touchedCount > 0 &&
+    touchedCount < prevOrderedCount &&
+    touchedCount / prevOrderedCount >= (maxDeltaFraction ?? 0.3) &&
+    (fieldsTag === undefined || hopChained)
+  );
+}
+
+function stripHeaderLine(text: string): string {
+  const nl = text.indexOf("\n");
+  return nl === -1 ? "" : text.slice(nl + 1);
+}
+
+function estimateDeltaBodyTokens<TEntity extends EntityRecord>(deps: DeltaDeps<TEntity>, body: string): number {
+  return body
+    .split("\n")
+    .filter((line) => !line.startsWith("... "))
+    .reduce((sum, line) => sum + deps.estimateTokens(line), 0);
+}
+
+function fullSnapshotBodyTokens<TEntity extends EntityRecord>(
+  deps: DeltaDeps<TEntity>,
+  currOrdered: readonly OrderedItem<EntityRecord>[],
+): number {
+  const body = deps
+    .formatSnapshotLines(
+      "@",
+      currOrdered.map((item) => item.sync),
+      deps.policy.keyField,
+      false,
+    )
+    .slice(1)
+    .join("\n");
+  return deps.estimateTokens(body);
+}
+
+function renderDeltaText<TEntity extends EntityRecord>(
+  deps: DeltaDeps<TEntity>,
+  input: FrameInput<TEntity>,
+  ops: readonly DiffOp[],
+  boundary: FrameBoundary | undefined,
+  deltaSig: ViewSig,
+): { readonly token: string; readonly text: string } {
+  const token = buildTokenStringCore(null, input.curr.state, input.curr.cas, deltaSig);
+  const lines = [`@${token}`, ...ops.map((op) => deps.formatDiffOpLine(op, deps.policy.keyField))];
+  if (boundary !== undefined) lines.push(deps.formatBoundaryLine(boundary, input.curr.upstreamTruncated ?? false));
+  return { token, text: lines.join("\n") };
+}
+
 export function emitDeltaFrameCore<TEntity extends EntityRecord>(
   deps: DeltaDeps<TEntity>,
   input: FrameInput<TEntity>,
@@ -233,74 +201,38 @@ export function emitDeltaFrameCore<TEntity extends EntityRecord>(
   const prev = input.prev;
   const snapResult = emitSnapshotResultCore(deps, input, currOrdered, fieldsTag, fieldsEntry);
   if (prev === null) return snapResult;
-  const prevShown = deps.sliceToCutKey(deps.sliceAfterKey(prevOrdered, prev.viewSig?.afterKey), prev.viewSig?.cutKey);
-  const currAfter = deps.sliceAfterKey(currOrdered, input.view.after);
-  const currBounded =
-    input.view.cutKey !== undefined && input.view.budget === undefined ? deps.sliceToCutKey(currAfter, input.view.cutKey) : currAfter;
-  const currShown = currBounded.slice(0, snapResult.sliceEntities.length);
+  const prevSig = prev.viewSig;
+  const prevShown = deps.sliceToCutKey(deps.sliceAfterKey(prevOrdered, prevSig?.afterKey), prevSig?.cutKey);
+  const currShown = bindCurrShown(deps, input, currOrdered, snapResult.sliceEntities.length);
   if (
-    matchesDigestPrefix(prev.state, input.curr.state) &&
-    prev.viewSig?.fieldsTag === fieldsTag &&
-    prev.viewSig?.afterKey === input.view.after &&
-    prev.viewSig?.cutKey === snapResult.envelope.boundary?.after &&
-    deps.slicesEqual(
-      prevShown.map((p) => p.selected),
-      currShown.map((c) => c.selected),
-    )
+    isUnchangedFrame(deps, prev, input.curr.state, fieldsTag, input.view.after, snapResult.envelope.boundary?.after, prevShown, currShown)
   ) {
-    return buildUnchangedFrameCore(deps, input.curr.state, prev.cas, input.curr.cas, prev.viewSig, currShown, fieldsEntry);
+    return buildUnchangedFrameCore(deps, input.curr.state, prev.cas, input.curr.cas, prevSig, currShown, fieldsEntry);
   }
-  const windowed = prev.viewSig?.cutKey !== undefined || prev.viewSig?.afterKey !== undefined || snapResult.envelope.boundary !== undefined;
+  const windowed = prevSig?.cutKey !== undefined || prevSig?.afterKey !== undefined || snapResult.envelope.boundary !== undefined;
   const { ops, touchedCount } = buildWindowDeltaOps(deps, prevOrdered, currOrdered, prevShown, currShown, input.view.fields, windowed);
-  const hopChained = (prev.viewSig?.hop ?? 0) >= 1;
-  if (
-    !input.hasAttestation &&
-    prevOrdered.length > 0 &&
-    touchedCount > 0 &&
-    touchedCount < prevOrdered.length &&
-    touchedCount / prevOrdered.length >= (deps.options.maxDeltaFraction ?? 0.3) &&
-    (fieldsTag === undefined || hopChained)
-  ) {
+  const hopChained = (prevSig?.hop ?? 0) >= 1;
+  if (isSnapshotFallback(input.hasAttestation, prevOrdered.length, touchedCount, deps.options.maxDeltaFraction, fieldsTag, hopChained)) {
     return snapResult;
   }
   const deltaSig: ViewSig = {
     fieldsTag,
     afterKey: input.view.after,
     cutKey: snapResult.envelope.boundary?.after,
-    hop: (prev.viewSig?.hop ?? 0) + 1,
+    hop: (prevSig?.hop ?? 0) + 1,
   };
-  const token = buildTokenStringCore(null, input.curr.state, input.curr.cas, deltaSig);
-  const lines = [`@${token}`, ...ops.map((op) => deps.formatDiffOpLine(op, deps.policy.keyField))];
-  if (snapResult.envelope.boundary !== undefined) {
-    lines.push(deps.formatBoundaryLine(snapResult.envelope.boundary, input.curr.upstreamTruncated ?? false));
-  }
-  const deltaText = lines.join("\n");
-  const bodyOf = (text: string): string => {
-    const nl = text.indexOf("\n");
-    return nl === -1 ? "" : text.slice(nl + 1);
-  };
-  const estimateBodyTokens = (dep: DeltaDeps<TEntity>, body: string): number =>
-    body
-      .split("\n")
-      .filter((line) => !line.startsWith("... "))
-      .reduce((sum, line) => sum + dep.estimateTokens(line), 0);
-  const fullSnapshotBody = deps
-    .formatSnapshotLines(
-      "@",
-      currOrdered.map((item) => item.sync),
-      deps.policy.keyField,
-      false,
-    )
-    .slice(1)
-    .join("\n");
-  const snapshotTokens = Math.max(estimateBodyTokens(deps, bodyOf(snapResult.text)), deps.estimateTokens(fullSnapshotBody));
-  const isReslice = prev.viewSig?.fieldsTag !== fieldsTag;
-  if (!isReslice && estimateBodyTokens(deps, bodyOf(deltaText)) >= 0.8 * snapshotTokens) return snapResult;
-  const envelope: FrameJsonEnvelope = { token, kind: "delta", ops, boundary: snapResult.envelope.boundary };
+  const rendered = renderDeltaText(deps, input, ops, snapResult.envelope.boundary, deltaSig);
+  const snapshotTokens = Math.max(
+    estimateDeltaBodyTokens(deps, stripHeaderLine(snapResult.text)),
+    fullSnapshotBodyTokens(deps, currOrdered),
+  );
+  const isReslice = prevSig?.fieldsTag !== fieldsTag;
+  if (!isReslice && estimateDeltaBodyTokens(deps, stripHeaderLine(rendered.text)) >= 0.8 * snapshotTokens) return snapResult;
+  const envelope: FrameJsonEnvelope = { token: rendered.token, kind: "delta", ops, boundary: snapResult.envelope.boundary };
   return {
     kind: "delta",
-    token,
-    text: deltaText,
+    token: rendered.token,
+    text: rendered.text,
     json: deps.buildFrameJson(envelope),
     envelope,
     sliceEntities: snapResult.sliceEntities,
@@ -322,8 +254,4 @@ export function resolvePrevFieldsTagCore<TEntity extends EntityRecord>(
     prev.viewSig.fieldsTag,
     input.view.fieldsRegistry ?? prev.fieldsRegistry ?? deps.options.fieldsRegistry,
   );
-}
-
-function normalizeViewFieldsOf(fields: readonly string[] | undefined): readonly string[] | undefined {
-  return fields !== undefined && fields.length > 0 ? fields : undefined;
 }

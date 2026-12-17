@@ -1,23 +1,66 @@
+import { createHmac } from "node:crypto";
 import { type CodecInstance, type ViewOptions, computeScope, createCodec } from "@dyffr/codec";
 import {
   type AuthzIdentity,
+  type AxisFlags,
   type BaselineEntry,
   type CompiledEntityPolicy,
+  type CryptoProvider,
   type EntityRecord,
   type JsonObject,
+  type JsonSchemaSpec,
   PROTOCOL_VERSION,
   type ParsedToken,
+  type StandardSchemaResult,
   type StoreBundle,
+  type TransportInvocationInput,
   type TransportInvocationResult,
+  encodeBase64Url,
+  encodeUtf8,
 } from "@dyffr/contracts";
-import type { CryptoProvider } from "@dyffr/contracts";
 import { parseToken } from "@dyffr/viewsig";
-import type { createShopApp } from "../../../examples/shop/src/shop.wire";
-import { makeMockCrypto } from "../../../scripts/test-helpers";
 import type { DriverFetchResult, PipelineContext, RegisteredQueryAccessor } from "../src/sdk.types";
 
 export const TEST_IDENTITY: AuthzIdentity = { principal: "p-test", scope: "test-scope" };
 export const TEST_CRYPTO: CryptoProvider = makeMockCrypto("sdk-test");
+
+export interface IdArgs extends EntityRecord {
+  readonly id: string;
+}
+
+export const EmptyFilterSchema: JsonSchemaSpec<EntityRecord> = {
+  type: "object",
+  properties: {},
+  decode: (v: JsonObject): StandardSchemaResult<EntityRecord> => ({ value: v }),
+};
+
+function nonEmptyStringField(v: JsonObject, key: string): string | undefined {
+  const raw = v[key];
+  return typeof raw === "string" && raw.length > 0 ? raw : undefined;
+}
+
+export const IdArgsSchema: JsonSchemaSpec<IdArgs> = {
+  type: "object",
+  properties: { id: { type: "string" } },
+  required: ["id"],
+  decode: (v: JsonObject): StandardSchemaResult<IdArgs> => {
+    const id = nonEmptyStringField(v, "id");
+    return id !== undefined ? { value: { id } } : { issues: [{ message: "id is required", path: ["id"] }] };
+  },
+};
+
+function mockDigest16(key: Uint8Array, prefix: string, message: string): string {
+  const mac = new Uint8Array(createHmac("sha256", key).update(encodeUtf8(message)).digest());
+  return `${prefix}:${encodeBase64Url(mac.subarray(0, 16))}`;
+}
+
+function makeMockCrypto(keySeed: string): CryptoProvider {
+  const key = encodeUtf8(keySeed.padEnd(32, "0").slice(0, 32));
+  return {
+    hmac: (val: string, fieldPath = ""): string => mockDigest16(key, "hmac", `dyffr:v1:${fieldPath}\0${val}`),
+    versionId: (val: string): string => mockDigest16(key, "ver", `dyffr:ver:v1\0${val}`),
+  };
+}
 
 export interface QueryAccessorStub {
   readonly acc: RegisteredQueryAccessor;
@@ -109,13 +152,21 @@ export const commitEmpty = async (): Promise<{
   entities: [],
 });
 
-export function shopClient(app: ReturnType<typeof createShopApp>) {
+interface ShopAppLike {
+  invoke(input: TransportInvocationInput): Promise<TransportInvocationResult>;
+}
+
+export interface ShopClient {
+  readonly readOrders: (sync: AxisFlags, traceId: string) => Promise<TransportInvocationResult>;
+  readonly fullToken: (traceId: string) => Promise<string>;
+  readonly updateOrder: (args: JsonObject, sync: AxisFlags, traceId: string) => Promise<TransportInvocationResult>;
+}
+
+export function shopClient(app: ShopAppLike): ShopClient {
   return {
-    readOrders: (sync: Record<string, unknown>, traceId: string): Promise<TransportInvocationResult> =>
-      app.invoke({ command: "orders", args: {}, sync, traceId }),
-    fullToken: async (traceId: string): Promise<string> =>
+    readOrders: (sync, traceId) => app.invoke({ command: "orders", args: {}, sync, traceId }),
+    fullToken: async (traceId) =>
       (await app.invoke({ command: "orders", args: {}, sync: { format: "compact" }, traceId })).frame?.token ?? "",
-    updateOrder: (args: JsonObject, sync: Record<string, unknown>, traceId: string): Promise<TransportInvocationResult> =>
-      app.invoke({ command: "updateOrder", args, sync, traceId }),
+    updateOrder: (args, sync, traceId) => app.invoke({ command: "updateOrder", args, sync, traceId }),
   };
 }

@@ -15,7 +15,7 @@ function distEntryUrl(pkg: string): string {
 }
 
 describe("packaged dist bundle smoke & linkage", () => {
-  test("[DIST-003] [DIST-004] [DIST-005] [DIST-006] compiled dist bundles link codec, viewsig, and sdk end-to-end", async () => {
+  test("[DIST-003] [DIST-004] [DIST-005] [DIST-006] [DIST-007] [DIST-008] compiled dist bundles link codec, viewsig, and sdk end-to-end", async () => {
     const codecDist = (await import(distEntryUrl("codec"))) as typeof import("@dyffr/codec");
     const viewsigDist = (await import(distEntryUrl("viewsig"))) as typeof import("@dyffr/viewsig");
     const sdkDist = (await import(distEntryUrl("sdk"))) as typeof import("../src/index");

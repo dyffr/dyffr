@@ -29,6 +29,22 @@ interface MutateBaseline {
   readonly prevEntry: BaselineEntry | null;
 }
 
+function checkIssuedViews(
+  storeOwnsViews: boolean,
+  ifTok: ParsedToken,
+  baseline: MutateBaseline,
+  input: TransportInvocationInput,
+): TransportInvocationResult | null {
+  if (!storeOwnsViews || baseline.prevEntry === null) return null;
+  const issued = baseline.meta?.issued_views ?? {};
+  const stateHit = findUniquePrefixHit(Object.keys(issued), baseline.prevEntry.stateDigest);
+  if (stateHit === "miss" || stateHit === "ambiguous") return null;
+  const allowed = issued[stateHit] ?? [];
+  const presented = ifTok.viewSig === null ? "" : formatViewSig(ifTok.viewSig);
+  if (allowed.includes(presented)) return null;
+  return conflictResult("INVALID_VIEWSIG", input.traceId, "Unissued or stripped ViewSig trailer");
+}
+
 async function assertTokenVisibility<TEntity extends EntityRecord, TArgs extends EntityRecord>(
   ctx: PipelineContext<TEntity>,
   def: MutateHandlerDef<TEntity, TArgs>,
@@ -139,15 +155,8 @@ export async function runMutatePreconditionGuards<TEntity extends EntityRecord, 
     resolveScopeMeta,
   );
   if (tokErr !== null) return tokErr;
-  if (storeOwnsViews && baseline.prevEntry !== null) {
-    const issued = baseline.meta?.issued_views ?? {};
-    const stateHit = findUniquePrefixHit(Object.keys(issued), baseline.prevEntry.stateDigest);
-    if (stateHit !== "miss" && stateHit !== "ambiguous") {
-      const allowed = issued[stateHit] ?? [];
-      const presented = ifTok.viewSig === null ? "" : formatViewSig(ifTok.viewSig);
-      if (!allowed.includes(presented)) return conflictResult("INVALID_VIEWSIG", input.traceId, "Unissued or stripped ViewSig trailer");
-    }
-  }
+  const issuedErr = checkIssuedViews(storeOwnsViews, ifTok, baseline, input);
+  if (issuedErr !== null) return issuedErr;
   return checkRacyCasPrecondition(
     ctx,
     queryAcc,

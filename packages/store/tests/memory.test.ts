@@ -26,7 +26,8 @@ describe("@dyffr/store memory backend", () => {
     const fielded = provider.hmac("value", "field.path");
     expect(provider.hmac("value", "field.path")).toBe(fielded);
     expect(provider.hmac("value", "other.path")).not.toBe(fielded);
-    expect(versionId("value")).toBe(versionId("value"));
+    const expectedVersionId = provider.hmac("value", "");
+    expect(versionId("value")).toBe(expectedVersionId);
     expect(versionId("value-two")).not.toBe(versionId("value"));
   });
 

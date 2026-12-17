@@ -75,6 +75,22 @@ function isValidRpcId(val: JsonValue | undefined): val is JsonValue {
   return val === null || typeof val === "string" || (typeof val === "number" && Number.isFinite(val));
 }
 
+interface RpcIdFields {
+  readonly hasId: boolean;
+  readonly validId: boolean;
+  readonly safeId: JsonValue;
+  readonly rawIdToken: string | null;
+}
+
+function extractRpcIdFields(raw: JsonObject, rawText: string): RpcIdFields {
+  const hasId = Object.hasOwn(raw, "id") && raw["id"] !== undefined;
+  const rawId = hasId ? raw["id"] : null;
+  const validId = !hasId || isValidRpcId(rawId);
+  const rawIdToken = validId && hasId ? extractUnsafeIdToken(rawText) : null;
+  const safeId: JsonValue = validId && hasId && rawId !== undefined ? rawId : null;
+  return { hasId, validId, safeId, rawIdToken };
+}
+
 export function parseJsonRpcRequestCore(rawText: string): ParsedJsonRpcRequest {
   let raw: JsonValue;
   try {
@@ -83,11 +99,7 @@ export function parseJsonRpcRequestCore(rawText: string): ParsedJsonRpcRequest {
     return { kind: "parse_error" };
   }
   if (!isJsonObject(raw)) return { kind: "invalid_request", id: null, rawIdToken: null };
-  const hasId = Object.hasOwn(raw, "id") && raw["id"] !== undefined;
-  const rawId = hasId ? raw["id"] : null;
-  const validId = !hasId || isValidRpcId(rawId);
-  const rawIdToken = validId && hasId ? extractUnsafeIdToken(rawText) : null;
-  const safeId: JsonValue = validId && hasId && rawId !== undefined ? rawId : null;
+  const { hasId, validId, safeId, rawIdToken } = extractRpcIdFields(raw, rawText);
   const method = raw["method"];
   const params = raw["params"];
   const validParams = params === undefined || isJsonObject(params) || isJsonArray(params);

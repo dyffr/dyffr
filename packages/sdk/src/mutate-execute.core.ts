@@ -50,6 +50,26 @@ type UnifiedOutcome =
   | { readonly kind: "rejected"; readonly code: string; readonly message: string; readonly retryable: boolean }
   | { readonly kind: "ambiguous"; readonly opId: string; readonly hint: string };
 
+async function resolvePostEntities<TEntity extends EntityRecord, TArgs extends EntityRecord>(
+  env: MutateExecuteEnv<TEntity, TArgs>,
+  entities: readonly EntityRecord[] | undefined,
+  cas: string,
+): Promise<{ readonly entities: readonly EntityRecord[]; readonly cas: string }> {
+  if (entities !== undefined) return { entities, cas };
+  const snap = await env.queryAcc.fetch(env.readFilters);
+  if (isNotModified(snap)) return { entities: [], cas };
+  return { entities: snap.entities, cas: cas.length === 0 ? snap.cas : cas };
+}
+
+function issuedViewSig(frame: FrameResult): ReturnType<typeof parseToken>["viewSig"] {
+  if (frame.token === null) return null;
+  try {
+    return parseToken(frame.token).viewSig;
+  } catch {
+    return null;
+  }
+}
+
 function mapOutcomeToResult(input: TransportInvocationInput, ifCas: string | undefined, res: UnifiedOutcome): TransportInvocationResult {
   if (res.kind === "committed") return { outcome: "OK", exitCode: 0, frame: res.frame, renderEntities: res.renderEntities };
   if (res.kind === "cas_conflict") return conflictResult("CAS_CONFLICT", input.traceId, undefined, res.frame, ifCas, res.actualCas);
@@ -130,17 +150,9 @@ export async function executeCommittedMutate<TEntity extends EntityRecord, TArgs
 ): Promise<TransportInvocationResult> {
   let lastRenderEntities: readonly JsonObject[] | undefined;
   const renderPost = async (entities: readonly EntityRecord[] | undefined, cas: string, persistBaseline: boolean): Promise<FrameResult> => {
-    let finalEntities = entities;
-    let finalCas = cas;
-    if (finalEntities === undefined) {
-      const snap = await env.queryAcc.fetch(env.readFilters);
-      if (isNotModified(snap)) {
-        finalEntities = [];
-      } else {
-        finalEntities = snap.entities;
-        if (finalCas.length === 0) finalCas = snap.cas;
-      }
-    }
+    const resolved = await resolvePostEntities(env, entities, cas);
+    const finalEntities = resolved.entities;
+    const finalCas = resolved.cas;
     if (finalCas.length === 0) throw new DyffrDomainError("SdkPipelineError", "INVALID_STATE", "Missing CAS for post-mutation frame");
     const currState = env.codec.hashState(env.ctx.config.version, finalEntities);
     const prev =
@@ -168,14 +180,7 @@ export async function executeCommittedMutate<TEntity extends EntityRecord, TArgs
     });
     lastRenderEntities = frame.renderEntities;
     if (persistBaseline && store !== undefined) {
-      let issuedSig: ReturnType<typeof parseToken>["viewSig"] = null;
-      if (frame.token !== null) {
-        try {
-          issuedSig = parseToken(frame.token).viewSig;
-        } catch {
-          issuedSig = null;
-        }
-      }
+      const issuedSig = issuedViewSig(frame);
       await persistQueryMetaAndBaseline({
         ctx: { ...env.ctx, policy: env.queryAcc.policy },
         scope: env.scope,

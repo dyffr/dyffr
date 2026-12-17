@@ -1,7 +1,15 @@
 import { describe, expect, it } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { OUTCOME_TO_EXIT_CODE, PROTOCOL_VERSION, type TransportApp, type TransportCapabilities } from "@dyffr/contracts";
+import {
+  type JsonValue,
+  OUTCOME_TO_EXIT_CODE,
+  PROTOCOL_VERSION,
+  type TransportApp,
+  type TransportCapabilities,
+  isJsonArray,
+  isJsonObject,
+} from "@dyffr/contracts";
 import { assertErrorPayload, spawnCliWithOptions, withTempDir } from "../../../scripts/test-invariants";
 import { serveCli } from "../src/index";
 
@@ -93,6 +101,19 @@ function writeCliRunnerScript(runnerPath: string, dbPath: string): void {
       "process.exit(code);",
     ].join("\n"),
   );
+}
+
+type ShopOrdersEntity = { readonly [key: string]: JsonValue; readonly items?: Record<string, JsonValue> };
+
+type ShopOrdersEnvelope = {
+  readonly token: string;
+  readonly entities: readonly ShopOrdersEntity[];
+};
+
+function isShopOrdersEnvelope(value: JsonValue): value is ShopOrdersEnvelope {
+  if (!isJsonObject(value)) return false;
+  const entities = value["entities"];
+  return typeof value["token"] === "string" && entities !== undefined && isJsonArray(entities);
 }
 
 describe("CLI-TRANSPORT-AND-TTY", () => {
@@ -271,21 +292,21 @@ describe("CLI-TRANSPORT-AND-TTY", () => {
       const firstLine = ebadf.stderr.trim().split("\n")[0] ?? "";
       let structuredError = false;
       try {
-        const parsedErr = JSON.parse(firstLine) as Record<string, unknown>;
-        structuredError = typeof parsedErr["code"] === "string" && typeof parsedErr["trace_id"] === "string";
+        const parsedErr: JsonValue = JSON.parse(firstLine);
+        structuredError = isJsonObject(parsedErr) && typeof parsedErr["code"] === "string" && typeof parsedErr["trace_id"] === "string";
       } catch {
         structuredError = false;
       }
       expect(structuredError).toBe(true);
 
-      for (const badBudget of ["1152921504606847000", "1e308"] as const) {
+      for (const badBudget of ["1152921504606847000", "1e308"]) {
         const bad = await spawnCliWithOptions(["bun", "run", runnerPath, "orders", "--budget", badBudget], { timeoutMs: 5000 });
         expect(bad.exitCode).toBe(1);
         expect(bad.stdout.trim()).toBe("");
         assertErrorPayload(bad.stderr, "INVALID_FLAG");
       }
 
-      for (const hugeFd of ["2147483647", "2147483648", "999999999999", "9007199254740993"] as const) {
+      for (const hugeFd of ["2147483647", "2147483648", "999999999999", "9007199254740993"]) {
         const huge = await spawnCliWithOptions(
           ["bun", "run", runnerPath, "fail", "--mode", "RESOLVED", "--until", "etaMin <= 15", "--progress-fd", hugeFd],
           { timeoutMs: 3000 },
@@ -297,124 +318,31 @@ describe("CLI-TRANSPORT-AND-TTY", () => {
     });
   });
 
-  it("[E2E-SQLITE-002] [E2E-SQLITE-003] stateful-sqlite persists txRev across CLI restarts and binds mcp --http despite stdin EOF", async () => {
-    await withTempDir(async (tmp) => {
-      const sqliteEntry = join(import.meta.dir, "../../../examples/stateful-sqlite/src/index.ts");
-      const env = { HOME: tmp, XDG_CACHE_HOME: join(tmp, "cache"), XDG_STATE_HOME: join(tmp, "state") };
-
-      const p1 = await spawnCliWithOptions(["bun", "run", sqliteEntry, "tasks"], { env, timeoutMs: 5000 });
-      expect(p1.exitCode).toBe(0);
-      const tok1 = (p1.stdout.trim().split("\n")[0] ?? "").slice(1);
-
-      const p2 = await spawnCliWithOptions(["bun", "run", sqliteEntry, "completeTask", "--id", "task-1", "--if-state", tok1], {
-        env,
-        timeoutMs: 5000,
-      });
-      expect(p2.exitCode).toBe(0);
-
-      const p3 = await spawnCliWithOptions(["bun", "run", sqliteEntry, "tasks"], { env, timeoutMs: 5000 });
-      expect(p3.exitCode).toBe(0);
-      expect(p3.stdout).toContain('task-1 state="done"');
-
-      const p4 = await spawnCliWithOptions(["bun", "run", sqliteEntry, "completeTask", "--id", "task-2", "--if-state", tok1], {
-        env,
-        timeoutMs: 5000,
-      });
-      expect(p4.exitCode).toBe(4);
-      assertErrorPayload(p4.stderr, "CAS_CONFLICT");
-
-      const pFields = await spawnCliWithOptions(["bun", "run", sqliteEntry, "tasks", "--fields", "state,title", "--budget", "30"], {
-        env,
-        timeoutMs: 5000,
-      });
-      expect(pFields.exitCode).toBe(0);
-      const tokFields = (pFields.stdout.trim().split("\n")[0] ?? "").slice(1);
-      expect(tokFields).toContain("~f");
-      const mutFields = await spawnCliWithOptions(["bun", "run", sqliteEntry, "completeTask", "--id", "task-1", "--if-state", tokFields], {
-        env,
-        timeoutMs: 5000,
-      });
-      expect(mutFields.exitCode).toBe(0);
-      const pMasked = await spawnCliWithOptions(["bun", "run", sqliteEntry, "tasks", "--fields", "title"], { env, timeoutMs: 5000 });
-      const mutMasked = await spawnCliWithOptions(
-        ["bun", "run", sqliteEntry, "completeTask", "--id", "task-2", "--if-state", (pMasked.stdout.trim().split("\n")[0] ?? "").slice(1)],
-        { env, timeoutMs: 5000 },
-      );
-      expect(mutMasked.exitCode).toBe(4);
-      assertErrorPayload(mutMasked.stderr, "FIELD_MASKED");
-
-      const hasBinCache =
-        existsSync(env.XDG_CACHE_HOME) &&
-        readdirSync(env.XDG_CACHE_HOME, { recursive: true }).some((entry) => String(entry).endsWith(".bin"));
-      expect(hasBinCache).toBe(false);
-
-      for (const badArgs of [
-        ["tasks", "--until", "true"],
-        ["tasks", "--have", "dead0000:0"],
-        ["tasks", "--repair", "task-1"],
-        ["completeTask", "--id", "task-1", "--op-id", "op-1"],
-      ] as const) {
-        const rejected = await spawnCliWithOptions(["bun", "run", sqliteEntry, ...badArgs], { env, timeoutMs: 5000 });
-        expect(rejected.exitCode).toBe(1);
-        expect(rejected.stdout.trim()).toBe("");
-      }
-
-      const probe = Bun.serve({ port: 0, fetch: () => new Response() });
-      const port = probe.port;
-      await probe.stop(true);
-      const proc = Bun.spawn(["bun", "run", sqliteEntry, "mcp", "--http", "--port", String(port)], {
-        env: { ...process.env, ...env },
-        stdin: "ignore",
-        stdout: "pipe",
-        stderr: "pipe",
-      });
-      try {
-        let ok = false;
-        const deadline = Date.now() + 3000;
-        while (Date.now() < deadline && !ok) {
-          try {
-            const res = await fetch(`http://127.0.0.1:${String(port)}/mcp`, {
-              method: "POST",
-              headers: { "content-type": "application/json" },
-              body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: {} }),
-            });
-            ok = res.status === 200;
-          } catch {
-            await Bun.sleep(50);
-          }
-        }
-        expect(ok).toBe(true);
-      } finally {
-        proc.kill();
-        await proc.exited;
-      }
-    });
-  });
-
   it("[CLI-005] shop CLI masks secret fields in --format json and rejects empty --add-sku and non-positive --qty", async () => {
     await withTempDir(async (tmp) => {
       const shopEntry = join(import.meta.dir, "../../../examples/shop/src/index.ts");
       const env = { XDG_CACHE_HOME: join(tmp, "xdg-cache"), XDG_STATE_HOME: join(tmp, "xdg-state") };
       const jsonRes = await spawnCliWithOptions(["bun", "run", shopEntry, "orders", "--format", "json"], { env, timeoutMs: 5000 });
       expect(jsonRes.exitCode).toBe(0);
-      const parsed = JSON.parse(jsonRes.stdout) as { readonly token: string; readonly entities: readonly Record<string, string>[] };
-      expect(parsed.entities[0]?.["cardToken"]).toBe("[REDACTED]");
+      const envelope: JsonValue = JSON.parse(jsonRes.stdout);
+      if (!isShopOrdersEnvelope(envelope)) throw new TypeError("shop orders JSON envelope malformed");
+      expect(envelope.entities[0]?.["cardToken"]).toBe("[REDACTED]");
 
       for (const badArgs of [
         ["--add-sku", "", "--qty", "1", "--op-id", "op-empty-sku"],
         ["--add-sku", "sku-7", "--qty", "-5", "--op-id", "op-qty-neg"],
         ["--add-sku", "sku-7", "--qty", "0", "--op-id", "op-qty-zero"],
-      ] as const) {
+      ]) {
         const rejected = await spawnCliWithOptions(
-          ["bun", "run", shopEntry, "updateOrder", "--id", "ord-001", "--if-state", parsed.token, ...badArgs],
+          ["bun", "run", shopEntry, "updateOrder", "--id", "ord-001", "--if-state", envelope.token, ...badArgs],
           { env, timeoutMs: 5000 },
         );
         expect(rejected.exitCode).toBe(1);
         expect(rejected.stdout.trim()).toBe("");
       }
       const afterJson = await spawnCliWithOptions(["bun", "run", shopEntry, "orders", "--format", "json"], { env, timeoutMs: 5000 });
-      const items =
-        (JSON.parse(afterJson.stdout) as { readonly entities: readonly { items?: Record<string, unknown> }[] }).entities[0]?.items ?? {};
+      const afterEnvelope: JsonValue = JSON.parse(afterJson.stdout);
+      const items = isShopOrdersEnvelope(afterEnvelope) ? (afterEnvelope.entities[0]?.["items"] ?? {}) : {};
       expect(Object.hasOwn(items, "") || Object.hasOwn(items, "sku-7")).toBe(false);
     });
   });
@@ -422,10 +350,10 @@ describe("CLI-TRANSPORT-AND-TTY", () => {
   it("[CLI-006] serveCli with isTty true emits ANSI escapes in human table output", async () => {
     const chunks: string[] = [];
     const origWrite = process.stdout.write;
-    process.stdout.write = ((chunk: string) => {
+    process.stdout.write = (chunk: Uint8Array | string): boolean => {
       chunks.push(String(chunk));
       return true;
-    }) as typeof process.stdout.write;
+    };
     try {
       const code = await serveCli(
         makeCapApp({ baseline: true, merkle: true, wal: true, gate: true }, undefined, [

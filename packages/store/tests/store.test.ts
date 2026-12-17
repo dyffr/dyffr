@@ -58,6 +58,70 @@ function fsHarness(binName: string) {
 runBaselineStoreContract("FS", fsHarness("dyffr-fs-base"));
 runIntentStoreContract("FS", fsHarness("dyffr-fs-intent"));
 
+async function verifyFlockContention(tmp: string): Promise<void> {
+  const lockPath = join(tmp, "test.lock");
+  const local = acquireFlock(lockPath);
+  expect(local.path).toBe(lockPath);
+  expect(tryAcquireFlock(lockPath)).toBeNull();
+  releaseFlock(local);
+
+  const scriptPath = join(tmp, "hold-lock.ts");
+  const readyPath = join(tmp, "ready");
+  writeFileSync(
+    scriptPath,
+    `import { writeFileSync } from "node:fs";
+     import { acquireFlock, releaseFlock } from ${JSON.stringify(join(import.meta.dir, "../src/index.ts"))};
+     const handle = acquireFlock(${JSON.stringify(lockPath)});
+     writeFileSync(${JSON.stringify(readyPath)}, "locked");
+     await Bun.sleep(400);
+     releaseFlock(handle);`,
+  );
+  const child = spawnCliWithOptions(["bun", "run", scriptPath], { timeoutMs: 5000 });
+  const deadline = Date.now() + 3000;
+  while (!existsSync(readyPath) && Date.now() < deadline) await Bun.sleep(10);
+  expect(existsSync(readyPath)).toBe(true);
+  expect(tryAcquireFlock(lockPath)).toBeNull();
+  expect((await child).exitCode).toBe(0);
+  const acquired = tryAcquireFlock(lockPath);
+  expect(acquired).not.toBeNull();
+  if (acquired !== null) releaseFlock(acquired);
+}
+
+async function verifySweepPreservesMtime(tmp: string): Promise<number> {
+  const cacheDir = join(tmp, "cache");
+  const bundle = createFsStore({ binName: "dyffr-evict-test", cacheDir, stateDir: join(tmp, "state") });
+  const scope = "scopeEvict000000000001";
+  const entries = [1, 2, 3, 4].map((i) => sampleEntry(scope, `v${i}`, [{ id: `ord-${i}`, seq: i }]));
+  const scopeDir = join(resolveCacheRoot("dyffr-evict-test", cacheDir), "states", "1", scope);
+  mkdirSync(scopeDir, { recursive: true });
+  const baseTime = Math.floor(Date.now() / 1000) - 100;
+  const firstEntry = entries[0];
+  if (firstEntry === undefined) throw new TypeError("expected seeded entries");
+  const sweep = bundle.baselines.sweep;
+  if (sweep === undefined) throw new TypeError("fs baselines missing sweep");
+  for (const [i, e] of entries.entries()) {
+    await bundle.baselines.putBaseline(e);
+    const t = new Date((baseTime + i * 10) * 1000);
+    utimesSync(join(scopeDir, `${e.stateDigest}.bin`), t, t);
+  }
+  const firstBin = join(scopeDir, `${firstEntry.stateDigest}.bin`);
+  const beforeMtime = statSync(firstBin).mtimeMs;
+  await Bun.sleep(20);
+  expect((await bundle.baselines.getBaseline(PROTOCOL_VERSION, scope, firstEntry.stateDigest))?.cas).toBe("v1");
+  expect(statSync(firstBin).mtimeMs).toBeGreaterThan(beforeMtime);
+  const [evicted, concurrent] = await Promise.all([
+    sweep(statSync(firstBin).size * 3 + 10, 86_400_000),
+    bundle.baselines.getBaseline(PROTOCOL_VERSION, scope, firstEntry.stateDigest),
+  ]);
+  expect(evicted).toBeGreaterThanOrEqual(1);
+  expect(concurrent?.cas).toBe("v1");
+  expect(existsSync(firstBin)).toBe(true);
+  const secondEntry = entries[1];
+  if (secondEntry === undefined) throw new TypeError("expected seeded entries");
+  expect(await bundle.baselines.getBaseline(PROTOCOL_VERSION, scope, secondEntry.stateDigest)).toBeNull();
+  return evicted;
+}
+
 describe("@dyffr/store FS & binary codec", () => {
   test("[STORE-001] DYFR and DYFI .bin headers round-trip, reject malformed bytes, and purge corrupt reads", async () => {
     const scope = "scopeStore000000000001";
@@ -237,64 +301,9 @@ describe("@dyffr/store FS & binary codec", () => {
 
   test("[STORE-004] enforces in-process and cross-process flock and preserves mtime-touched entries during sweep", async () => {
     await withTempDir(async (tmp) => {
-      const lockPath = join(tmp, "test.lock");
-      const local = acquireFlock(lockPath);
-      expect(local.path).toBe(lockPath);
-      expect(tryAcquireFlock(lockPath)).toBeNull();
-      releaseFlock(local);
-
-      const scriptPath = join(tmp, "hold-lock.ts");
-      const readyPath = join(tmp, "ready");
-      writeFileSync(
-        scriptPath,
-        `import { writeFileSync } from "node:fs";
-         import { acquireFlock, releaseFlock } from ${JSON.stringify(join(import.meta.dir, "../src/index.ts"))};
-         const handle = acquireFlock(${JSON.stringify(lockPath)});
-         writeFileSync(${JSON.stringify(readyPath)}, "locked");
-         await Bun.sleep(400);
-         releaseFlock(handle);`,
-      );
-      const child = spawnCliWithOptions(["bun", "run", scriptPath], { timeoutMs: 5000 });
-      const deadline = Date.now() + 3000;
-      while (!existsSync(readyPath) && Date.now() < deadline) await Bun.sleep(10);
-      expect(existsSync(readyPath)).toBe(true);
-      expect(tryAcquireFlock(lockPath)).toBeNull();
-      expect((await child).exitCode).toBe(0);
-      const acquired = tryAcquireFlock(lockPath);
-      expect(acquired).not.toBeNull();
-      if (acquired !== null) releaseFlock(acquired);
-
-      const cacheDir = join(tmp, "cache");
-      const bundle = createFsStore({ binName: "dyffr-evict-test", cacheDir, stateDir: join(tmp, "state") });
-      const scope = "scopeEvict000000000001";
-      const entries = [1, 2, 3, 4].map((i) => sampleEntry(scope, `v${i}`, [{ id: `ord-${i}`, seq: i }]));
-      const scopeDir = join(resolveCacheRoot("dyffr-evict-test", cacheDir), "states", "1", scope);
-      mkdirSync(scopeDir, { recursive: true });
-      const baseTime = Math.floor(Date.now() / 1000) - 100;
-      const firstEntry = entries[0];
-      if (firstEntry === undefined) throw new TypeError("expected seeded entries");
-      const sweep = bundle.baselines.sweep;
-      if (sweep === undefined) throw new TypeError("fs baselines missing sweep");
-      for (const [i, e] of entries.entries()) {
-        await bundle.baselines.putBaseline(e);
-        const t = new Date((baseTime + i * 10) * 1000);
-        utimesSync(join(scopeDir, `${e.stateDigest}.bin`), t, t);
-      }
-      const firstBin = join(scopeDir, `${firstEntry.stateDigest}.bin`);
-      const beforeMtime = statSync(firstBin).mtimeMs;
-      await Bun.sleep(20);
-      expect((await bundle.baselines.getBaseline(PROTOCOL_VERSION, scope, firstEntry.stateDigest))?.cas).toBe("v1");
-      expect(statSync(firstBin).mtimeMs).toBeGreaterThan(beforeMtime);
-      const [evicted, concurrent] = await Promise.all([
-        sweep(statSync(firstBin).size * 3 + 10, 86_400_000),
-        bundle.baselines.getBaseline(PROTOCOL_VERSION, scope, firstEntry.stateDigest),
-      ]);
+      await verifyFlockContention(tmp);
+      const evicted = await verifySweepPreservesMtime(tmp);
       expect(evicted).toBeGreaterThanOrEqual(1);
-      expect(concurrent?.cas).toBe("v1");
-      expect(existsSync(firstBin)).toBe(true);
-      const secondEntry = entries[1];
-      if (secondEntry === undefined) throw new TypeError("expected seeded entries");
-      expect(await bundle.baselines.getBaseline(PROTOCOL_VERSION, scope, secondEntry.stateDigest)).toBeNull();
     });
   });
 

@@ -1,6 +1,8 @@
-import { existsSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, extname, join, resolve } from "node:path";
-import ts from "typescript";
+import { existsSync, readFileSync, readdirSync } from "node:fs";
+import { cpus } from "node:os";
+import { join, resolve } from "node:path";
+import { Worker } from "node:worker_threads";
+import { type PackageBuildOutcome, type WorkerPayload, buildPackageInto } from "./build-core";
 import { loadBaseTsConfig } from "./shared";
 
 const BUILD_ORDER: readonly string[] = [
@@ -18,81 +20,20 @@ const BUILD_ORDER: readonly string[] = [
   "sdk",
 ];
 
-function collectTsSources(dir: string, out: string[]): void {
-  const entries = readdirSync(dir, { withFileTypes: true });
-  for (const entry of entries) {
-    const fullPath = join(dir, entry.name);
-    if (entry.isDirectory()) {
-      collectTsSources(fullPath, out);
-      continue;
-    }
-    if (!entry.isFile()) {
-      continue;
-    }
-    if (
-      extname(entry.name) === ".ts" &&
-      !entry.name.endsWith(".d.ts") &&
-      !entry.name.endsWith(".test.ts") &&
-      !entry.name.endsWith(".spec.ts")
-    ) {
-      out.push(fullPath);
-    }
-  }
-}
-
-function collectDistExportPaths(node: ts.Expression, out: string[]): void {
-  if (ts.isStringLiteral(node)) {
-    if (node.text.startsWith("./dist/")) out.push(node.text);
-    return;
-  }
-  if (ts.isObjectLiteralExpression(node)) {
-    for (const prop of node.properties) {
-      if (ts.isPropertyAssignment(prop)) collectDistExportPaths(prop.initializer, out);
-    }
-    return;
-  }
-  if (ts.isArrayLiteralExpression(node)) {
-    for (const el of node.elements) collectDistExportPaths(el, out);
-  }
-}
-
-function verifyPackageExportsExist(pkgDir: string): boolean {
-  const pkgJsonPath = join(pkgDir, "package.json");
-  const sf = ts.parseJsonText(pkgJsonPath, readFileSync(pkgJsonPath, "utf8"));
-  const stmt = sf.statements[0];
-  if (stmt === undefined || !ts.isExpressionStatement(stmt) || !ts.isObjectLiteralExpression(stmt.expression)) return false;
-  const targets: string[] = [];
-  for (const prop of stmt.expression.properties) {
-    if (ts.isPropertyAssignment(prop) && ts.isStringLiteral(prop.name) && prop.name.text === "exports") {
-      collectDistExportPaths(prop.initializer, targets);
-    }
-  }
-  let ok = true;
-  for (const relTarget of targets) {
-    if (!existsSync(resolve(pkgDir, relTarget))) {
-      console.error(`build-packages: missing export target ${relTarget} in ${pkgDir}`);
-      ok = false;
-    }
-  }
-  return ok;
+interface PackageManifest {
+  name?: string;
+  dependencies?: Record<string, string>;
 }
 
 function discoverPackageDirs(packagesRoot: string): string[] {
-  if (!existsSync(packagesRoot)) {
-    return [];
-  }
+  if (!existsSync(packagesRoot)) return [];
   const entries = readdirSync(packagesRoot, { withFileTypes: true });
   const existing = new Set<string>();
   for (const entry of entries) {
-    if (!entry.isDirectory()) {
-      continue;
-    }
+    if (!entry.isDirectory()) continue;
     const pkgDir = join(packagesRoot, entry.name);
-    if (existsSync(join(pkgDir, "package.json")) && existsSync(join(pkgDir, "src/index.ts"))) {
-      existing.add(entry.name);
-    }
+    if (existsSync(join(pkgDir, "package.json")) && existsSync(join(pkgDir, "src/index.ts"))) existing.add(entry.name);
   }
-
   const ordered: string[] = [];
   for (const name of BUILD_ORDER) {
     if (existing.has(name)) {
@@ -100,128 +41,121 @@ function discoverPackageDirs(packagesRoot: string): string[] {
       existing.delete(name);
     }
   }
-  for (const remaining of [...existing].sort()) {
-    ordered.push(join(packagesRoot, remaining));
-  }
+  for (const remaining of [...existing].sort()) ordered.push(join(packagesRoot, remaining));
   return ordered;
 }
 
-function collectEmittedFiles(dir: string, out: string[]): void {
-  for (const entry of readdirSync(dir, { withFileTypes: true })) {
-    const fullPath = join(dir, entry.name);
-    if (entry.isDirectory()) {
-      collectEmittedFiles(fullPath, out);
-    } else if (entry.isFile() && (entry.name.endsWith(".js") || entry.name.endsWith(".d.ts"))) {
-      out.push(fullPath);
+function buildDependencyWaves(pkgDirs: readonly string[]): string[][] {
+  const dirByName = new Map<string, string>();
+  for (const pkgDir of pkgDirs) {
+    const manifest: PackageManifest = JSON.parse(readFileSync(join(pkgDir, "package.json"), "utf8"));
+    if (manifest.name !== undefined) dirByName.set(manifest.name, pkgDir);
+  }
+  const levelByDir = new Map<string, number>();
+  const resolveLevel = (pkgDir: string): number => {
+    const cached = levelByDir.get(pkgDir);
+    if (cached !== undefined) return cached;
+    levelByDir.set(pkgDir, 0);
+    const manifest: PackageManifest = JSON.parse(readFileSync(join(pkgDir, "package.json"), "utf8"));
+    let level = 0;
+    for (const dep of Object.keys(manifest.dependencies ?? {})) {
+      const depDir = dirByName.get(dep);
+      if (depDir === undefined) continue;
+      level = Math.max(level, resolveLevel(depDir) + 1);
     }
-  }
-}
-
-function resolveDistSpecifier(filePath: string, spec: string): string | null {
-  if (!spec.startsWith("./") && !spec.startsWith("../")) return null;
-  if (/\.(?:[cm]?js|json)$/i.test(spec)) return null;
-  const target = resolve(dirname(filePath), spec);
-  if (existsSync(`${target}.js`) || existsSync(`${target}.d.ts`)) return `${spec}.js`;
-  if (existsSync(join(target, "index.js")) || existsSync(join(target, "index.d.ts"))) {
-    return `${spec.replace(/\/+$/, "")}/index.js`;
-  }
-  return `${spec}.js`;
-}
-
-function rewriteRelativeSpecifiers(distDir: string): void {
-  const files: string[] = [];
-  collectEmittedFiles(distDir, files);
-  for (const filePath of files) {
-    const text = readFileSync(filePath, "utf8");
-    const sf = ts.createSourceFile(filePath, text, ts.ScriptTarget.ESNext, true);
-    const edits: { readonly start: number; readonly end: number; readonly next: string }[] = [];
-    const pushLit = (lit: ts.StringLiteral): void => {
-      const next = resolveDistSpecifier(filePath, lit.text);
-      if (next !== null) edits.push({ start: lit.getStart(sf) + 1, end: lit.getEnd() - 1, next });
-    };
-    const visit = (node: ts.Node): void => {
-      if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier !== undefined) {
-        if (ts.isStringLiteral(node.moduleSpecifier)) pushLit(node.moduleSpecifier);
-      } else if (ts.isImportTypeNode(node) && ts.isLiteralTypeNode(node.argument) && ts.isStringLiteral(node.argument.literal)) {
-        pushLit(node.argument.literal);
-      } else if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
-        const arg = node.arguments[0];
-        if (arg !== undefined && ts.isStringLiteral(arg)) pushLit(arg);
-      }
-      ts.forEachChild(node, visit);
-    };
-    visit(sf);
-    if (edits.length === 0) continue;
-    let out = text;
-    for (const edit of edits.toSorted((a, b) => b.start - a.start)) {
-      out = `${out.slice(0, edit.start)}${edit.next}${out.slice(edit.end)}`;
-    }
-    writeFileSync(filePath, out, "utf8");
-  }
-}
-
-async function buildPackage(rootDir: string, pkgDir: string, baseOptions: ts.CompilerOptions): Promise<boolean> {
-  const srcDir = join(pkgDir, "src");
-  const distDir = join(pkgDir, "dist");
-
-  rmSync(distDir, { recursive: true, force: true });
-
-  const srcFiles: string[] = [];
-  collectTsSources(srcDir, srcFiles);
-
-  const emitOptions: ts.CompilerOptions = {
-    ...baseOptions,
-    customConditions: [],
-    isolatedDeclarations: true,
-    noEmit: false,
-    declaration: true,
-    declarationMap: true,
-    sourceMap: true,
-    emitDeclarationOnly: false,
-    outDir: distDir,
-    rootDir: srcDir,
+    levelByDir.set(pkgDir, level);
+    return level;
   };
-
-  const program = ts.createProgram(srcFiles, emitOptions);
-  const emitResult = program.emit();
-  const diagnostics = ts.getPreEmitDiagnostics(program).concat(emitResult.diagnostics);
-
-  if (diagnostics.length > 0 || emitResult.emitSkipped) {
-    const host: ts.FormatDiagnosticsHost = {
-      getCanonicalFileName: (path: string): string => path,
-      getCurrentDirectory: (): string => rootDir,
-      getNewLine: (): string => "\n",
-    };
-    console.error(ts.formatDiagnosticsWithColorAndContext(diagnostics, host));
-    return false;
+  for (const pkgDir of pkgDirs) resolveLevel(pkgDir);
+  const waves: string[][] = [];
+  for (const pkgDir of pkgDirs) {
+    const level = levelByDir.get(pkgDir) ?? 0;
+    while (waves.length <= level) waves.push([]);
+    waves[level]?.push(pkgDir);
   }
+  return waves;
+}
 
-  rewriteRelativeSpecifiers(distDir);
-  return verifyPackageExportsExist(pkgDir);
+function reportFailures(failures: readonly string[], pkgDirs: readonly string[]): number {
+  if (failures.length > 0) {
+    for (const failure of failures) console.error(failure);
+    console.error("build-packages: failed");
+    return 1;
+  }
+  console.log(`build-packages: built ${pkgDirs.length} package(s)`);
+  return 0;
+}
+
+function runSequential(pkgDirs: readonly string[], baseOptions: ReturnType<typeof loadBaseTsConfig>["options"]): number {
+  const failures: string[] = [];
+  for (const pkgDir of pkgDirs) {
+    const outcome = buildPackageInto(pkgDir, baseOptions);
+    if (!outcome.ok) failures.push(outcome.diagnostics.length > 0 ? outcome.diagnostics : `build-packages: build failed on ${pkgDir}`);
+  }
+  return reportFailures(failures, pkgDirs);
+}
+
+function isOutcomeShape(value: Partial<PackageBuildOutcome>): value is PackageBuildOutcome {
+  return typeof value.ok === "boolean" && typeof value.diagnostics === "string";
+}
+
+function runOnWorker(worker: Worker, rootDir: string, pkgDir: string): Promise<PackageBuildOutcome> {
+  return new Promise((resolvePromise) => {
+    const onMessage = (value: object): void => {
+      worker.off("message", onMessage);
+      worker.off("error", onError);
+      resolvePromise(isOutcomeShape(value) ? value : { ok: false, diagnostics: `build-packages: malformed worker outcome for ${pkgDir}` });
+    };
+    const onError = (error: Error): void => {
+      worker.off("message", onMessage);
+      worker.off("error", onError);
+      resolvePromise({ ok: false, diagnostics: `build-packages: worker error on ${pkgDir}: ${error.message}` });
+    };
+    worker.on("message", onMessage);
+    worker.on("error", onError);
+    const payload: WorkerPayload = { rootDir, pkgDir };
+    worker.postMessage(payload);
+  });
+}
+
+async function runParallel(pkgDirs: readonly string[], rootDir: string): Promise<number> {
+  const waves = buildDependencyWaves(pkgDirs);
+  const workerUrl = new URL("./build-worker.ts", import.meta.url);
+  const size = Math.max(1, Math.min(cpus().length - 1, waves.length, 4));
+  const workers = Array.from({ length: size }, () => new Worker(workerUrl));
+  const failures: string[] = [];
+  try {
+    for (const wave of waves) {
+      const chunks: string[][] = Array.from({ length: workers.length }, () => []);
+      wave.forEach((pkgDir: string, index: number) => chunks[index % workers.length]?.push(pkgDir));
+      const groups = await Promise.all(
+        workers.map(async (worker: Worker, index: number) => {
+          const failed: string[] = [];
+          for (const pkgDir of chunks[index] ?? []) {
+            const outcome = await runOnWorker(worker, rootDir, pkgDir);
+            if (!outcome.ok) failed.push(outcome.diagnostics);
+          }
+          return failed;
+        }),
+      );
+      for (const group of groups) failures.push(...group);
+    }
+  } finally {
+    for (const worker of workers) void worker.terminate();
+  }
+  return reportFailures(failures, pkgDirs);
 }
 
 async function main(): Promise<number> {
   const rootDir = process.cwd();
-  const packagesRoot = resolve(rootDir, "packages");
-  const pkgDirs = discoverPackageDirs(packagesRoot);
-
+  const pkgDirs = discoverPackageDirs(resolve(rootDir, "packages"));
   if (pkgDirs.length === 0) {
     console.error("build-packages: no workspace packages found under packages/");
     return 1;
   }
-
-  const baseParsed = loadBaseTsConfig(rootDir);
-
-  for (const pkgDir of pkgDirs) {
-    const ok = await buildPackage(rootDir, pkgDir, baseParsed.options);
-    if (!ok) {
-      console.error(`build-packages: failed on ${pkgDir}`);
-      return 1;
-    }
-  }
-
-  console.log(`build-packages: built ${pkgDirs.length} package(s)`);
-  return 0;
+  if (cpus().length >= 4) return runParallel(pkgDirs, rootDir);
+  const parsed = loadBaseTsConfig(rootDir);
+  return runSequential(pkgDirs, parsed.options);
 }
 
 process.exit(await main());

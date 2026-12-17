@@ -1,4 +1,4 @@
-import type { EntityRecord, JsonObject, JsonSchemaSpec, StandardSchemaResult, TransportApp } from "@dyffr/contracts";
+import type { EntityRecord, JsonObject, JsonSchemaSpec, JsonValue, StandardSchemaResult, TransportApp } from "@dyffr/contracts";
 import { Store, type StoreAutoOptions, dyffr } from "@dyffr/sdk";
 import { createStoreApi } from "./store-api.core";
 import type { Order } from "./store-api.types";
@@ -27,6 +27,16 @@ const FiltersSchema: JsonSchemaSpec<OrderFilterArgs> = {
   }),
 };
 
+function optionalString(v: JsonObject, key: string): string | undefined {
+  const raw = v[key];
+  return typeof raw === "string" ? raw : undefined;
+}
+
+function decodeUpdateStatus(s: JsonValue | undefined): Order["status"] | undefined {
+  if (s === "pending" || s === "packed" || s === "shipped" || s === "canceled") return s;
+  return undefined;
+}
+
 const UpdateSchema: JsonSchemaSpec<UpdateOrderArgs> = {
   type: "object",
   properties: {
@@ -48,14 +58,12 @@ const UpdateSchema: JsonSchemaSpec<UpdateOrderArgs> = {
     if (rawQty !== undefined && (typeof rawQty !== "number" || !Number.isInteger(rawQty) || rawQty <= 0)) {
       return { issues: [{ message: "qty must be a positive integer", path: ["qty"] }] };
     }
-    const s = v["status"];
-    const status = s === "pending" || s === "packed" || s === "shipped" || s === "canceled" ? s : undefined;
     return {
       value: {
         id,
-        status,
-        city: typeof v["city"] === "string" ? v["city"] : undefined,
-        addSku: typeof rawSku === "string" ? rawSku : undefined,
+        status: decodeUpdateStatus(v["status"]),
+        city: optionalString(v, "city"),
+        addSku: optionalString(v, "addSku"),
         qty: typeof rawQty === "number" ? rawQty : undefined,
       },
     };

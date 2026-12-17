@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { PROTOCOL_VERSION, isJsonArray, isJsonObject } from "@dyffr/contracts";
+import { type JsonValue, PROTOCOL_VERSION, isJsonArray, isJsonObject } from "@dyffr/contracts";
 import { runBaselineStoreContract, runIntentStoreContract } from "../../../scripts/store-contract";
 import { loadCoreVectors, makeMockCrypto } from "../../../scripts/test-helpers";
 import { buildRedisKey, createRedisStore } from "../src/index";
@@ -102,40 +102,43 @@ function startRespServer(): { url: string; stop: () => void } {
   };
   const HELLO =
     "%6\r\n$6\r\nserver\r\n$5\r\nredis\r\n$7\r\nversion\r\n$5\r\n7.0.0\r\n$5\r\nproto\r\n:2\r\n$2\r\nid\r\n:0\r\n$4\r\nmode\r\n$10\r\nstandalone\r\n$4\r\nrole\r\n$6\r\nmaster\r\n";
-  const handle = (args: readonly string[]): string => {
-    const cmd = (args[0] ?? "").toUpperCase();
+  const fallbackReply = (): string => "+OK\r\n";
+  const handlers = new Map<string, (args: readonly string[]) => string>();
+  handlers.set("HELLO", () => HELLO);
+  handlers.set("GET", (args) => bulk(kv.get(args[1] ?? "") ?? null));
+  handlers.set("SET", (args) => {
     const key = args[1] ?? "";
-    if (cmd === "HELLO") return HELLO;
-    if (cmd === "GET") return bulk(kv.get(key) ?? null);
-    if (cmd === "SET") {
-      if (args.includes("NX") && kv.has(key)) return bulk(null);
-      kv.set(key, args[2] ?? "");
+    if (args.includes("NX") && kv.has(key)) return bulk(null);
+    kv.set(key, args[2] ?? "");
+    return "+OK\r\n";
+  });
+  handlers.set("DEL", (args) => `:${kv.delete(args[1] ?? "") ? 1 : 0}\r\n`);
+  handlers.set("EXPIRE", () => ":1\r\n");
+  handlers.set("SADD", (args) => {
+    const key = args[1] ?? "";
+    const members = sets.get(key) ?? new Set<string>();
+    members.add(args[2] ?? "");
+    sets.set(key, members);
+    return ":1\r\n";
+  });
+  handlers.set("SREM", (args) => `:${sets.get(args[1] ?? "")?.delete(args[2] ?? "") ? 1 : 0}\r\n`);
+  handlers.set("SMEMBERS", (args) => {
+    const items = [...(sets.get(args[1] ?? "") ?? [])];
+    return `*${items.length}\r\n${items.map((x) => bulk(x)).join("")}`;
+  });
+  handlers.set("EVAL", (args) => {
+    const numKeys = Number(args[2] ?? 0);
+    const target = args[3] ?? "";
+    const argv = args.slice(3 + numKeys);
+    if (kv.get(target) === argv[0]) {
+      kv.set(target, argv[1] ?? "");
       return "+OK\r\n";
     }
-    if (cmd === "DEL") return `:${kv.delete(key) ? 1 : 0}\r\n`;
-    if (cmd === "EXPIRE") return ":1\r\n";
-    if (cmd === "SADD") {
-      const s = sets.get(key) ?? new Set<string>();
-      s.add(args[2] ?? "");
-      sets.set(key, s);
-      return ":1\r\n";
-    }
-    if (cmd === "SREM") return `:${sets.get(key)?.delete(args[2] ?? "") ? 1 : 0}\r\n`;
-    if (cmd === "SMEMBERS") {
-      const items = [...(sets.get(key) ?? [])];
-      return `*${items.length}\r\n${items.map((x) => bulk(x)).join("")}`;
-    }
-    if (cmd === "EVAL") {
-      const numKeys = Number(args[2] ?? 0);
-      const target = args[3] ?? "";
-      const argv = args.slice(3 + numKeys);
-      if (kv.get(target) === argv[0]) {
-        kv.set(target, argv[1] ?? "");
-        return "+OK\r\n";
-      }
-      return bulk(null);
-    }
-    return "+OK\r\n";
+    return bulk(null);
+  });
+  const handle = (args: readonly string[]): string => {
+    const handler = handlers.get((args[0] ?? "").toUpperCase());
+    return handler === undefined ? fallbackReply() : handler(args);
   };
   const server = Bun.listen({
     hostname: "127.0.0.1",
@@ -185,6 +188,30 @@ runIntentStoreContract("Redis mock (get/set fallback)", async () => {
   return { intents };
 });
 
+function loadRedisKeyVectors(): readonly JsonValue[] {
+  const vec = loadCoreVectors();
+  const storeKeyVec = vec["storeKeys"];
+  const redisKeys = storeKeyVec !== undefined && isJsonObject(storeKeyVec) ? storeKeyVec["redis"] : undefined;
+  if (redisKeys === undefined || !isJsonArray(redisKeys)) throw new TypeError("missing redis key vectors");
+  return redisKeys;
+}
+
+function redisKeyFromVector(item: JsonValue): { key: string; expected: string } | null {
+  if (!isJsonObject(item)) return null;
+  const { prefix, ver, kind, scope, subKey, expected } = item;
+  if (
+    typeof prefix === "string" &&
+    ver === 1 &&
+    (kind === "scope" || kind === "state" || kind === "intent") &&
+    typeof scope === "string" &&
+    typeof expected === "string"
+  ) {
+    const sub = typeof subKey === "string" ? subKey : undefined;
+    return { key: buildRedisKey(prefix, ver, kind, scope, sub), expected };
+  }
+  return null;
+}
+
 const wireHarness = async () => {
   const server = startRespServer();
   const store = createRedisStore({ url: server.url, ttlSeconds: 60, crypto: mockCrypto });
@@ -210,22 +237,9 @@ describe("@dyffr/store-redis", () => {
     expect(client.kv.has(stateKey)).toBe(false);
     expect(client.sets.get(`dyffr:v1:states:${scope}`)?.has(state)).toBe(false);
 
-    const vec = loadCoreVectors();
-    const storeKeyVec = vec["storeKeys"];
-    const redisKeys = storeKeyVec !== undefined && isJsonObject(storeKeyVec) ? storeKeyVec["redis"] : undefined;
-    if (redisKeys === undefined || !isJsonArray(redisKeys)) throw new TypeError("missing redis key vectors");
-    for (const item of redisKeys) {
-      if (!isJsonObject(item)) continue;
-      const { prefix, ver, kind, scope: sc, subKey, expected } = item;
-      if (
-        typeof prefix === "string" &&
-        ver === 1 &&
-        (kind === "scope" || kind === "state" || kind === "intent") &&
-        typeof sc === "string" &&
-        typeof expected === "string"
-      ) {
-        expect(buildRedisKey(prefix, ver, kind, sc, typeof subKey === "string" ? subKey : undefined)).toBe(expected);
-      }
+    for (const item of loadRedisKeyVectors()) {
+      const vector = redisKeyFromVector(item);
+      if (vector !== null) expect(vector.key).toBe(vector.expected);
     }
     expect(buildRedisKey("dyffr", PROTOCOL_VERSION, "intent", "scopescope", "op-1")).toBe("dyffr:v1:intent:scopescope:op-1");
 

@@ -1,4 +1,4 @@
-import { serveCli } from "@dyffr/cli";
+import { serveCli, writePrimaryFrame } from "@dyffr/cli";
 import { parseMcpTransportArgs, serveMcp } from "@dyffr/mcp";
 import { createStatefulSqliteApp } from "./sqlite.wire";
 
@@ -12,7 +12,7 @@ if (import.meta.main) {
     }
     if (transport.mode === "http") {
       const handle = await serveMcp(app, { transport: "http", port: transport.port });
-      if (handle !== undefined) process.stdout.write(`${JSON.stringify({ listening: handle.url })}\n`);
+      if (handle !== undefined) writePrimaryFrame(JSON.stringify({ listening: handle.url }));
       await new Promise(() => {});
     }
     await serveMcp(app);

@@ -1,5 +1,6 @@
 export { dyffr } from "./app.wire";
-export { executeMutatePipeline, executeQueryPipeline } from "./pipeline.wire";
+export { executeMutatePipeline } from "./pipeline.wire";
+export { executeQueryPipeline } from "./query.wire";
 export type {
   AppBuilderConfig,
   DriverFetchParams,

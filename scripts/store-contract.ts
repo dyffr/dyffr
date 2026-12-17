@@ -14,13 +14,13 @@ import {
   encodeCbor,
 } from "@dyffr/contracts";
 
-export interface BaselineContractHarness {
+interface BaselineContractHarness {
   readonly baselines: BaselineStore;
   readonly corruptBaseline?: (scope: string, stateDigest: string) => Promise<void>;
   readonly cleanup?: () => Promise<void>;
 }
 
-export interface IntentContractHarness {
+interface IntentContractHarness {
   readonly intents: IntentStore;
   readonly cleanup?: () => Promise<void>;
 }

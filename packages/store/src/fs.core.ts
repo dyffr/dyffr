@@ -1,21 +1,6 @@
-import {
-  constants,
-  chmodSync,
-  closeSync,
-  existsSync,
-  fsyncSync,
-  futimesSync,
-  mkdirSync,
-  openSync,
-  readFileSync,
-  readdirSync,
-  renameSync,
-  statSync,
-  unlinkSync,
-  writeSync,
-} from "node:fs";
+import { constants, chmodSync, closeSync, existsSync, futimesSync, mkdirSync, openSync, readFileSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import {
   type BaselineEntry,
   type BaselineStore,
@@ -34,6 +19,7 @@ import {
   isJsonObject,
   parseJsonValue,
 } from "@dyffr/contracts";
+import { listDirNames, readStems, sweepBinFiles, writeAtomic, writeExclusive } from "./fs.io.core";
 import type { FileLockHandle, FsStoreOptions } from "./store.types";
 
 interface FsStoreDeps {
@@ -51,45 +37,6 @@ interface FsStoreDeps {
   readonly acquireLock: (lockPath: string) => FileLockHandle;
   readonly tryLock: (lockPath: string) => FileLockHandle | null;
   readonly unlock: (handle: FileLockHandle) => void;
-}
-
-function writeAtomic(targetPath: string, bytes: Uint8Array): void {
-  mkdirSync(dirname(targetPath), { recursive: true, mode: 0o700 });
-  const tmpPath = `${targetPath}.tmp.${String(process.pid)}.${crypto.randomUUID().slice(0, 8)}`;
-  const fd = openSync(tmpPath, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY, 0o600);
-  try {
-    writeSync(fd, bytes);
-    fsyncSync(fd);
-  } finally {
-    closeSync(fd);
-  }
-  chmodSync(tmpPath, 0o600);
-  renameSync(tmpPath, targetPath);
-}
-
-function writeExclusive(targetPath: string, bytes: Uint8Array): boolean {
-  mkdirSync(dirname(targetPath), { recursive: true, mode: 0o700 });
-  try {
-    const fd = openSync(targetPath, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY, 0o600);
-    try {
-      writeSync(fd, bytes);
-      fsyncSync(fd);
-    } finally {
-      closeSync(fd);
-    }
-    chmodSync(targetPath, 0o600);
-    return true;
-  } catch {
-    if (existsSync(targetPath)) return false;
-    throw new StoreError("IO_ERROR", `Failed exclusive write to "${targetPath}"`);
-  }
-}
-
-function listDirNames(dirPath: string): readonly string[] {
-  if (!existsSync(dirPath)) return [];
-  return readdirSync(dirPath, { withFileTypes: true })
-    .filter((d) => d.isDirectory())
-    .map((d) => d.name);
 }
 
 function parseStringArrayMap(rawMap: JsonValue | undefined): Readonly<Record<string, readonly string[]>> | undefined {
@@ -129,53 +76,9 @@ export function parseScopeMetaTextCore(text: string): ScopeMetadata | null {
   };
 }
 
-function sweepBinFiles(statesDir: string, maxBytes: number, ttlMs: number): number {
-  if (!existsSync(statesDir)) return 0;
-  const now = Date.now();
-  const survivors: { readonly path: string; readonly size: number; readonly mtimeMs: number }[] = [];
-  let deleted = 0;
-  let totalBytes = 0;
-  for (const verDir of listDirNames(statesDir)) {
-    const verPath = join(statesDir, verDir);
-    for (const scopeDir of listDirNames(verPath)) {
-      const scopePath = join(verPath, scopeDir);
-      for (const file of readdirSync(scopePath)) {
-        if (!file.endsWith(".bin")) continue;
-        const full = join(scopePath, file);
-        const st = statSync(full);
-        if (ttlMs > 0 && now - st.mtimeMs > ttlMs) {
-          unlinkSync(full);
-          deleted++;
-          continue;
-        }
-        totalBytes += st.size;
-        survivors.push({ path: full, size: st.size, mtimeMs: st.mtimeMs });
-      }
-    }
-  }
-  const oldestFirst = survivors.toSorted((a, b) => a.mtimeMs - b.mtimeMs);
-  for (const item of oldestFirst) {
-    if (totalBytes <= maxBytes) break;
-    unlinkSync(item.path);
-    totalBytes -= item.size;
-    deleted++;
-  }
-  return deleted;
-}
-
 export function resolveCacheRootCore(binName: string, cacheDir?: string): string {
   const base = cacheDir ?? process.env["XDG_CACHE_HOME"] ?? join(homedir(), ".cache");
   return join(base, assertSafeId(binName, "binName"), "dyffr");
-}
-
-function readStems(scopePath: string): readonly string[] {
-  try {
-    return readdirSync(scopePath)
-      .filter((f) => f.endsWith(".bin"))
-      .map((f) => f.slice(0, -4));
-  } catch {
-    return [];
-  }
 }
 
 function createBaselinesStore(root: string, options: FsStoreOptions, deps: FsStoreDeps): BaselineStore {
